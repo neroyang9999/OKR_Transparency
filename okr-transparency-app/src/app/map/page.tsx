@@ -1,6 +1,7 @@
 import { AppShell } from "@/components/app-shell";
 import { LoginPanel } from "@/components/login-panel";
 import { OkrAlignmentMap } from "@/components/okr-alignment-map";
+import { loadPersonNames } from "@/lib/admin/person-names";
 import { teamOwnerDisplayNames } from "@/lib/admin/team-owners";
 import { getPageAccess } from "@/lib/admin/page-access";
 import { readPeriodRecords } from "@/lib/okr/drafts";
@@ -10,6 +11,7 @@ import { periodsForViewer, resolveViewerPeriod } from "@/lib/period-stages";
 import { PeriodStageTag } from "@/components/period-switcher";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
+import { buildAlignmentMapModel } from "@/lib/okr/alignment-map";
 import { buildMapTeamScope } from "@/lib/okr/map-team-scope";
 
 export default async function MapPage({
@@ -29,8 +31,12 @@ export default async function MapPage({
   const lang = normalizeLang(params.lang);
   const configuredPeriods = periodsForViewer(pageAccess.adminConfig, pageAccess.access.role);
   const selectedPeriod = resolveViewerPeriod(params.period, pageAccess.adminConfig, pageAccess.access.role);
-  const periodRecords = await readPeriodRecords(selectedPeriod) ?? [];
-  const teamScope = buildMapTeamScope(pageAccess.adminConfig.teams, periodRecords, params.team);
+  const { teams, users } = pageAccess.adminConfig;
+  const [periodRecords, names] = await Promise.all([readPeriodRecords(selectedPeriod), loadPersonNames(pageAccess.adminConfig)]);
+  const teamScope = buildMapTeamScope(teams, periodRecords ?? [], params.team);
+  const teamOwners = teamOwnerDisplayNames(users, teams, user => names.user(user)[lang]);
+  // Resolve identities on the server, keeping emails and authorization aliases out of the canvas props.
+  const model = buildAlignmentMapModel(teamScope.records, teams, teamOwners, names.record);
 
   return (
     <AppShell active="okrMap">
@@ -118,13 +124,7 @@ export default async function MapPage({
           )}
         </div>
       )}
-      <OkrAlignmentMap
-        records={teamScope.records}
-        teams={pageAccess.adminConfig.teams}
-        teamOwners={teamOwnerDisplayNames(pageAccess.adminConfig.users, pageAccess.adminConfig.teams)}
-        period={selectedPeriod}
-        lang={lang}
-      />
+      <OkrAlignmentMap model={model} period={selectedPeriod} lang={lang} />
     </AppShell>
   );
 }

@@ -4,6 +4,10 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
+## v0.8.11 - 2026-12-17
+
+- Show member and owner names in the selected language. Use existing English names or local pinyin when needed, and support searches across both spellings. Roster previews refresh display names without changing accounts, ownership or access.
+
 ## v0.8.10 - 2026-12-17
 
 - My Actions skips personal KR entry reminders for super admins without an assigned team. Draft reviews and reminders for existing KRs stay visible.

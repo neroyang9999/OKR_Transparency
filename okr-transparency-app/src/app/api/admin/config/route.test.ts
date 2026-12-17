@@ -1,8 +1,9 @@
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { AdminConfig } from "@/lib/admin/config";
+import type { AdminConfig, AdminUser } from "@/lib/admin/config";
 import { AdminConfigConflictError, readAdminConfig, validateAdminConfigUpdate, writeAdminConfig } from "@/lib/admin/config";
 import { resolveRequestAccess } from "@/lib/admin/permissions";
+import { loadPersonNames } from "@/lib/admin/person-names";
 import { GET, PUT } from "./route";
 
 vi.mock("@/lib/admin/config", async () => ({
@@ -21,6 +22,15 @@ vi.mock("@/lib/admin/permissions", () => {
 
 vi.mock("@/lib/storage/mode", () => ({ getStorageMode: vi.fn(() => "file") }));
 vi.mock("@/lib/app-version", () => ({ APP_VERSION: "0.6.0" }));
+vi.mock("@/lib/admin/person-names", () => ({
+  loadPersonNames: vi.fn(async () => ({
+    user: (user: AdminUser) => ({
+      zh: user.role === "user" ? "张三" : user.displayName,
+      en: user.displayName,
+      ownerAliases: ["not a display field"]
+    })
+  }))
+}));
 
 const baseConfig: AdminConfig = {
   version: 2,
@@ -89,14 +99,15 @@ describe("/api/admin/config account management permissions", () => {
     const response = await GET(new NextRequest("http://localhost/api/admin/config"));
 
     expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
     await expect(response.json()).resolves.toEqual({
-      config: expect.objectContaining({
-        users: expect.arrayContaining([
-          expect.objectContaining({ email: "admin@company.com", role: "super_admin" }),
-          expect.objectContaining({ email: "lead@company.com", role: "team_leader" }),
-          expect.objectContaining({ email: "member@company.com", role: "user" })
-        ])
-      }),
+      config: baseConfig,
+      personNames: {
+        "admin@company.com": { zh: "Admin", en: "Admin" },
+        "admin2@company.com": { zh: "Admin 2", en: "Admin 2" },
+        "lead@company.com": { zh: "Software Lead", en: "Software Lead" },
+        "member@company.com": { zh: "张三", en: "Member" }
+      },
       system: { appVersion: "0.6.0", storageMode: "file" }
     });
   });
@@ -112,6 +123,7 @@ describe("/api/admin/config account management permissions", () => {
     await expect(teamleadResponse.json()).resolves.toEqual({ error: "Admin session required" });
     expect(userResponse.status).toBe(401);
     await expect(userResponse.json()).resolves.toEqual({ error: "Admin session required" });
+    expect(loadPersonNames).not.toHaveBeenCalled();
   });
 
   it("allows admin accounts to add users and assign teamlead permissions", async () => {

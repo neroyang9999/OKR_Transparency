@@ -210,6 +210,24 @@ describe("alignment map model", () => {
     expect(model.groups[0].owner).toBe("Max Zheng");
   });
 
+  it("keeps bilingual labels on the visible objectives without changing member order or sharing emails", () => {
+    const records = [
+      record("SW-O1", "Software"),
+      { ...record("M2", "Software", "SW-O1", "member"), owner: "B", owner_email: "b@example.com" },
+      { ...record("M1", "Software", "SW-O1", "member"), owner: "A", owner_email: "a@example.com" }
+    ];
+    const first = { zh: "张三", en: "Zhang" };
+    const second = { zh: "艾琳", en: "Alice" };
+    const model = buildAlignmentMapModel(records, teams, { Software: "艾琳" },
+      (r) => r.owner_email === "a@example.com" ? first : second);
+
+    expect(model.groups[0].owner).toBe("艾琳");
+    expect(model.groups[0].objectives[0].ownerNames).toEqual(second);
+    expect(model.memberGroups[0].members.map((m) => [m.owner, m.ownerNames])).toEqual([["A", first], ["B", second]]);
+    expect(model.edges).toEqual(buildAlignmentMapModel(records, teams).edges);
+    expect(JSON.stringify(model)).not.toContain("@example.com");
+  });
+
   it("falls back to the configured owner label when no owner resolves", () => {
     const model = buildAlignmentMapModel([record("SW-O1", "Software")], teams);
 

@@ -13,7 +13,8 @@ import { resolveTeamOwner, selectableTeamOwners } from "@/lib/admin/team-owners"
 import { ConfidenceBadge, Score, TypeBadge } from "@/components/okr-status";
 import { Badge } from "@/components/ui/badge";
 import { OkrEditBoard } from "@/components/okr-edit-board";
-import { type AdminConfig, type AdminUser } from "@/lib/admin/config";
+import { type AdminConfig, type AdminTeam } from "@/lib/admin/config";
+import { loadPersonNames } from "@/lib/admin/person-names";
 import { getPageAccess } from "@/lib/admin/page-access";
 import { getTeamEditPolicy } from "@/lib/admin/permissions";
 import type { OkrRecord } from "@/lib/okr/types";
@@ -46,7 +47,6 @@ export default async function HomePage({
   const selectedPeriodLabel = selectedPeriodInfo?.shortLabel ?? selectedPeriod;
   const okrEditable = allowsOkrEdits(selectedPeriodInfo?.status);
   const progressReadOnlyNote = allowsProgressUpdates(selectedPeriodInfo?.status) ? undefined : progressClosedReason(selectedPeriodInfo?.status, lang);
-  const teamNav = buildTeamNav(adminConfig);
   const selectedMember = normalizeMember(member, selectedTeam, adminConfig);
   const selectedTeamOwner = adminConfig.teams.find((item) => item.name === selectedTeam && item.enabled)?.owner ?? selectedTeam;
   const selectedOwnerScope = selectedMember
@@ -63,16 +63,23 @@ export default async function HomePage({
     );
   }
 
-  const [periodSnapshot, progressNotes] = await Promise.all([
+  const [periodSnapshot, rawNotes, names] = await Promise.all([
     readPeriodSnapshot(selectedPeriod),
-    adminConfig.settings.allowProgressNotes ? readProgressNotes() : Promise.resolve([])
+    adminConfig.settings.allowProgressNotes ? readProgressNotes() : Promise.resolve([]),
+    loadPersonNames(adminConfig)
   ]);
+  const teamNav = buildTeamNav(adminConfig, names, lang);
+  const progressNotes = rawNotes.map(note => ({ ...note, updatedBy: names.owner(note.updatedBy)[lang] }));
+  const ownerAccount = selectedMember ?? resolveTeamOwner(adminConfig.users, { name: selectedTeam, owner: selectedTeamOwner });
+  const displayOwner = ownerAccount ? names.user(ownerAccount) : names.owner(selectedOwner);
+  const title = `${selectedMember ? displayOwner[lang] : selectedTeam} OKR`;
   const editPolicy = getTeamEditPolicy(adminConfig, selectedTeam, access);
   const baseDraft = mode === "edit" && editPolicy.canEdit && okrEditable ? await readDraft(selectedTeam, selectedPeriod) : null;
   // Asked for the editor on a period that takes no OKR changes: show why rather than an editor whose saves fail.
   const editClosedReason = mode === "edit" && editPolicy.canEdit && !okrEditable ? okrEditsClosedReason(selectedPeriodInfo?.status, lang) : "";
   const draft = baseDraft ? filterDraftByOwner(baseDraft, selectedOwnerAliases, selectedOwner, selectedOwnerScope) : null;
   const periodRecords = periodSnapshot.records;
+  const ownerLabels = Object.fromEntries(periodRecords.map((record) => [record.okr_id, names.record(record)[lang]]));
   const teamRecords = periodRecords.filter((record) => record.team === selectedTeam);
   const selectedRecords = selectedMember
     ? buildOwnerScopedRecords(teamRecords, selectedOwnerAliases)
@@ -88,7 +95,12 @@ export default async function HomePage({
         const parent = record.parent_id ? recordById.get(record.parent_id) : null;
         return !parent || parent.team !== selectedTeam;
       });
-  const alignmentOptions = getAlignmentOptions(periodRecords, selectedTeam, adminConfig, selectedMember ? "member" : "team");
+  const alignmentOptions = getAlignmentOptions(periodRecords, selectedTeam, adminConfig, selectedMember ? "member" : "team")
+    .map(option => ({
+      ...option,
+      owner: ownerLabels[option.id] ?? option.owner,
+      ownerNames: names.owner(option.owner)
+    }));
   const detailHref = (okrId: string) => hrefWithLang(
     buildOverviewHref({
       team: selectedTeam,
@@ -111,9 +123,10 @@ export default async function HomePage({
               lang={lang}
               alignmentOptions={alignmentOptions}
               teamOwner={selectedOwner}
+              displayOwner={displayOwner[lang]}
               policy={editPolicy}
               ownerEmail={selectedMember?.email}
-              title={selectedMember ? `${selectedMember.displayName} OKR` : `${selectedTeam} OKR`}
+              title={title}
               periods={periods}
             />
           ) : (
@@ -122,7 +135,7 @@ export default async function HomePage({
             <div className="flex min-w-0 items-center gap-3">
               <TeamAvatar name={selectedTeam} size="lg" />
               <div className="min-w-0">
-                <h1 className="truncate text-2xl font-semibold text-slate-950">{selectedMember ? `${selectedMember.displayName} OKR` : `${selectedTeam} OKR`}</h1>
+                <h1 className="truncate text-2xl font-semibold text-slate-950" title={selectedMember ? displayOwner[lang === "zh" ? "en" : "zh"] : undefined}>{title}</h1>
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
                   {selectedMember && (
                     <>
@@ -181,7 +194,8 @@ export default async function HomePage({
                   showProgressNotes={adminConfig.settings.allowProgressNotes}
                   progressReadOnlyNote={progressReadOnlyNote}
                   detailHref={detailHref}
-                  displayOwner={selectedOwner}
+                  displayOwner={displayOwner[lang]}
+                  ownerLabels={ownerLabels}
                   lang={lang}
                 />
               ))}
@@ -205,6 +219,7 @@ export default async function HomePage({
           )}
           <OkrDetailDrawer
             records={periodRecords}
+            ownerLabels={ownerLabels}
             progressNotes={progressNotes}
             showProgressNotes={adminConfig.settings.allowProgressNotes}
             progressReadOnlyNote={progressReadOnlyNote}
@@ -231,6 +246,7 @@ function ObjectiveBlock({
   progressReadOnlyNote,
   detailHref,
   displayOwner,
+  ownerLabels,
   lang
 }: {
   index: number;
@@ -243,6 +259,7 @@ function ObjectiveBlock({
   progressReadOnlyNote?: string;
   detailHref: (okrId: string) => string;
   displayOwner: string;
+  ownerLabels: Record<string, string>;
   lang: Lang;
 }) {
   const children = records.filter((record) => record.parent_id === objective.okr_id);
@@ -276,7 +293,7 @@ function ObjectiveBlock({
           >
             {t(lang, "targetPrefix")}{translateText(objective.objective, lang, objective.localized?.objective)}
           </OkrDetailLink>
-          {alignmentChain.length > 0 && <AlignmentPill chain={alignmentChain} lang={lang} />}
+          {alignmentChain.length > 0 && <AlignmentPill chain={alignmentChain} ownerLabels={ownerLabels} lang={lang} />}
           <div className="mt-3 flex items-center gap-3">
             <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
               <div className="h-full rounded-full bg-blue-500" style={{ width: `${progress}%` }} />
@@ -343,7 +360,7 @@ function KRRow({ kr, detailHref, lang }: { kr: OkrRecord; detailHref: string; la
   );
 }
 
-function AlignmentPill({ chain, lang }: { chain: OkrRecord[]; lang: Lang }) {
+function AlignmentPill({ chain, ownerLabels, lang }: { chain: OkrRecord[]; ownerLabels: Record<string, string>; lang: Lang }) {
   const primary = chain[0];
   const primaryKind = primary.kr ? "KR" : "O";
 
@@ -353,7 +370,7 @@ function AlignmentPill({ chain, lang }: { chain: OkrRecord[]; lang: Lang }) {
       <span>{lang === "en" ? "Aligned to" : "对齐"}</span>
       <span>{primary.team}</span>
       <span className="text-blue-300">/</span>
-      <span>{primary.owner}</span>
+      <span>{ownerLabels[primary.okr_id]}</span>
       <span className="rounded bg-white px-1">{primaryKind}</span>
       <span className="max-w-[360px] truncate">{translateText(primary.kr || primary.objective, lang, primary.kr ? primary.localized?.kr : primary.localized?.objective)}</span>
       {chain.slice(1).map((record) => {
@@ -363,7 +380,7 @@ function AlignmentPill({ chain, lang }: { chain: OkrRecord[]; lang: Lang }) {
             <span className="text-blue-300">→</span>
             <span>{record.team}</span>
             <span className="text-blue-300">/</span>
-            <span>{record.owner}</span>
+            <span>{ownerLabels[record.okr_id]}</span>
             <span className="rounded bg-white px-1">{kind}</span>
             <span className="max-w-[260px] truncate">{translateText(record.kr || record.objective, lang, record.kr ? record.localized?.kr : record.localized?.objective)}</span>
           </span>
@@ -383,7 +400,7 @@ function AlignmentPill({ chain, lang }: { chain: OkrRecord[]; lang: Lang }) {
                 <span className="flex items-center justify-between gap-3">
                   <span className="min-w-0">
                     <span className="block text-sm font-semibold text-slate-950">
-                      {index + 1}. {record.team} / {record.owner}
+                      {index + 1}. {record.team} / {ownerLabels[record.okr_id]}
                     </span>
                     <span className="mt-1 block text-xs text-slate-500">{record.okr_id} · {kind}</span>
                   </span>
@@ -530,38 +547,30 @@ function buildOverviewHref({
   return `/?${params.toString()}`;
 }
 
-function buildTeamNav(config: AdminConfig): TeamNavItem[] {
+function buildTeamNav(config: AdminConfig, names: Awaited<ReturnType<typeof loadPersonNames>>, lang: Lang): TeamNavItem[] {
   const enabledTeams = config.teams.filter((team) => team.enabled);
-  const membersByTeam = new Map<string, ReturnType<typeof membersForTeam>>();
-  enabledTeams.forEach((team) => membersByTeam.set(team.name, membersForTeam(config.users, team.name)));
+  const users = selectableTeamOwners(config.users);
+
+  function teamItem(team: AdminTeam) {
+    const owner = resolveTeamOwner(config.users, team);
+    const members = users
+      .filter((user) => user.teams.includes(team.name) && user.role !== "team_leader" && !(user.leaderTeams ?? []).includes(team.name))
+      .map((user) => ({ email: user.email, displayName: names.user(user), role: user.role }))
+      .sort((left, right) => left.displayName[lang].localeCompare(right.displayName[lang], lang));
+    return {
+      name: team.name,
+      owner: owner ? { email: owner.email, displayName: names.user(owner) } : null,
+      color: team.color,
+      members
+    };
+  }
 
   return enabledTeams
     .filter((team) => !team.parentTeam)
     .map((team) => ({
-      name: team.name,
-      owner: resolveTeamOwner(config.users, team)?.displayName ?? "",
-      color: team.color,
-      members: membersByTeam.get(team.name) ?? [],
-      children: enabledTeams
-        .filter((child) => child.parentTeam === team.name)
-        .map((child) => ({
-          name: child.name,
-          owner: resolveTeamOwner(config.users, child)?.displayName ?? "",
-          color: child.color,
-          members: membersByTeam.get(child.name) ?? []
-        }))
+      ...teamItem(team),
+      children: enabledTeams.filter((child) => child.parentTeam === team.name).map(teamItem)
     }));
-}
-
-function membersForTeam(users: AdminUser[], team: string) {
-  return selectableTeamOwners(users)
-    .filter((user) => user.teams.includes(team) && user.role !== "team_leader" && !(user.leaderTeams ?? []).includes(team))
-    .map((user) => ({
-      email: user.email,
-      displayName: user.displayName || user.email,
-      role: user.role
-    }))
-    .sort((left, right) => left.displayName.localeCompare(right.displayName));
 }
 
 function normalizeToken(value: string) {

@@ -29,6 +29,17 @@ describe("searchOkrs", () => {
     expect(searchOkrs([bilingual], { q: "现场逃逸" })).toHaveLength(1);
     expect(searchOkrs([bilingual], { q: "field escapes" })).toHaveLength(1);
   });
+
+  it("matches localized owners and pinyin without changing stored identity or bypassing filters", () => {
+    const item = { ...records[0], owner: "Legacy Name", owner_email: "test@example.com" };
+    const names = { record: () => ({ zh: "张三", en: "Alex Zhang", pinyin: "Zhang San" }) };
+
+    for (const q of ["张三", "ALEX ZHANG", "zhangsan", "san zhang", "Legacy Name"]) {
+      expect(searchOkrs([item], { q }, names)[0]).toBe(item);
+    }
+    expect(searchOkrs([item], { q: "张三", team: "QA" }, names)).toEqual([]);
+    expect(item).toMatchObject({ owner: "Legacy Name", owner_email: "test@example.com" });
+  });
 });
 
 function record(

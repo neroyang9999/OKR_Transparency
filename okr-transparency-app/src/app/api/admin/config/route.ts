@@ -1,7 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { AdminConfigConflictError, readAdminConfig, validateAdminConfigUpdate, writeAdminConfig, type AdminConfig } from "@/lib/admin/config";
 import { canManageAdmin, resolveRequestAccess } from "@/lib/admin/permissions";
+import { loadPersonNames } from "@/lib/admin/person-names";
 import { APP_VERSION } from "@/lib/app-version";
+import type { PersonName } from "@/lib/person-names";
 import { getStorageMode } from "@/lib/storage/mode";
 
 export async function GET(request: NextRequest) {
@@ -10,10 +12,16 @@ export async function GET(request: NextRequest) {
   if (!canManageAdmin(access)) {
     return NextResponse.json({ error: "Admin session required" }, { status: 401 });
   }
+  const names = await loadPersonNames(currentConfig);
+  const personNames = Object.fromEntries(currentConfig.users.map((user) => {
+    const { zh, en, pinyin }: PersonName = names.user(user);
+    return [user.email, { zh, en, pinyin }];
+  }));
   return NextResponse.json({
     config: currentConfig,
+    personNames,
     system: { appVersion: APP_VERSION, storageMode: getStorageMode() }
-  });
+  }, { headers: { "Cache-Control": "private, no-store" } });
 }
 
 export async function PUT(request: NextRequest) {

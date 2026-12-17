@@ -5,8 +5,9 @@ import { Badge } from "@/components/ui/badge";
 import { ConfidenceBadge, Score, TypeBadge } from "@/components/okr-status";
 import { hrefWithLang, t, translateText, type Lang } from "@/lib/i18n";
 import type { OkrRecord } from "@/lib/okr/types";
+import type { PersonName } from "@/lib/person-names";
 
-export function OkrRecordCard({ record, compact = false, lang = "zh" }: { record: OkrRecord; compact?: boolean; lang?: Lang }) {
+export function OkrRecordCard({ record, owner, compact = false, lang = "zh" }: { record: OkrRecord; owner: PersonName; compact?: boolean; lang?: Lang }) {
   return (
     <Card className="transition hover:border-slate-300 hover:shadow-sm">
       <CardContent className={compact ? "p-3" : "p-4"}>
@@ -28,7 +29,7 @@ export function OkrRecordCard({ record, compact = false, lang = "zh" }: { record
         <div className="mt-3 grid gap-2 text-xs text-slate-600 sm:grid-cols-3">
           <div>
             <span className="text-muted-foreground">{t(lang, "owner")}</span>
-            <div className="mt-0.5 font-medium text-slate-800">{record.owner}</div>
+            <div className="mt-0.5 font-medium text-slate-800" title={lang === "zh" ? owner.en : owner.zh}>{owner[lang]}</div>
           </div>
           <div>
             <span className="text-muted-foreground">{t(lang, "score")}</span>
