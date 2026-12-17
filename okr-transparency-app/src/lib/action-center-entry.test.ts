@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AdminConfig } from "./admin/config";
 import { accessFromAdminUser } from "./admin/permissions";
-import { buildMyKrEntryTeams } from "./action-center-entry";
+import { buildMyKrEntryTeams, canPromptForMyKrs } from "./action-center-entry";
 
 const config: AdminConfig = {
   version: 2,
@@ -30,6 +30,7 @@ describe("my KR entry teams", () => {
       enabled: true
     });
 
+    expect(canPromptForMyKrs(config, access)).toBe(true);
     expect(buildMyKrEntryTeams(config, access)).toEqual([
       { name: "Application", parentTeam: "Software", scope: "personal" }
     ]);
@@ -45,13 +46,14 @@ describe("my KR entry teams", () => {
       enabled: true
     });
 
+    expect(canPromptForMyKrs(config, access)).toBe(true);
     expect(buildMyKrEntryTeams(config, access)).toEqual([
       { name: "Software", parentTeam: "", scope: "personal" },
       { name: "Application", parentTeam: "Software", scope: "team" }
     ]);
   });
 
-  it("shows all enabled teams to a super admin", () => {
+  it("keeps team editing available without prompting an unassigned super admin for personal KRs", () => {
     const access = accessFromAdminUser({
       email: "admin@company.com",
       displayName: "Admin",
@@ -62,5 +64,7 @@ describe("my KR entry teams", () => {
     });
 
     expect(buildMyKrEntryTeams(config, access).map((team) => team.name)).toEqual(["Application", "Hardware", "Software"]);
+    expect(canPromptForMyKrs(config, access)).toBe(false);
+    expect(canPromptForMyKrs(config, { ...access, teams: ["Hardware"] })).toBe(true);
   });
 });
