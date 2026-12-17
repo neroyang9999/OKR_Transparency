@@ -17,6 +17,7 @@ vi.mock("@/lib/admin/permissions", () => ({
 vi.mock("@/lib/okr/drafts", () => ({ readDraft: vi.fn(), writeOwnerScopedDraft: vi.fn() }));
 vi.mock("@/lib/okr/edit-types", () => ({
   applyDraftObjectiveScope: vi.fn((draft) => draft),
+  retainDraftOwners: vi.fn((draft) => draft),
   filterDraftByOwner: vi.fn((draft) => draft),
   normalizeDraft: vi.fn((draft) => draft),
   withExistingLocalizedContent: vi.fn((draft) => draft),

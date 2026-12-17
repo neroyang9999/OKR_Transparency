@@ -309,7 +309,8 @@ describe("OKR edit draft helpers", () => {
       ...draft,
       objectives: [
         { ...draft.objectives[0], objectiveScope: "team" },
-        { ...draft.objectives[0], id: "SW-MEMBER-O1", objectiveScope: "member", ownerEmail: "lead@unitxlabs.com" }
+        { ...draft.objectives[0], id: "SW-MEMBER-O1", objectiveScope: "member", ownerEmail: "lead@unitxlabs.com",
+          keyResults: draft.objectives[0].keyResults.map(kr => ({ ...kr, id: "member-" + kr.id })) }
       ]
     };
     const teamScope = { objectiveScope: "team" as const };

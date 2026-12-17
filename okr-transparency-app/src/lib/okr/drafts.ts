@@ -1,6 +1,7 @@
 import { createHash } from "crypto";
 import { promises as fs } from "fs";
 import path from "path";
+import { dataDir } from "../storage/data-dir";
 import { draftToRecords, filterDraftByOwner, mergeDraftByOwner, normalizeDraft, recordsToDraft, validateDraft, type OkrDraft } from "./edit-types";
 import { readOkrSnapshotState, SnapshotConflictError, writeOkrSnapshot } from "./store";
 import type { OkrRecord, OkrSnapshot } from "./types";
@@ -15,8 +16,8 @@ import { readSnapshotVersion, writeSnapshotVersion } from "./snapshot-versions";
 import { canonicalOwnerName } from "../team-names";
 import type { OkrOwnerScope } from "./owner-scope";
 import { writeAppLog } from "../app-log";
+import { previewEnabled } from "../engineering/preview";
 
-const dataDir = path.join(process.cwd(), "data");
 const draftPath = path.join(dataDir, "okr-drafts.json");
 const periodSnapshotPath = path.join(dataDir, "okr-period-snapshots.json");
 const snapshotWriteAttempts = 6;
@@ -72,58 +73,75 @@ export async function readDraft(team: string, periodId: string): Promise<OkrDraf
   // A period nobody has published into starts blank. Seeding it from another
   // period's records would carry last quarter's objectives, ids included, into
   // this quarter's draft.
-  return recordsToDraft(await readPeriodRecords(periodId) ?? [], resolvedTeam, periodId);
+  const state = await readPeriodSnapshotState(periodId);
+  return { ...recordsToDraft(state.records ?? [], resolvedTeam, periodId), updatedAt: state.updatedAt ?? "" };
 }
 
-export async function writeDraft(draft: OkrDraft, teamOwner = draft.team, forceOwner = true, preserveStatus = false) {
+export class DraftConflictError extends Error {
+  constructor() {
+    super("草稿已更新，请先复制未保存的内容，再刷新核对。Draft changed. Copy your edits and reload.");
+  }
+}
+
+export async function writeDraft(draft: OkrDraft, teamOwner = draft.team, forceOwner = true, preserveStatus = false, expected?: string) {
   const normalizedDraft = normalizeDraft(draft, teamOwner, forceOwner);
   const nextDraft: OkrDraft = {
     ...normalizedDraft,
-    updatedAt: new Date().toISOString(),
+    updatedAt: new Date(Math.max(Date.now(), (Date.parse(expected || "") || 0) + 1)).toISOString(),
     objectives: preserveStatus
       ? normalizedDraft.objectives
       : normalizedDraft.objectives.map((objective) => ({ ...objective, status: "draft" }))
   };
 
   if (isFirestoreStorageEnabled()) {
-    await writeFirestoreDocument(draftDocumentPath(draft.team, draft.periodId), nextDraft);
+    const documentPath = draftDocumentPath(draft.team, draft.periodId);
+    const stored = expected === undefined ? null : await readFirestoreDocumentWithMetadata<OkrDraft>(documentPath);
+    if (stored && stored.value.updatedAt !== expected) throw new DraftConflictError();
+    try {
+      await writeFirestoreDocument(documentPath, nextDraft, expected === undefined ? {} :
+        stored ? { updateTime: stored.updateTime } : { exists: false });
+    } catch (error) {
+      if (error instanceof FirestorePreconditionError) throw new DraftConflictError();
+      throw error;
+    }
     return nextDraft;
   }
 
-  const file = await readDraftFile();
-  const index = file.drafts.findIndex((item) => item.team === draft.team && item.periodId === draft.periodId);
-  const drafts = index >= 0
-    ? file.drafts.map((item, itemIndex) => itemIndex === index ? nextDraft : item)
-    : [...file.drafts, nextDraft];
-
-  await fs.mkdir(dataDir, { recursive: true });
-  await fs.writeFile(draftPath, JSON.stringify({ version: 1, drafts }, null, 2), "utf8");
+  await serializePeriodFileWrite(async () => {
+    const file = await readDraftFile();
+    const index = file.drafts.findIndex(item => item.team === draft.team && item.periodId === draft.periodId);
+    if (index >= 0 && expected !== undefined && file.drafts[index].updatedAt !== expected) throw new DraftConflictError();
+    if (index >= 0) file.drafts[index] = nextDraft;
+    else file.drafts.push(nextDraft);
+    const temporaryPath = `${draftPath}.${process.pid}-${Date.now()}.tmp`;
+    await fs.mkdir(dataDir, { recursive: true });
+    await fs.writeFile(temporaryPath, JSON.stringify(file, null, 2), "utf8");
+    await replaceFile(temporaryPath, draftPath);
+  });
   return nextDraft;
 }
 
 export async function writeOwnerScopedDraft(draft: OkrDraft, ownerScope: OkrOwnerScope) {
   const current = await readDraft(draft.team, draft.periodId);
-  const nextDraft: OkrDraft = {
-    ...mergeDraftByOwner(current, draft, ownerScope.owner, ownerScope.aliases, "draft", ownerScope),
-    updatedAt: new Date().toISOString(),
-  };
-
-  return writeDraft(nextDraft, ownerScope.owner, false, true);
+  if (draft.updatedAt !== current.updatedAt) throw new DraftConflictError();
+  const merged = mergeDraftByOwner(current, draft, ownerScope.owner, ownerScope.aliases, "draft", ownerScope);
+  return writeDraft(merged, ownerScope.owner, false, true, current.updatedAt);
 }
 
-export async function publishDraft(team: string, periodId: string, teamOwner = team, ownerScope?: OkrOwnerScope, actor = teamOwner): Promise<{ snapshot: OkrSnapshot; errors: string[]; warnings: string[] }> {
+export async function publishDraft(team: string, periodId: string, teamOwner = team, ownerScope?: OkrOwnerScope, actor = teamOwner, expected?: string): Promise<{ snapshot: OkrSnapshot; errors: string[]; warnings: string[] }> {
   const draft = await readDraft(team, periodId);
+  if (expected !== undefined && draft.updatedAt !== expected) throw new DraftConflictError();
   const publishableDraft = ownerScope ? filterDraftByOwner(draft, ownerScope.aliases, ownerScope.owner, ownerScope) : draft;
   const validation = validateDraft(publishableDraft);
   if (validation.errors.length > 0) {
     return { snapshot: await readPeriodSnapshot(periodId), ...validation };
   }
 
-  const normalizedDraft = normalizeDraft(publishableDraft, ownerScope?.owner ?? teamOwner, true);
+  const normalizedDraft = normalizeDraft(publishableDraft, ownerScope?.owner ?? teamOwner, false);
   const publishedRecords = draftToRecords({
     ...normalizedDraft,
     objectives: normalizedDraft.objectives.map((objective) => ({ ...objective, status: "published" }))
-  }, ownerScope?.owner ?? teamOwner, true);
+  }, ownerScope?.owner ?? teamOwner, false);
 
   // Every team publishes into the period's one shared snapshot document, so
   // simultaneous publishes from unrelated teams collide on its optimistic lock.
@@ -134,6 +152,7 @@ export async function publishDraft(team: string, periodId: string, teamOwner = t
     const currentRecords = currentState.records ?? [];
     const candidate = buildPublicationCandidate(currentRecords, publishedRecords, {
       team,
+      removedIds: draft.removedIds ?? [],
       ownerAliases: ownerScope?.aliases,
       objectiveScope: ownerScope?.objectiveScope,
       ownerEmail: ownerScope?.ownerEmail
@@ -169,14 +188,18 @@ export async function publishDraft(team: string, periodId: string, teamOwner = t
       records: currentRecords.filter((record) => record.team === team)
     });
     await mirrorDefaultPeriodSnapshot(periodId, nextPeriodRecords, message);
-    await writeDraft({
-      ...(ownerScope
-        ? mergeDraftByOwner(draft, normalizedDraft, ownerScope.owner, ownerScope.aliases, "published", ownerScope)
-        : {
-            ...draft,
-            objectives: normalizedDraft.objectives.map((objective) => ({ ...objective, status: "published" as const }))
-          })
-    }, ownerScope?.owner ?? teamOwner, false, true);
+    const publishedDraft = ownerScope
+      ? mergeDraftByOwner(draft, normalizedDraft, ownerScope.owner, ownerScope.aliases, "published", ownerScope)
+      : { ...draft, objectives: normalizedDraft.objectives.map(objective => ({ ...objective, status: "published" as const })) };
+    const remaining = new Set(nextPeriodRecords.map(record => record.okr_id));
+    publishedDraft.removedIds = draft.removedIds?.filter(id => remaining.has(id)) ?? [];
+    try {
+      await writeDraft(publishedDraft, ownerScope?.owner ?? teamOwner, false, true, draft.updatedAt);
+    } catch (error) {
+      if (!(error instanceof DraftConflictError)) throw error;
+      // The snapshot committed. Leave any concurrent newer draft pending.
+      candidate.warnings.push("已发布所选版本，较新的草稿已保留。A newer draft was preserved.");
+    }
 
     return {
       snapshot: buildPeriodSnapshot(periodId, nextPeriodRecords, new Date().toISOString(), message),
@@ -289,6 +312,11 @@ export async function readPeriodSnapshot(periodId: string): Promise<OkrSnapshot>
 }
 
 async function readPeriodSnapshotState(periodId: string): Promise<PeriodSnapshotState> {
+  if (previewEnabled() && periodId === "2027-q1") {
+    const { projectPreview, previewData } = await import("../engineering/projection");
+    const records = projectPreview(await previewData());
+    return { records, updatedAt: null, revision: "local-preview" };
+  }
   const config = await readAdminConfig();
   const { stored, revision } = isFirestoreStorageEnabled()
     ? await readFirestorePeriodSnapshot(periodId)
@@ -388,9 +416,11 @@ async function readDraftFile(): Promise<DraftFile> {
   try {
     const text = await fs.readFile(draftPath, "utf8");
     const parsed = JSON.parse(text) as DraftFile;
-    return Array.isArray(parsed.drafts) ? parsed : { version: 1, drafts: [] };
-  } catch {
-    return { version: 1, drafts: [] };
+    if (!Array.isArray(parsed.drafts)) throw new Error("Invalid draft file");
+    return parsed;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { version: 1, drafts: [] };
+    throw error;
   }
 }
 
@@ -405,12 +435,14 @@ async function readPeriodSnapshotFileState(): Promise<{ file: PeriodSnapshotFile
   try {
     const text = await fs.readFile(periodSnapshotPath, "utf8");
     const parsed = JSON.parse(text) as PeriodSnapshotFile;
+    if (!Array.isArray(parsed.periods)) throw new Error("Invalid period snapshot file");
     return {
-      file: Array.isArray(parsed.periods) ? parsed : { version: 1, periods: [] },
+      file: parsed,
       revision: createHash("sha1").update(text).digest("hex")
     };
-  } catch {
-    return { file: { version: 1, periods: [] }, revision: "missing" };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { file: { version: 1, periods: [] }, revision: "missing" };
+    throw error;
   }
 }
 

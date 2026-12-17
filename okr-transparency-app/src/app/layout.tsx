@@ -5,6 +5,7 @@ import { FeedbackWidget } from "@/components/feedback-widget";
 import { getCurrentSessionUser } from "@/lib/admin/permissions";
 import { isIapAuthenticationRequired } from "@/lib/iap-auth";
 import "./globals.css";
+import { engineeringLive, previewEnabled } from "@/lib/engineering/preview";
 
 export const dynamic = "force-dynamic";
 
@@ -28,12 +29,13 @@ export default async function RootLayout({
   children: React.ReactNode;
 }>) {
   const iapMode = isIapAuthenticationRequired();
+  const preview = previewEnabled();
   const iapUser = iapMode ? await getCurrentSessionUser() : null;
 
   return (
     <html lang="zh-CN">
       <body>
-        <AuthProvider mode={iapMode ? "iap" : "authjs"} email={iapUser?.email}>
+        <AuthProvider mode={iapMode ? "iap" : "authjs"} email={iapUser?.email} preview={preview} engineering={engineeringLive()}>
           {children}
           <Suspense fallback={null}><FeedbackWidget /></Suspense>
         </AuthProvider>

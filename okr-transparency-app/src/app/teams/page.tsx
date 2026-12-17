@@ -12,14 +12,18 @@ import { toOkrTreeResponse } from "@/lib/okr/store";
 import type { OkrRecord } from "@/lib/okr/types";
 import type { PersonName } from "@/lib/person-names";
 import { periodLabel, type Period } from "@/lib/periods";
-import { periodsForViewer } from "@/lib/period-stages";
+import { periodsForViewer, resolveViewerPeriod } from "@/lib/period-stages";
+import { previewEnabled } from "@/lib/engineering/preview";
+
+const attentionPreviewSize = 6;
 
 export default async function TeamsPage({
   searchParams
 }: {
-  searchParams: Promise<{ team?: string; lang?: string }>;
+  searchParams: Promise<{ team?: string; lang?: string; period?: string }>;
 }) {
-  const [{ team, lang: rawLang }, pageAccess] = await Promise.all([searchParams, getPageAccess()]);
+  const { team, lang: rawLang, period } = await searchParams;
+  const pageAccess = await getPageAccess(period);
   if (!pageAccess.access) {
     return (
       <AppShell active="teams" hideNavigation>
@@ -28,27 +32,34 @@ export default async function TeamsPage({
     );
   }
 
+  const selectedPeriod = resolveViewerPeriod(period, pageAccess.adminConfig, pageAccess.access.role);
+  const engineering = previewEnabled() && selectedPeriod === "2027-q1";
   const [snapshot, names] = await Promise.all([
-    readPeriodSnapshot(pageAccess.adminConfig.defaultPeriodId),
+    readPeriodSnapshot(selectedPeriod),
     loadPersonNames(pageAccess.adminConfig)
   ]);
-  const data = toOkrTreeResponse(snapshot);
+  const data = toOkrTreeResponse(engineering && team !== "Engineering"
+    ? { ...snapshot, records: snapshot.records.filter(r => r.level !== "Engineering") }
+    : snapshot);
   const lang = normalizeLang(rawLang);
   const allLabel = t(lang, "all");
   const selectedTeam = team ?? allLabel;
   const currentRecords = team ? data.records.filter((record) => record.team === team) : data.records;
   const teams = team ? [team] : data.stats.teams;
   const configuredPeriods = periodsForViewer(pageAccess.adminConfig, pageAccess.access.role);
-  const periodRows = await getPeriodRows(team, data.records, lang, configuredPeriods, pageAccess.adminConfig.defaultPeriodId);
-  const attentionRecords = currentRecords
-    .filter((record) => record.confidence !== "Green" || record.risks || record.decisions_needed)
-    .slice(0, 6);
+  const periodRows = await getPeriodRows(team, data.records, lang, configuredPeriods, selectedPeriod);
+  const attentionRecords = currentRecords.filter((record) =>
+    (record.confidence !== "Green" && (!engineering || record.score !== null)) || record.risks || record.decisions_needed
+  );
+  const remainingAttention = attentionRecords.length - attentionPreviewSize;
   const objectiveGroups = groupByObjective(currentRecords);
 
   return (
-    <AppShell active="teams">
+    <AppShell active="teams" teamScope={{ team, period: selectedPeriod }}>
       <div className="mb-5">
-        <h1 className="text-2xl font-semibold text-slate-950">{t(lang, "teamView")}</h1>
+        <h1 className="text-2xl font-semibold text-slate-950">{lang === "zh" ? "团队统计" : "Team statistics"}
+          <span className="ml-3 text-sm font-normal text-slate-500">{configuredPeriods.find(item => item.id === selectedPeriod)?.shortLabel}</span>
+        </h1>
         <p className="mt-2 max-w-3xl text-sm leading-6 text-muted-foreground">
           {lang === "en"
             ? "Compare each team's current OKR health, historical period trend, and the Objective/KR details behind the status."
@@ -57,9 +68,9 @@ export default async function TeamsPage({
       </div>
 
       <div className="mb-5 flex flex-wrap gap-2">
-        <TeamFilter label={allLabel} selected={!team} lang={lang} />
+        <TeamFilter label={allLabel} selected={!team} lang={lang} period={selectedPeriod} />
         {data.stats.teams.map((teamName) => (
-          <TeamFilter key={teamName} label={teamName} team={teamName} selected={team === teamName} lang={lang} />
+          <TeamFilter key={teamName} label={teamName} team={teamName} selected={team === teamName} lang={lang} period={selectedPeriod} />
         ))}
       </div>
 
@@ -88,7 +99,7 @@ export default async function TeamsPage({
 
       <section className="mb-5 grid gap-3 xl:grid-cols-3">
         {teams.map((teamName) => (
-          <TeamHealthCard key={teamName} team={teamName} records={data.records.filter((record) => record.team === teamName)} lang={lang} />
+          <TeamHealthCard key={teamName} team={teamName} records={data.records.filter((record) => record.team === teamName)} lang={lang} period={selectedPeriod} />
         ))}
       </section>
 
@@ -127,7 +138,16 @@ export default async function TeamsPage({
           {attentionRecords.length === 0 ? (
             <div className="rounded-lg border border-border bg-white p-4 text-sm text-muted-foreground">{t(lang, "noHighRisk")}</div>
           ) : (
-            attentionRecords.map((record) => <AttentionItem key={record.okr_id} record={record} lang={lang} />)
+            attentionRecords.slice(0, attentionPreviewSize).map((record) => <AttentionItem key={record.okr_id} record={record} lang={lang} />)
+          )}
+          {remainingAttention > 0 && (
+            <details key={selectedPeriod + selectedTeam} className="group space-y-3">
+              <summary className="cursor-pointer rounded-md border border-border bg-white px-4 py-2 text-sm font-medium text-blue-700">
+                <span className="group-open:hidden">{lang === "en" ? `Show ${remainingAttention} more` : `展开其余 ${remainingAttention} 条`}</span>
+                <span className="hidden group-open:inline">{lang === "en" ? "Show fewer" : "收起"}</span>
+              </summary>
+              {attentionRecords.slice(attentionPreviewSize).map((record) => <AttentionItem key={record.okr_id} record={record} lang={lang} />)}
+            </details>
           )}
         </aside>
       </div>
@@ -135,8 +155,8 @@ export default async function TeamsPage({
   );
 }
 
-function TeamFilter({ label, team, selected, lang }: { label: string; team?: string; selected: boolean; lang: Lang }) {
-  const href = team ? `/teams?team=${encodeURIComponent(team)}` : "/teams";
+function TeamFilter({ label, team, selected, lang, period }: { label: string; team?: string; selected: boolean; lang: Lang; period: string }) {
+  const href = `/teams?period=${encodeURIComponent(period)}` + (team ? `&team=${encodeURIComponent(team)}` : "");
   return (
     <Link
       href={hrefWithLang(href, lang)}
@@ -159,10 +179,10 @@ function SummaryTile({ label, value, detail }: { label: string; value: string | 
   );
 }
 
-function TeamHealthCard({ team, records, lang }: { team: string; records: OkrRecord[]; lang: Lang }) {
+function TeamHealthCard({ team, records, lang, period }: { team: string; records: OkrRecord[]; lang: Lang; period: string }) {
   const summary = summarize(records);
   return (
-    <Link href={hrefWithLang(`/teams?team=${encodeURIComponent(team)}`, lang)} className="block rounded-lg border border-border bg-white p-4 shadow-subtle hover:border-blue-200 hover:bg-blue-50/30">
+    <Link href={hrefWithLang(`/teams?team=${encodeURIComponent(team)}&period=${encodeURIComponent(period)}`, lang)} className="block rounded-lg border border-border bg-white p-4 shadow-subtle hover:border-blue-200 hover:bg-blue-50/30">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">

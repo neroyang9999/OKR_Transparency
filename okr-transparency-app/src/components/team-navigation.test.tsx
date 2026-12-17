@@ -1,0 +1,157 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import TeamsPage from "../app/teams/page";
+import SearchPage from "../app/search/page";
+import { AppShell } from "./app-shell";
+import { PeriodSwitcher } from "./period-switcher";
+import { TeamSidebar } from "./team-sidebar";
+
+const route = vi.hoisted(() => ({ path: "/", params: new URLSearchParams() }));
+type Navigate = (event: { preventDefault(): void }) => void;
+const links = vi.hoisted(() => new Map<string, Navigate>());
+vi.mock("next/link", () => ({
+  default: ({ href, onNavigate, children }: { href: string; onNavigate?: Navigate; children: React.ReactNode }) => {
+    if (onNavigate) links.set(href, onNavigate);
+    return <a href={href}>{children}</a>;
+  }
+}));
+vi.mock("next/navigation", () => ({
+  usePathname: () => route.path, useSearchParams: () => route.params
+}));
+vi.mock("next-auth/react", () => ({ useSession: () => ({}) }));
+const useAppIdentity = vi.hoisted(() => vi.fn(() => ({ preview: true, engineering: false, mode: "iap", email: "test@example.org" })));
+vi.mock("@/components/auth-provider", () => ({ useAppIdentity }));
+vi.mock("@/lib/app-version", () => ({ APP_VERSION: "test" }));
+vi.mock("@/app/engineering/model", () => import("../app/engineering/model"));
+vi.mock("@/app/engineering/month-editor", () => import("../app/engineering/month-editor"));
+vi.mock("@/components/app-shell", () => import("./app-shell"));
+vi.mock("@/components/login-panel", () => ({}));
+vi.mock("@/components/okr-record-card", () => import("./okr-record-card"));
+vi.mock("@/components/okr-status", () => import("./okr-status"));
+vi.mock("@/components/ui/badge", () => import("./ui/badge"));
+vi.mock("@/components/ui/card", () => import("./ui/card"));
+vi.mock("@/lib/utils", () => import("../lib/utils"));
+vi.mock("@/lib/team-colors", () => import("../lib/team-colors"));
+vi.mock("@/lib/i18n", () => import("../lib/i18n"));
+vi.mock("@/lib/periods", () => import("../lib/periods"));
+vi.mock("@/lib/period-stages", () => import("../lib/period-stages"));
+vi.mock("@/lib/person-names", () => import("../lib/person-names"));
+vi.mock("@/lib/admin/person-names", () => ({
+  loadPersonNames: async () => ({ record: () => ({ zh: "测试", en: "Test" }) })
+}));
+vi.mock("@/lib/okr/types", () => import("../lib/okr/types"));
+vi.mock("@/lib/okr/search", () => import("../lib/okr/search"));
+vi.mock("@/lib/engineering/preview", () => ({ previewEnabled: () => true }));
+vi.mock("@/lib/admin/page-access", () => ({
+  getPageAccess: async (period: string) => {
+    const id = period === "2027-q1" ? period : "2026-q3";
+    return { access: { role: "user" }, adminConfig: { defaultPeriodId: id, periods: [{ id }] } };
+  }
+}));
+vi.mock("@/lib/okr/drafts", () => ({
+  readPeriodSnapshot: async () => ({
+    records: Array.from({ length: 26 }, (_, i) => ({
+      okr_id: "KR " + i, objective: "Goal " + i, team: i < 5 ? "QA" : "AI",
+      score: 0.4, confidence: i === 25 ? "Green" : "Yellow"
+    }))
+  })
+}));
+vi.mock("@/lib/okr/store", () => ({
+  toOkrTreeResponse: (snapshot: object) => ({ ...snapshot, stats: { teams: ["QA", "AI"] } })
+}));
+
+function visit(path: string, query: string) {
+  route.path = path;
+  route.params = new URLSearchParams(query);
+  return { searchParams: Promise.resolve(Object.fromEntries(route.params)) };
+}
+
+describe("team navigation", () => {
+  afterEach(() => {
+    links.clear();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows the live engineering navigation for an IAP account without preview labels", () => {
+    visit("/", "team=QA&period=2026-q3");
+    useAppIdentity.mockReturnValueOnce({ preview: false, engineering: true, mode: "iap", email: "test@example.org" });
+    const html = renderToStaticMarkup(<AppShell active="overview">Test</AppShell>);
+    const nav = html.split("<nav")[1].split("</nav>")[0];
+    expect(nav).toContain('href="/engineering?period=2026-q4"');
+    expect(nav).toContain("工程总表");
+    expect(html).toContain("test@example.org");
+    expect(html).not.toMatch(/本地预览|本地示例|模拟进展|Local preview|Local sample|Q1 demo/);
+  });
+
+  it("preserves the Q1 drill-down scope across team pages, without editor state", () => {
+    visit("/", "team=QA&period=2027-q1&lang=en&mode=edit");
+    const html = renderToStaticMarkup(<AppShell active="overview">Test</AppShell>);
+    for (const path of ["/", "/teams", "/map", "/search"]) {
+      expect(html).toContain(`href="${path}?team=QA&amp;period=2027-q1&amp;lang=en"`);
+    }
+  });
+
+  it.each(["2026-q4", "2026-q2"])("isolates the %s engineering master from team data", period => {
+    visit("/engineering", "period=" + period + "&team=QA&lang=en");
+    const html = renderToStaticMarkup(<AppShell active="engineering">Test</AppShell>);
+    for (const path of ["/", "/map", "/search"]) expect(html).toContain(`href="${path}?lang=en"`);
+  });
+
+  it.each(["/search", "/engineering?period=2026-q4&edit=KR1&lang=en"])("guards %s only for changed forms", href => {
+    visit("/engineering", "period=2026-q4&edit=KR1");
+    renderToStaticMarkup(<AppShell active="engineering">Test</AppShell>);
+    const querySelector = vi.fn().mockReturnValueOnce(null).mockReturnValue({});
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("document", { querySelector });
+    vi.stubGlobal("window", { confirm });
+    const preventDefault = vi.fn();
+    links.get(href)!({ preventDefault });
+    expect(confirm).not.toHaveBeenCalled();
+    links.get(href)!({ preventDefault });
+    expect(querySelector).toHaveBeenCalledWith('[data-okr-dirty="true"]');
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+  });
+
+  it("protects unsaved team drafts across navigation, language, team, member and period changes", () => {
+    visit("/", "team=QA&period=2026-q3&mode=edit");
+    const member = { email: "test@example.org", displayName: { zh:"测试", en:"Test" }, role: "user" };
+    const child = { name: "AI", owner: member, color: "blue", members: [] };
+    const items = [{ ...child, name: "QA", members: [member], children: [child] }];
+    renderToStaticMarkup(<AppShell active="overview">
+      <TeamSidebar items={items} selectedTeam="QA" period="2026-q3" lang="zh" />
+      <PeriodSwitcher selectedPeriod="2026-q3" selectedTeam="QA" mode="edit" lang="zh" />
+    </AppShell>);
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("document", { querySelector: () => ({}) });
+    vi.stubGlobal("window", { confirm });
+    const paths = [
+      "/my", "/engineering?period=2026-q4", "/teams?team=QA&period=2026-q3",
+      "/?team=QA&period=2026-q3&mode=edit&lang=en", "/?team=AI&period=2026-q3",
+      "/?team=QA&member=test%40example.org&period=2026-q3", "/?team=QA&period=2026-q2&mode=edit"
+    ];
+    for (const path of paths) {
+      const preventDefault = vi.fn();
+      links.get(path)!({ preventDefault });
+      expect(preventDefault).toHaveBeenCalledTimes(1);
+    }
+    expect(confirm).toHaveBeenCalledTimes(paths.length);
+  });
+
+  it.each([["2027-q1", "2027-q1"], ["unknown", "2026-q3"]])("links search results to the resolved period for %s", async (period, resolved) => {
+    const html = renderToStaticMarkup(await SearchPage(visit("/search", `team=QA&period=${period}&lang=en`)));
+    expect(html).toContain(`href="/okr/KR%200?period=${resolved}&amp;lang=en"`);
+    expect(html).toContain('title="测试">Test</div>');
+  });
+
+  it("counts the full queue and folds only the items after the sixth", async () => {
+    const html = renderToStaticMarkup(await TeamsPage(visit("/teams", "period=2026-q3")));
+    expect(html).toMatch(/需关注项<\/div><div[^>]*>25<\/div>/);
+    const queue = html.split("<aside")[1];
+    expect(queue.split("<details")[0].match(/<article/g)).toHaveLength(6);
+    expect(queue.match(/<article/g)).toHaveLength(25);
+    const filtered = renderToStaticMarkup(await TeamsPage(visit("/teams", "period=2026-q3&team=QA&lang=en")));
+    expect(filtered).toMatch(/Needs attention<\/div><div[^>]*>5<\/div>/);
+    expect(filtered.split("<aside")[1]).not.toContain("<details");
+  });
+});

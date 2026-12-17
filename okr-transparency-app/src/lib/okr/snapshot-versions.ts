@@ -1,5 +1,6 @@
 import { promises as fs } from "fs";
 import path from "path";
+import { dataDir } from "../storage/data-dir";
 import { documentIdFromParts } from "../storage/document-ids";
 import { listFirestoreCollection, readFirestoreDocument, writeFirestoreDocument } from "../storage/firestore";
 import { isFirestoreStorageEnabled } from "../storage/mode";
@@ -7,7 +8,6 @@ import type { OkrRecord } from "./types";
 import { readAdminConfig, type AdminConfig } from "../admin/config";
 import { resolveAdminTeamName } from "../admin/team-rename";
 
-const dataDir = path.join(process.cwd(), "data");
 const versionsPath = path.join(dataDir, "okr-snapshot-versions.json");
 
 export type SnapshotVersion = {

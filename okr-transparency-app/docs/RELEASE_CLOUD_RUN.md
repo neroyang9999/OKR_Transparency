@@ -14,7 +14,7 @@
 - 生产存储：Firestore
 - 扩缩容：`min-instances=1` / `max-instances=3` / `concurrency=80`（`cpu:1` / `memory:1Gi`）
 
-生产 OKR 数据不在镜像中。构建和切换镜像不会迁移、覆盖或删除 Firestore 数据。
+团队 OKR 和填报数据保存在 Firestore。构建和切换镜像不会迁移、覆盖或删除 Firestore 数据。工程总表的只读快照随私有镜像发布。
 
 ## 发布前检查
 
@@ -160,6 +160,8 @@ gcloud auth login xinyang.yang@unitxlabs.com
 
 ## 3. 构建并推送镜像
 
+从 v0.9.0 起，在干净的应用目录内准备工程总表快照。用 `node scripts/package-engineering-snapshots.mjs <审核过的快照源目录绝对路径>` 生成 `engineering-snapshots/`，或复用上次私有发布中已核验的同名目录。检查清单和季度范围，确认没有模拟填报。缺少清单会关闭工程总表。不要提交快照、原始月报或本地预览目录到 Git，也不要把它们放进 public。仅在受控的私有构建环境中打包。
+
 tag 要同时包含版本、PR 范围和提交 SHA，便于追溯：
 
 先替换下面 3 个变量，再执行后续命令。`VERSION_ID` 建议使用不含点号的短版本，例如 `v082`；`PR_ID` 写本次包含的 PR 范围，例如 `pr19-pr20`。
@@ -175,6 +177,7 @@ IMAGE_TAG="${VERSION_ID}-${PR_ID}-${MERGE_COMMIT_SHA}"
 
 ```bash
 gcloud builds submit \
+  --ignore-file=.dockerignore \
   --project=knowledge-base-496322 \
   --config=cloudbuild.yaml \
   --substitutions=_TAG=${IMAGE_TAG} \

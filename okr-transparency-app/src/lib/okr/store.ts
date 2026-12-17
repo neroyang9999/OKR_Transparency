@@ -1,5 +1,6 @@
 import { promises as fs } from "fs";
 import path from "path";
+import { dataDir } from "../storage/data-dir";
 import type { OkrSnapshot, OkrTreeResponse } from "./types";
 import { buildOkrTree, getOkrStats } from "./tree";
 import { FirestorePreconditionError, readFirestoreDocumentWithMetadata, writeFirestoreDocument } from "../storage/firestore";
@@ -8,7 +9,6 @@ import { canonicalOwnerName, canonicalTeamName } from "../team-names";
 import { readAdminConfig, type AdminConfig } from "../admin/config";
 import { resolveAdminTeamName } from "../admin/team-rename";
 
-const dataDir = path.join(process.cwd(), "data");
 // A mirror of the default period, kept for rolling back to builds that read it.
 // Period records come from `readPeriodRecords` / `readPeriodSnapshot` in drafts.ts,
 // which reads this only to take over from such a build.

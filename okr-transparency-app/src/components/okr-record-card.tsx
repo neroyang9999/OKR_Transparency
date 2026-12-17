@@ -3,11 +3,12 @@ import { ArrowUpRight, CircleAlert, GitBranch } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { ConfidenceBadge, Score, TypeBadge } from "@/components/okr-status";
-import { hrefWithLang, t, translateText, type Lang } from "@/lib/i18n";
+import { t, translateText, type Lang } from "@/lib/i18n";
 import type { OkrRecord } from "@/lib/okr/types";
+import { okrDetailHref } from "@/lib/periods";
 import type { PersonName } from "@/lib/person-names";
 
-export function OkrRecordCard({ record, owner, compact = false, lang = "zh" }: { record: OkrRecord; owner: PersonName; compact?: boolean; lang?: Lang }) {
+export function OkrRecordCard({ record, owner, period, compact = false, lang = "zh" }: { record: OkrRecord; owner: PersonName; period: string; compact?: boolean; lang?: Lang }) {
   return (
     <Card className="transition hover:border-slate-300 hover:shadow-sm">
       <CardContent className={compact ? "p-3" : "p-4"}>
@@ -18,7 +19,7 @@ export function OkrRecordCard({ record, owner, compact = false, lang = "zh" }: {
           <TypeBadge value={record.type} />
           <ConfidenceBadge value={record.confidence} />
         </div>
-        <Link href={hrefWithLang(`/teams?team=${encodeURIComponent(record.team)}`, lang)} className="group mt-3 block">
+        <Link href={okrDetailHref(record.okr_id, period, lang)} className="group mt-3 block">
           <h3 className="text-sm font-semibold leading-5 text-slate-950 group-hover:text-blue-700">
             {translateText(record.kr || record.objective, lang, record.kr ? record.localized?.kr : record.localized?.objective)}
           </h3>

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ChevronDown, Search, UserRound } from "lucide-react";
+import { guardNavigation } from "@/app/engineering/month-editor";
 import { hrefWithLang, t, type Lang } from "@/lib/i18n";
 import { matchesPersonName, type PersonName } from "@/lib/person-names";
 import { teamColor, teamInitials as initials } from "@/lib/team-colors";
@@ -26,11 +27,13 @@ export type TeamNavItem = TeamNavChild & { children: TeamNavChild[] };
 
 export function TeamSidebar({
   items,
+  period,
   selectedTeam,
   selectedMemberEmail,
   lang
 }: {
   items: TeamNavItem[];
+  period: string;
   selectedTeam: string;
   selectedMemberEmail?: string;
   lang: Lang;
@@ -92,7 +95,8 @@ export function TeamSidebar({
                   )}
                 >
                   <Link
-                    href={hrefWithLang(`/?team=${encodeURIComponent(item.name)}`, lang)}
+                    href={hrefWithLang(`/?team=${encodeURIComponent(item.name)}&period=${encodeURIComponent(period)}`, lang)}
+                    onNavigate={guardNavigation(lang === "en")}
                     prefetch={false}
                     className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5"
                   >
@@ -127,6 +131,7 @@ export function TeamSidebar({
                     {item.members.length > 0 && (
                       <MemberList
                         teamName={item.name}
+                        period={period}
                         members={item.members}
                         selectedMemberEmail={selectedMemberEmail}
                         lang={lang}
@@ -144,7 +149,8 @@ export function TeamSidebar({
                             )}
                           >
                             <Link
-                              href={hrefWithLang(`/?team=${encodeURIComponent(child.name)}`, lang)}
+                              href={hrefWithLang(`/?team=${encodeURIComponent(child.name)}&period=${encodeURIComponent(period)}`, lang)}
+                              onNavigate={guardNavigation(lang === "en")}
                               prefetch={false}
                               className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2"
                             >
@@ -172,6 +178,7 @@ export function TeamSidebar({
                             <div className="ml-7 mt-1 space-y-1 border-l border-slate-100 pl-3">
                               <MemberList
                                 teamName={child.name}
+                                period={period}
                                 members={child.members}
                                 selectedMemberEmail={selectedMemberEmail}
                                 lang={lang}
@@ -227,11 +234,13 @@ function useOpenTeams(initialOpen: string[]) {
 
 function MemberList({
   teamName,
+  period,
   members,
   selectedMemberEmail,
   lang
 }: {
   teamName: string;
+  period: string;
   members: TeamNavMember[];
   selectedMemberEmail?: string;
   lang: Lang;
@@ -243,7 +252,8 @@ function MemberList({
         return (
           <Link
             key={`${teamName}-${member.email}`}
-            href={hrefWithLang(`/?team=${encodeURIComponent(teamName)}&member=${encodeURIComponent(member.email)}`, lang)}
+            href={hrefWithLang(`/?team=${encodeURIComponent(teamName)}&member=${encodeURIComponent(member.email)}&period=${encodeURIComponent(period)}`, lang)}
+            onNavigate={guardNavigation(lang === "en")}
             prefetch={false}
             className={cn(
               "flex items-center gap-2 rounded-md px-3 py-1.5 text-xs hover:bg-slate-50",

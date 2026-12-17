@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { appendAdminEvent, readAdminConfig, type AdminConfig } from "@/lib/admin/config";
-import { publishDraft } from "@/lib/okr/drafts";
+import { DraftConflictError, publishDraft } from "@/lib/okr/drafts";
 import { ownerScopeForMember, ownerScopeForTeam } from "@/lib/okr/owner-scope";
 import { SnapshotConflictError } from "@/lib/okr/store";
 import { authorizePublish, getTeamEditPolicy, resolveRequestAccess, validateOkrEditablePeriod, type UserAccess } from "@/lib/admin/permissions";
@@ -11,7 +11,7 @@ export async function POST(request: NextRequest) {
     const access = await resolveRequestAccess(request, config);
     if (!access) return NextResponse.json({ error: "Login required" }, { status: 401 });
 
-    const body = await request.json() as { team?: string; periodId?: string; ownerEmail?: string };
+    const body = await request.json() as { team?: string; periodId?: string; ownerEmail?: string; updatedAt?: string };
     const team = body.team ?? "Software";
     const periodId = body.periodId ?? config.defaultPeriodId;
     const ownerScope = body.ownerEmail
@@ -25,7 +25,7 @@ export async function POST(request: NextRequest) {
       : authorizePublish(config, access, team, periodId);
     if (!authorization.ok) return NextResponse.json({ error: authorization.error }, { status: 403 });
 
-    const result = await publishDraft(team, periodId, ownerScope.owner, ownerScope, access.displayName);
+    const result = await publishDraft(team, periodId, ownerScope.owner, ownerScope, access.displayName, body.updatedAt);
     if (result.errors.length > 0) {
       await appendAdminEvent({
         type: "publish",
@@ -43,6 +43,7 @@ export async function POST(request: NextRequest) {
     });
     return NextResponse.json(result);
   } catch (error) {
+    if (error instanceof DraftConflictError) return NextResponse.json({ error: error.message }, { status: 409 });
     await appendAdminEvent({
       type: "publish",
       actor: "Admin",

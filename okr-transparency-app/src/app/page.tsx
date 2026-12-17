@@ -4,6 +4,7 @@ import {
   Link2
 } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
+import { previewEnabled } from "@/lib/engineering/preview";
 import { LoginPanel } from "@/components/login-panel";
 import { OkrDetailDrawer, OkrDetailLink } from "@/components/okr-detail-drawer";
 import { PeriodStageTag, PeriodSwitcher } from "@/components/period-switcher";
@@ -34,10 +35,8 @@ export default async function HomePage({
 }: {
   searchParams: Promise<{ team?: string; period?: string; lang?: string; mode?: string; member?: string; detail?: string }>;
 }) {
-  const [{ team, period, lang: rawLang, mode, member, detail }, pageAccess] = await Promise.all([
-    searchParams,
-    getPageAccess()
-  ]);
+  const { team, period, lang: rawLang, mode, member, detail } = await searchParams;
+  const pageAccess = await getPageAccess(period);
   const { adminConfig, sessionUser, access } = pageAccess;
   const lang = normalizeLang(rawLang ?? adminConfig.settings.defaultLanguage);
   const selectedTeam = normalizeTeam(team, adminConfig);
@@ -114,11 +113,12 @@ export default async function HomePage({
   return (
     <AppShell active="overview" compactOnLaptop>
       <div className="grid min-h-[calc(100vh-104px)] gap-5 lg:grid-cols-[300px_1fr]">
-        <TeamSidebar items={teamNav} selectedTeam={selectedTeam} selectedMemberEmail={selectedMember?.email} lang={lang} />
+        <TeamSidebar items={teamNav} selectedTeam={selectedTeam} selectedMemberEmail={selectedMember?.email} lang={lang} period={selectedPeriod} />
 
         <section className="min-w-0">
           {draft ? (
             <OkrEditBoard
+              key={JSON.stringify([selectedTeam, selectedPeriod, selectedMember?.email, lang, draft.updatedAt])}
               initialDraft={draft}
               lang={lang}
               alignmentOptions={alignmentOptions}
@@ -298,7 +298,7 @@ function ObjectiveBlock({
             <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
               <div className="h-full rounded-full bg-blue-500" style={{ width: `${progress}%` }} />
             </div>
-            <span className="flex-none text-sm font-bold tabular-nums text-slate-700">{progress}%</span>
+            <span className="flex-none text-sm font-bold tabular-nums text-slate-700">{previewEnabled() && objective.score === null ? "待填" : progress + "%"}</span>
           </div>
 
           <div className="mt-5 flex flex-col gap-2.5">
@@ -348,7 +348,7 @@ function KRRow({ kr, detailHref, lang }: { kr: OkrRecord; detailHref: string; la
           className="shrink-0"
           tone={kr.confidence === "Green" ? "green" : kr.confidence === "Red" ? "red" : "yellow"}
         >
-          {progress}%
+          {previewEnabled() && kr.score === null ? "待填" : progress + "%"}
         </Badge>
       </div>
       <div className="mt-3 pl-7">

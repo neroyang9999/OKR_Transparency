@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { guardNavigation } from "@/app/engineering/month-editor";
 import { periodHref, periodLabel, periods, type Period } from "@/lib/periods";
 import { periodStageLabel } from "@/lib/period-stages";
 import { t, type Lang } from "@/lib/i18n";
@@ -80,6 +81,7 @@ function PeriodTab({
   return (
     <Link
       href={periodHref(period.id, selectedTeam, lang, mode, selectedMemberEmail)}
+      onNavigate={selected ? event => event.preventDefault() : guardNavigation(lang === "en")}
       prefetch={false}
       className={cn(
         "grid h-10 min-w-40 place-items-center border-l border-border px-5 text-sm font-medium transition-colors",
@@ -146,7 +148,7 @@ function PeriodArrow({
     return (
       <span
         className="group relative grid h-10 w-10 shrink-0 place-items-center text-slate-300"
-        aria-label={`${label}不可用`}
+        aria-label={lang === "en" ? `${label} unavailable` : `${label}不可用`}
       >
         {icon}
         <span className={tooltipClassName}>{tooltip}</span>
@@ -157,6 +159,7 @@ function PeriodArrow({
   return (
     <Link
       href={periodHref(period.id, selectedTeam, lang, mode, selectedMemberEmail)}
+      onNavigate={guardNavigation(lang === "en")}
       prefetch={false}
       className="group relative grid h-10 w-10 shrink-0 place-items-center border-l border-border text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-950"
       aria-label={label}

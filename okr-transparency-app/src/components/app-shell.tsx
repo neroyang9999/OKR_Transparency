@@ -4,28 +4,27 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useSearchParams, type ReadonlyURLSearchParams } from "next/navigation";
 import { signIn, signOut, useSession } from "next-auth/react";
-import { BarChart3, BriefcaseBusiness, GitBranch, Search, Users } from "lucide-react";
+import { BarChart3, BriefcaseBusiness, GitBranch, Search, Table2, UserRound, Users } from "lucide-react";
 import { useAppIdentity } from "@/components/auth-provider";
 import { APP_VERSION } from "@/lib/app-version";
+import { activePeriod } from "@/app/engineering/model";
+import { guardNavigation } from "@/app/engineering/month-editor";
 import { hrefWithLang, normalizeLang, t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import styles from "./preview-nav.module.css";
 
-const navItems = [
-  { href: "/", id: "overview", labelKey: "overview", icon: BarChart3 },
-  { href: "/my", id: "myActions", labelKey: "myActions", icon: BriefcaseBusiness },
-  { href: "/map", id: "okrMap", labelKey: "okrMap", icon: GitBranch },
-  { href: "/teams", id: "teams", labelKey: "teams", icon: Users },
-  { href: "/search", id: "search", labelKey: "search", icon: Search }
-] as const;
+const boardHref = "/engineering?period=" + activePeriod;
 
 export function AppShell({
   children,
   active,
+  teamScope,
   hideNavigation = false,
   compactOnLaptop = false
 }: {
   children: React.ReactNode;
   active: string;
+  teamScope?: { team?: string; period: string };
   hideNavigation?: boolean;
   compactOnLaptop?: boolean;
 }) {
@@ -35,92 +34,129 @@ export function AppShell({
   const { data: session } = useSession();
   const identity = useAppIdentity();
   const currentEmail = identity.mode === "iap" ? identity.email : session?.user?.email;
-  /** Only the page body changes width per route; the header is fixed chrome and stays put.
-   *  The overview runs wider than the default: its Objective cards stack in a single column, so
-   *  the surplus on a wide monitor goes into the cards themselves rather than into empty margin. */
+  const preview = identity.preview;
+  const engineering = preview || identity.engineering;
+  const zh = lang === "zh";
+  const onBoard = pathname === "/engineering";
+  const boardPeriod = preview && (teamScope?.period ?? searchParams.get("period")) === "2027-q1";
+  const inTeamView = pathname === "/" || pathname === "/teams";
+  const activeNav = inTeamView || active === "teams" ? "overview" : active;
+  const home = hrefWithLang(engineering ? boardHref : "/", lang);
+  const report = hrefWithLang(boardHref + "&tab=monthly", lang);
+  const accountLabel = preview ? (zh ? "本地预览" : "Local preview") : currentEmail || (zh ? "账户" : "Account");
+
+  // Only the standalone master has a separate scope. Q1 drill-downs are team pages.
+  const scope = new URLSearchParams();
+  if (!onBoard) {
+    const team = teamScope ? teamScope.team : searchParams.get("team");
+    const period = teamScope?.period ?? searchParams.get("period");
+    if (team) scope.set("team", team);
+    if (period) scope.set("period", period);
+  }
+  const scopedHref = (path: string) => hrefWithLang(`${path}?${scope}`, lang);
+  const searchHref = scopedHref("/search");
+  const navItems = [
+    { href: home, id: "engineering", label: zh ? "工程总表" : "Engineering", icon: Table2 },
+    { href: hrefWithLang("/my", lang), id: "myActions", label: t(lang, "myActions"), icon: BriefcaseBusiness },
+    { href: scopedHref("/"), id: "overview", label: t(lang, "teamOkrs"), icon: Users },
+    { href: scopedHref("/map"), id: "okrMap", label: t(lang, "okrMap"), icon: GitBranch }
+  ].filter(item => engineering || item.id !== "engineering");
+
+  // Tabs use history.replaceState on the board. Explicit links back to that route must reset its local state.
+  function navigate(href: string) {
+    if (!onBoard || (href !== home && href !== report)) return guardNavigation(!zh);
+    return (event: { preventDefault(): void }) => {
+      // The form's beforeunload handler guards full reloads.
+      event.preventDefault();
+      window.location.assign(href);
+    };
+  }
+
   const contentWidth =
     active === "okrMap" ? "max-w-none" : active === "overview" ? "max-w-[1600px]" : "max-w-7xl";
 
   return (
-    <div className="min-h-screen">
-      {/* The header is deliberately outside any page-level compaction: it has to render at the
-          same size and in the same place on every route, or navigating resizes the nav bar. */}
-      <header className="sticky top-0 z-20 border-b border-border bg-white/92 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-3 short:py-2">
-          <Link href={hrefWithLang("/", lang)} className="flex items-center gap-3">
-            <div className="flex h-9 w-11 items-center justify-center rounded-md bg-black px-1.5">
-              <Image
-                src="/unitx-x-logo.png"
-                alt="UnitX"
-                width={272}
-                height={185}
-                className="h-auto w-full object-contain"
-                priority
-              />
-            </div>
-            <div>
-              <div className="flex items-center gap-2 text-sm font-semibold leading-4">
-                <span>{t(lang, "brandTitle")}</span>
-                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium leading-none text-slate-500">
-                  v{APP_VERSION}
-                </span>
-              </div>
-              <div className="text-xs text-muted-foreground">{t(lang, "brandSubtitle")}</div>
-            </div>
+    <div className={styles.shell}>
+      <header className={cn(styles.header, !onBoard && "sticky top-0 z-20")}>
+        <div className={styles.bar}>
+          <Link href={home} prefetch={false} onNavigate={navigate(home)} className={styles.brand}>
+            <Image src="/unitx-x-logo.png" alt="UnitX" width={40} height={32} unoptimized />
+            <span>{t(lang, "brandTitle")}</span>
           </Link>
-          <nav className="flex min-w-0 items-center gap-1">
+          {!hideNavigation && (
+            <nav aria-label={zh ? "主导航" : "Main navigation"}>
+              {navItems.map(({ href, id, label, icon: Icon }) => (
+                <Link
+                  key={id}
+                  href={href}
+                  prefetch={false}
+                  onNavigate={navigate(href)}
+                  aria-current={activeNav === id ? "page" : undefined}
+                  aria-label={label}
+                  title={label}
+                >
+                  <Icon size={16} /><span data-label={label}>{label}</span>
+                </Link>
+              ))}
+            </nav>
+          )}
+          <div className={styles.tools}>
             {!hideNavigation && (
               <>
-                {navItems.map((item) => {
-                  const Icon = item.icon;
-                  const label = t(lang, item.labelKey);
-                  return (
-                    <Link
-                      key={item.href}
-                      href={hrefWithLang(item.href, lang)}
-                      className={cn(
-                        "inline-flex h-9 items-center gap-2 rounded-md px-3 text-sm text-slate-600 hover:bg-slate-100 hover:text-slate-950",
-                        active === item.id && "bg-slate-950 text-white hover:bg-slate-950 hover:text-white"
-                      )}
-                      title={label}
-                    >
-                      <Icon className="h-4 w-4" />
-                      <span className="hidden lg:inline">{label}</span>
-                    </Link>
-                  );
-                })}
-                {currentEmail && identity.mode === "iap" ? (
-                  <span
-                    className="hidden h-9 max-w-44 items-center rounded-md px-3 text-sm font-medium text-slate-500 xl:inline-flex"
-                    title={currentEmail}
-                  >
-                    <span className="truncate">{currentEmail}</span>
-                  </span>
-                ) : currentEmail ? (
-                  <button
-                    type="button"
-                    onClick={() => void signOut()}
-                    className="hidden h-9 max-w-44 items-center rounded-md px-3 text-sm font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-950 xl:inline-flex"
-                    title={currentEmail}
-                  >
-                    <span className="truncate">{currentEmail}</span>
-                  </button>
-                ) : identity.mode === "authjs" ? (
-                  <button
-                    type="button"
-                    onClick={() => void signIn("google")}
-                    className="hidden h-9 items-center rounded-md px-3 text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-950 md:inline-flex"
-                  >
-                    登录
-                  </button>
-                ) : null}
+                {preview && <span className={styles.indicator}>
+                  {onBoard ? accountLabel
+                    : boardPeriod ? (zh ? "Q1 模拟进展" : "Q1 demo")
+                    : zh ? "本地示例" : "Local sample"}
+                </span>}
+                <Link
+                  className={styles.search}
+                  href={searchHref}
+                  prefetch={false}
+                  onNavigate={navigate(searchHref)}
+                  title={t(lang, "search")}
+                  aria-label={t(lang, "search")}
+                  aria-current={active === "search" ? "page" : undefined}
+                >
+                  <Search size={18} />
+                </Link>
               </>
             )}
             <LanguageToggle pathname={pathname} searchParams={searchParams} />
-          </nav>
+            {!hideNavigation && (
+              <details
+                className={styles.account}
+                onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}
+                onKeyDown={event => { if (event.key === "Escape") event.currentTarget.open = false; }}
+              >
+                <summary aria-label={preview ? (zh ? "本地预览账户" : "Preview account") : accountLabel} title={accountLabel}><UserRound size={17} /></summary>
+                <div>
+                  <small>{accountLabel} · v{APP_VERSION}</small>
+                  {engineering ? (
+                    <Link prefetch={false} href={report} onNavigate={navigate(report)}>{zh ? "工程月报" : "Monthly progress"}</Link>
+                  ) : identity.mode === "authjs" && (
+                    currentEmail
+                      ? <button type="button" onClick={() => void signOut()}>{zh ? "退出登录" : "Sign out"}</button>
+                      : <button type="button" onClick={() => void signIn("google")}>{zh ? "登录" : "Sign in"}</button>
+                  )}
+                </div>
+              </details>
+            )}
+          </div>
         </div>
       </header>
-      <main className={cn("mx-auto px-5 py-6 short:py-4", contentWidth, compactOnLaptop && "overview-laptop-compact")}>
+      {!hideNavigation && inTeamView && (
+        <nav className={cn(styles.board, styles.teamTabs)} aria-label={zh ? "团队视图" : "Team views"}>
+          <Link href={scopedHref("/")} prefetch={false} onNavigate={guardNavigation(!zh)} aria-current={pathname === "/" ? "page" : undefined}>
+            <Users size={16} />{zh ? "团队目标" : "Objectives"}
+          </Link>
+          <Link href={scopedHref("/teams")} prefetch={false} onNavigate={guardNavigation(!zh)} aria-current={pathname === "/teams" ? "page" : undefined}>
+            <BarChart3 size={16} />{zh ? "团队统计" : "Statistics"}
+          </Link>
+        </nav>
+      )}
+      <main className={onBoard
+        ? styles.board
+        : cn("mx-auto px-5 py-6 short:py-4", contentWidth, compactOnLaptop && "overview-laptop-compact")}>
         {children}
       </main>
     </div>
@@ -152,6 +188,7 @@ function LanguageToggle({
         <Link
           key={lang}
           href={hrefFor(lang)}
+          onNavigate={lang === currentLang ? event => event.preventDefault() : guardNavigation(currentLang === "en")}
           prefetch={false}
           className={cn(
             "grid h-7 min-w-9 place-items-center rounded px-2 text-slate-600 hover:bg-slate-100 hover:text-slate-950",

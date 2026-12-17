@@ -4,6 +4,13 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
+## v0.9.0 - 2026-12-17
+
+- Add the Engineering board with quarterly plans, monthly comparisons, source links and a presentation mode. Keep archived reports read-only and flag missing or conflicting results.
+- Use the four-item navigation, put search on the right and group team statistics with Team OKRs. Keep team and quarter selections when following links.
+- Guard team and personal draft saves and publishing against missing records and stale revisions. Preserve unchanged owners and check-in dates.
+- Refresh monthly meetings after check-ins, exclude transferred work from due counts and show comparable progress separately.
+
 ## v0.8.11 - 2026-12-17
 
 - Show member and owner names in the selected language. Use existing English names or local pinyin when needed, and support searches across both spellings. Roster previews refresh display names without changing accounts, ownership or access.

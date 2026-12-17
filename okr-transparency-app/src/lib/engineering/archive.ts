@@ -1,0 +1,110 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { engineeringLive, previewDir, previewEnabled, snapshotDir } from "./preview";
+import { period, quarterHref } from "../../app/engineering/model";
+import { matchingTeam, type PastQuarter } from "./past-progress";
+
+type Result = { text: string; summary?: string; owner?: string; actual?: string; completion?: string; variance?: string };
+export type ArchiveTeam = { name: string; source?: string; objectives: { title: string; summary?: string; results: Result[] }[] };
+type ArchiveQuarter = { period: string; source: string; teams: ArchiveTeam[] };
+
+async function englishHeadings(): Promise<Record<string, string>> {
+  try {
+    return JSON.parse(await readFile(path.join(previewEnabled() ? previewDir : snapshotDir(), "history-english.json"), "utf8"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw error;
+  }
+}
+
+// Derive review notes from matching source rows without changing reported scores.
+export function flagDiscrepancies(periodId: string, data: PastQuarter, teams: ArchiveTeam[]) {
+  const endMonth = Number(periodId.at(-1)) * 3;
+  for (const team of data.teams) {
+    const master = teams.find(t => t.name === team.name);
+    const owners = new Set(team.items.map(item => item.owner));
+    for (const item of team.items) {
+      for (const entry of item.entries) {
+        const owner = entry?.target.match(/\[([^\]]+)\]\s*$/)?.[1];
+        if (entry && owner && item.owner && owner !== item.owner && owners.has(owner)) {
+          entry.review = {
+            kind: "owner",
+            zh: `署名待核 · Master 署名 ${item.owner}，月报署名 ${owner}。`,
+            en: `Owner needs review. Master lists ${item.owner}. The monthly report lists ${owner}.`
+          };
+        }
+      }
+      const [, prior, final] = item.entries;
+      if (final?.score == null || final.conflict) continue;
+      const fraction = prior?.actual.match(/^(\d+)\/(\d+)$/);
+      const percent = final.actual.match(/^(\d+(?:\.\d+)?)%$/);
+      const target = final.target.match(/\d+(?:\.\d+)?%/)?.[0];
+      if (prior?.score != null && prior.score !== final.score && prior.target === final.target && target &&
+          fraction && percent && Number(fraction[2]) > 0 && Number(fraction[1]) * 100 === Number(percent[1]) * Number(fraction[2])) {
+        final.review = {
+          kind: "basis",
+          zh: `评分口径待核 · 目标均为 ${target}。${endMonth-1} 月实绩 ${prior.actual}，${endMonth} 月实绩 ${final.actual}，原表分别计 ${prior.score}% 和 ${final.score}%。保留两月原分，不计算涨跌。`,
+          en: `Scoring needs review. Both months targeted ${target}. Actuals of ${prior.actual} and ${final.actual} received scores of ${prior.score}% and ${final.score}%. The scores are preserved and excluded from the change.`
+        };
+      }
+      for (const result of master?.objectives[item.o - 1]?.results ?? []) {
+        const prefix = result.text.match(/^\[(\d+(?:\.\d+)?)%\]KR(\d+): /);
+        if (!prefix || Number(prefix[2]) !== item.kr || result.text.slice(prefix[0].length) !== item.goal ||
+            Number(prefix[1]) === final.score) continue;
+        final.review = {
+          kind: "score",
+          zh: `分数冲突 · Master 标注 [${prefix[1]}%]，${endMonth} 月月报为 ${final.score}%。月报均值保留 ${final.score}%，不计算该项涨跌。`,
+          en: `Scores differ. Master shows [${prefix[1]}%] and the final report shows ${final.score}%. The report average uses ${final.score}%. This KR is excluded from the change.`
+        };
+      }
+    }
+  }
+  return data;
+}
+
+export async function readPastProgress(periodId: string, teams: ArchiveTeam[]): Promise<PastQuarter | null> {
+  if (!previewEnabled() && !engineeringLive()) return null;
+  try {
+    const file = await readFile(path.join(previewEnabled() ? previewDir : snapshotDir(), "history-progress.json"), "utf8");
+    const progress: Record<string, PastQuarter> = JSON.parse(file);
+    const data = progress[periodId];
+    if (!data) return null;
+    const headings = await englishHeadings();
+    const titles = data.teams.flatMap(team => [
+      ...team.objectives.map(o => o.title),
+      ...team.items.flatMap(item => [item.title, item.difference, ...item.entries.flatMap(e => [e?.title, e?.change])])
+    ]);
+    data.english = Object.fromEntries(titles.flatMap(t => t && headings[t] ? [[t, headings[t]]] : []));
+    return flagDiscrepancies(periodId, data, teams);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+export async function readArchive(): Promise<ArchiveQuarter[]> {
+  if (!previewEnabled() && !engineeringLive()) return [];
+  try {
+    const archive: ArchiveQuarter[] = JSON.parse(await readFile(path.join(previewEnabled() ? previewDir : snapshotDir(), "history.json"), "utf8"));
+    const headings = await englishHeadings();
+    for (const { teams } of archive) for (const team of teams) for (const o of team.objectives) {
+      o.summary = headings[o.title];
+      for (const r of o.results) r.summary = headings[r.text];
+    }
+    return archive;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+}
+
+// Client-side team filters can change after rendering. Only send names for other quarters.
+export function quarterChoices(archive: ArchiveQuarter[], english: boolean, group?: string) {
+  return [
+    { id: period, href: quarterHref(period, english) },
+    ...archive.map(item => {
+      const teams = item.teams.map(team => team.name);
+      return { id: item.period, teams, href: quarterHref(item.period, english, matchingTeam(teams, group)) };
+    })
+  ];
+}

@@ -1,6 +1,9 @@
 import Link from "next/link";
 import { AlertTriangle, ArrowRight, BriefcaseBusiness, CalendarClock, CheckCircle2, ClipboardCheck, GitBranch, PenLine, Target } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
+import { engineeringLive, englishCopy, previewEnabled } from "@/lib/engineering/preview";
+import { previewSession } from "@/lib/engineering/session";
+import { EngineeringActions } from "../engineering/my-actions";
 import { LoginPanel } from "@/components/login-panel";
 import { ConfidenceBadge } from "@/components/okr-status";
 import { Badge } from "@/components/ui/badge";
@@ -10,6 +13,7 @@ import { getPageAccess } from "@/lib/admin/page-access";
 import { getTeamEditPolicy } from "@/lib/admin/permissions";
 import { hrefWithLang, normalizeLang, translateText, type Lang } from "@/lib/i18n";
 import { readDraft, readPeriodRecords } from "@/lib/okr/drafts";
+import { isMemberScopedRecord } from "@/lib/okr/owner-scope";
 import { readProgressNotes } from "@/lib/okr/progress-notes";
 import { allowsOkrEdits, allowsProgressUpdates, isOpenPeriod, periodsForViewer, periodStageLabel, sortNewestFirst } from "@/lib/period-stages";
 import { okrDetailHref, type Period } from "@/lib/periods";
@@ -28,7 +32,7 @@ type PeriodSection = {
 export default async function MyActionsPage({
   searchParams
 }: {
-  searchParams: Promise<{ lang?: string }>;
+  searchParams: Promise<{ lang?: string; view?: string }>;
 }) {
   const [query, pageAccess] = await Promise.all([searchParams, getPageAccess()]);
   const lang = normalizeLang(query.lang ?? pageAccess.adminConfig.settings.defaultLanguage);
@@ -40,6 +44,11 @@ export default async function MyActionsPage({
     );
   }
 
+  if (previewEnabled() && query.view === "engineering") {
+    const preview = await previewSession();
+    return <AppShell active="myActions"><EngineeringActions {...preview} english={lang === "en"}
+      data={{...preview.data,...englishCopy(lang === "en")}} /></AppShell>;
+  }
   const { adminConfig, access } = pageAccess;
   const viewerPeriods = periodsForViewer(adminConfig, access.role);
   // While one quarter closes and the next is drafted, both have work in them.
@@ -48,6 +57,10 @@ export default async function MyActionsPage({
   const reviewTeams = adminConfig.teams.filter((team) =>
     team.enabled && getTeamEditPolicy(adminConfig, team.name, access).canPublish
   );
+  // Member editors exclude team objectives, even for the same owner.
+  const editorMember = (item: ActionCenterKr) =>
+    !isMemberScopedRecord(item.record) && reviewTeams.some(team => team.name === item.record.team)
+      ? undefined : access.email;
   const canPromptForKrs = canPromptForMyKrs(adminConfig, access);
   const progressNotes = adminConfig.settings.allowProgressNotes ? await readProgressNotes() : [];
   const sections: PeriodSection[] = await Promise.all(periods.map(async (period) => {
@@ -104,6 +117,24 @@ export default async function MyActionsPage({
           </div>
           <div className="flex flex-wrap gap-2">
             {sections.map(({ period }) => <Badge key={period.id} tone="blue">{periodBadge(period, multiplePeriods, lang)}</Badge>)}
+            {engineeringLive() && (
+              <Link prefetch={false} href={hrefWithLang("/engineering?period=2026-q4&tab=monthly&month=12", lang)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-white px-3 py-1.5 text-sm font-medium text-blue-700 hover:bg-blue-50">
+                {lang === "zh" ? "12 月工程进展" : "December progress"}<ArrowRight size={15} />
+              </Link>
+            )}
+            {previewEnabled() && (
+              <>
+                <Link prefetch={false} href={hrefWithLang("/engineering?period=2026-q4&tab=monthly&month=12", lang)}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-white px-3 py-1.5 text-sm font-medium text-blue-700 hover:bg-blue-50">
+                  {lang === "zh" ? "12 月工程填报" : "December check-in"}<ArrowRight size={15} />
+                </Link>
+                <Link prefetch={false} href={hrefWithLang("/my?view=engineering", lang)}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-white px-3 py-1.5 text-sm font-medium text-blue-700 hover:bg-blue-50">
+                  {lang === "zh" ? "2027 Q1 模拟填报" : "2027 Q1 rehearsal"}<ArrowRight size={15} />
+                </Link>
+              </>
+            )}
           </div>
         </div>
 
@@ -155,7 +186,7 @@ export default async function MyActionsPage({
                       <KrActionRow
                         key={item.record.okr_id}
                         item={item}
-                        accessEmail={access.email}
+                        accessEmail={editorMember(item)}
                         period={section.period}
                         lang={lang}
                         emphasizeUpdate={section.updateDueIds.has(item.record.okr_id)}
@@ -193,7 +224,7 @@ export default async function MyActionsPage({
               <div key={section.period.id} className="divide-y divide-border">
                 {multiplePeriods && <PeriodGroupHeader period={section.period} lang={lang} />}
                 {section.data.ownedKrs.map((item) => (
-                  <KrActionRow key={item.record.okr_id} item={item} accessEmail={access.email} period={section.period} lang={lang} showUpdateDue={section.updateDueIds.has(item.record.okr_id)} />
+                  <KrActionRow key={item.record.okr_id} item={item} accessEmail={editorMember(item)} period={section.period} lang={lang} showUpdateDue={section.updateDueIds.has(item.record.okr_id)} />
                 ))}
               </div>
             ))}
@@ -316,7 +347,7 @@ function AlignmentRow({ item, period, showPeriod, lang }: { item: AlignmentUpdat
 
 function KrActionRow({ item, accessEmail, period, lang, emphasizeUpdate = false, showContext = false, showUpdateDue = false }: {
   item: ActionCenterKr;
-  accessEmail: string;
+  accessEmail?: string;
   period: Period;
   lang: Lang;
   emphasizeUpdate?: boolean;
@@ -366,12 +397,15 @@ function KrActionRow({ item, accessEmail, period, lang, emphasizeUpdate = false,
  * Where a KR's button leads depends on what its period takes: the editor while
  * OKRs can change, the KR's own check-in once they are frozen.
  */
-function krAction(team: string, okrId: string, period: Period, email: string, lang: Lang) {
+function krAction(team: string, okrId: string, period: Period, email: string | undefined, lang: Lang) {
   const copy = copies[lang];
-  if (period.status === "active") return { href: memberEditHref(team, period.id, email, lang), label: copy.updateAction };
-  if (period.status === "setting") return { href: memberEditHref(team, period.id, email, lang), label: copy.editAction };
+  if (allowsOkrEdits(period.status)) {
+    const href = email ? memberEditHref(team, period.id, email, lang) : teamEditHref(team, period.id, lang);
+    return { href, label: period.status === "active" ? copy.updateAction : copy.editAction };
+  }
   if (period.status === "closing") {
-    const params = new URLSearchParams({ team, period: period.id, member: email, detail: okrId });
+    const params = new URLSearchParams({ team, period: period.id, detail: okrId });
+    if (email) params.set("member", email);
     return { href: hrefWithLang(`/?${params.toString()}`, lang), label: copy.updateAction };
   }
   return null;
