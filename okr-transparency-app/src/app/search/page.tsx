@@ -15,7 +15,8 @@ export default async function SearchPage({
 }: {
   searchParams: Promise<{ q?: string; team?: string; confidence?: string; type?: string; lang?: string; period?: string }>;
 }) {
-  const [params, pageAccess] = await Promise.all([searchParams, getPageAccess()]);
+  const params = await searchParams;
+  const pageAccess = await getPageAccess(params.period);
   if (!pageAccess.access) {
     return (
       <AppShell active="search" hideNavigation>
@@ -38,7 +39,7 @@ export default async function SearchPage({
   }, names);
 
   return (
-    <AppShell active="search">
+    <AppShell active="search" teamScope={{ team: params.team, period: selectedPeriod }}>
       <div className="mb-5">
         <h1 className="text-2xl font-semibold text-slate-950">{t(lang, "searchOkrs")}</h1>
         <p className="mt-2 text-sm leading-6 text-muted-foreground">
@@ -82,7 +83,7 @@ export default async function SearchPage({
 
       <div className="mb-3 text-sm text-muted-foreground">{results.length} {t(lang, "results")}</div>
       <div className="grid gap-3 xl:grid-cols-2">
-        {results.map((record) => <OkrRecordCard key={record.okr_id} record={record} owner={names.record(record)} lang={lang} />)}
+        {results.map((record) => <OkrRecordCard key={record.okr_id} record={record} owner={names.record(record)} period={selectedPeriod} lang={lang} />)}
       </div>
     </AppShell>
   );

@@ -35,7 +35,7 @@ describe("POST /api/okrs/publish", () => {
     const response = await POST(new NextRequest("http://localhost/api/okrs/publish", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ team: "TPM Team", periodId: "2026-q3" })
+      body: JSON.stringify({ team: "TPM Team", periodId: "2026-q3", updatedAt: "2026-08-10T00:00:00.000Z" })
     }));
 
     expect(response.status).toBe(200);
@@ -44,7 +44,8 @@ describe("POST /api/okrs/publish", () => {
       "2026-q3",
       "TPM Lead",
       expect.objectContaining({ owner: "TPM Lead", aliases: expect.not.arrayContaining(["Yang Luo"]) }),
-      "TPM Manager"
+      "TPM Manager",
+      "2026-08-10T00:00:00.000Z"
     );
   });
 });

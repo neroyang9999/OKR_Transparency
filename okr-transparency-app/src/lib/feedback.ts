@@ -1,9 +1,9 @@
 import { promises as fs } from "fs";
 import path from "path";
+import { dataDir } from "./storage/data-dir";
 import { deleteFirestoreDocument, listFirestoreCollection, readFirestoreDocument, writeFirestoreDocument } from "./storage/firestore";
 import { isFirestoreStorageEnabled } from "./storage/mode";
 
-const dataDir = path.join(process.cwd(), "data");
 const feedbackPath = path.join(dataDir, "okr-feedback.json");
 const feedbackRetentionLimit = 500;
 

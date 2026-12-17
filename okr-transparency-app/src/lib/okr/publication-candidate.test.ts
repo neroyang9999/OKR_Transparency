@@ -4,6 +4,17 @@ import { validateOkrGraph } from "./graph-validation";
 import type { OkrRecord } from "./types";
 
 describe("publication candidate", () => {
+  it("keeps dates and source data of untouched KRs when a different KR is published", () => {
+    const existing = { ...kr("A-1", "A", "Software"), dependencies: "QA", source_doc_url: "source" };
+    const changed = kr("A-2", "A", "Software");
+    const next = buildPublicationCandidate([existing,changed], [
+      { ...existing, dependencies:"", source_doc_url:"page-edit", last_update:"2026-12-17" },
+      { ...changed, kr:"Edited", last_update:"2026-12-17" }
+    ], {team:"Software",objectiveScope:"team"});
+    expect(next.records[0]).toEqual(existing);
+    expect(next.records[1].last_update).toBe("2026-12-17");
+  });
+
   it("builds a valid graph when teams are filled again from an empty dataset", () => {
     const software = buildPublicationCandidate([], [objective("SW-O1", "Software"), kr("SW-O1-KR1", "SW-O1", "Software")], { team: "Software" });
     const qa = buildPublicationCandidate(software.records, [
@@ -59,6 +70,7 @@ describe("publication candidate", () => {
     const next = buildPublicationCandidate(current, published, {
       team: "TPM Team",
       objectiveScope: "member",
+      removedIds: ["TPM-MEMBER-O1", "TPM-MEMBER-O1-KR1"],
       ownerEmail: "lead@unitxlabs.com"
     });
 

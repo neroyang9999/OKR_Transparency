@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ArrowLeft, CalendarDays } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
+import { previewEnabled } from "@/lib/engineering/preview";
 import { LoginPanel } from "@/components/login-panel";
 import { ConfidenceBadge, Score, TypeBadge } from "@/components/okr-status";
 import { Badge } from "@/components/ui/badge";
@@ -22,11 +23,8 @@ export default async function OkrDetailPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ lang?: string; period?: string }>;
 }) {
-  const [{ id }, query, pageAccess] = await Promise.all([
-    params,
-    searchParams,
-    getPageAccess()
-  ]);
+  const [{ id }, query] = await Promise.all([params, searchParams]);
+  const pageAccess = await getPageAccess(query.period);
   const lang = normalizeLang(query.lang);
   if (!pageAccess.access) {
     return (
@@ -53,7 +51,7 @@ export default async function OkrDetailPage({
         }
       }
     }
-    redirect(hrefWithLang("/teams", lang));
+    redirect(hrefWithLang(`/teams?period=${encodeURIComponent(period)}`, lang));
   }
 
   const parent = record.parent_id ? records.find((item) => item.okr_id === record.parent_id) : null;
@@ -66,16 +64,17 @@ export default async function OkrDetailPage({
   const owner = names.record(record);
   const title = record.kr || record.objective;
   const populatedDetailFields = getPopulatedOkrDetailFields(record);
+  const fromEngineering = previewEnabled() && period === "2027-q1" && record.team === "Engineering";
 
   return (
-    <AppShell active="teams">
+    <AppShell active={fromEngineering ? "engineering" : "teams"} teamScope={{ team: record.team, period }}>
       <div className="mb-4">
         <Link
-          href={hrefWithLang(`/?team=${encodeURIComponent(record.team)}&period=${encodeURIComponent(period)}`, lang)}
+          href={hrefWithLang(fromEngineering ? `/engineering?period=${period}` : `/?team=${encodeURIComponent(record.team)}&period=${encodeURIComponent(period)}`, lang)}
           className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-blue-700"
         >
           <ArrowLeft className="h-4 w-4" />
-          {lang === "en" ? "Back to team overview" : "返回团队概览"}
+          {fromEngineering ? (lang === "en" ? "Back to engineering" : "返回工程总表") : lang === "en" ? "Back to team overview" : "返回团队概览"}
         </Link>
       </div>
 
@@ -87,9 +86,16 @@ export default async function OkrDetailPage({
           <ConfidenceBadge value={record.confidence} />
         </div>
         <h1 className="mt-4 text-2xl font-semibold leading-9 text-slate-950">{translateText(title, lang, record.kr ? record.localized?.kr : record.localized?.objective)}</h1>
+        {fromEngineering && record.kr && <div className="mt-3 flex flex-wrap gap-4 text-sm">
+          <Link className="text-blue-700" prefetch={false} href={hrefWithLang(`/engineering?period=${period}&tab=monthly&detail=${encodeURIComponent(record.okr_id.slice(4))}`, lang)}>
+            {lang === "en" ? "View monthly records" : "查看逐月记录"}
+          </Link>
+        </div>}
         <div className="mt-4 grid gap-3 text-sm text-slate-600 md:grid-cols-4">
           <Field label={t(lang, "owner")} value={<span title={lang === "zh" ? owner.en : owner.zh}>{owner[lang]}</span>} />
-          <Field label={t(lang, "score")} value={<Score value={record.score} />} />
+          <Field label={fromEngineering ? "完成度（模拟）" : t(lang, "score")} value={fromEngineering
+            ? (record.score === null ? "待填" : Number((record.score * 100).toFixed(1)) + "%")
+            : <Score value={record.score} />} />
           <Field label={t(lang, "updated")} value={record.last_update || t(lang, "notUpdated")} />
           <Field label={lang === "en" ? "OKR ID" : "OKR ID"} value={record.okr_id} />
         </div>

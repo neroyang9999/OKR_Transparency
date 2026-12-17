@@ -3,8 +3,8 @@ import { readAdminConfig } from "../admin/config";
 import { writeAppLog } from "../app-log";
 import { documentIdFromParts } from "../storage/document-ids";
 import { readFirestoreDocument, readFirestoreDocumentWithMetadata, writeFirestoreDocument } from "../storage/firestore";
-import { publishDraft, readDraft, readPeriodRecords, updatePublishedRecordProgress } from "./drafts";
-import { recordsToDraft } from "./edit-types";
+import { publishDraft, readDraft, readPeriodRecords, updatePublishedRecordProgress, writeOwnerScopedDraft } from "./drafts";
+import { recordsToDraft, filterDraftByOwner } from "./edit-types";
 import { writeSnapshotVersion } from "./snapshot-versions";
 import { readOkrSnapshotState, SnapshotConflictError, writeOkrSnapshot } from "./store";
 import type { OkrRecord } from "./types";
@@ -119,6 +119,119 @@ beforeEach(() => {
   vi.mocked(writeOkrSnapshot).mockResolvedValue(undefined as never);
   vi.mocked(writeSnapshotVersion).mockResolvedValue({} as never);
   firestore.put(periodPath("2026-q3"), { periodId: "2026-q3", updatedAt: "2026-09-30T00:00:00.000Z", records: q3Records });
+});
+
+describe("scoped drafts retain every unremoved objective and KR", () => {
+  const scope = { objectiveScope: "team" as const, owner: "Lead", aliases: ["Lead"] };
+  const period = "2026-q3";
+  const team = "Software";
+  const legacy = (id: string, owner: string) => [
+    { ...record(id, ""), owner },
+    ...[1, 2, 3].map(i => ({ ...record(id + "-KR" + i, id, "Result " + i), owner }))
+  ];
+  const legacyRows = [...legacy("A", "Lead"), ...legacy("B", "Lead"), ...legacy("C", "Other")];
+  const memberRows = legacy("D", "Lead").map(r => ({
+    ...r, objective_scope: "member" as const, owner_email: "lead@example.com"
+  }));
+  function seed() {
+    const records = [...legacyRows,...memberRows,record("HW", "", "", "Hardware")];
+    firestore.put(periodPath(period), { periodId:period,updatedAt:"2026-09-30T00:00:00.000Z",records,authoritative:true });
+    const draft = recordsToDraft(records,team,period);
+    firestore.put(draftPath(period,team),draft);
+    return draft;
+  }
+  const visible = async () => filterDraftByOwner(await readDraft(team,period),scope.aliases,scope.owner,scope);
+
+  it("round-trips 3 legacy team goals and 9 KRs without taking over the third owner or personal records", async () => {
+    seed();
+    const draft = await visible();
+    expect(draft.objectives.map(o=>o.id)).toEqual(["A","B","C"]);
+    expect(draft.objectives[2].owner).toBe("Other");
+    draft.objectives[0].keyResults[0].title = "Updated";
+    await writeOwnerScopedDraft(draft,scope);
+    const saved = await readDraft(team,period);
+    expect(saved.objectives).toHaveLength(4);
+    const result = await publishDraft(team,period,scope.owner,scope);
+    expect(result.errors).toEqual([]);
+    const published = storedPeriod(period)!.records;
+    expect(published).toHaveLength(17);
+    for (const row of [...legacyRows,...memberRows]) {
+      expect(published.find(r=>r.okr_id===row.okr_id)).toMatchObject({owner:row.owner, parent_id:row.parent_id});
+    }
+    expect(published.find(r=>r.okr_id==="A-KR1")?.kr).toBe("Updated");
+    expect(published.find(r=>r.okr_id==="D")?.objective_scope).toBe("member");
+  });
+
+  it("rejects an incomplete team save without explicit deletion intent", async () => {
+    seed();
+    const partial = await visible();
+    partial.objectives = partial.objectives.slice(0,2);
+    await expect(writeOwnerScopedDraft(partial,scope)).rejects.toThrow();
+    const incomplete = await visible();
+    incomplete.objectives[0].keyResults.pop();
+    await expect(writeOwnerScopedDraft(incomplete,scope)).rejects.toThrow();
+    expect((await readDraft(team,period)).objectives).toHaveLength(4);
+    expect(vi.mocked(writeFirestoreDocument)).not.toHaveBeenCalled();
+  });
+
+  it("keeps records missing from an old partial draft through publish", async () => {
+    const draft = seed();
+    draft.objectives = draft.objectives.filter(o=>o.id!=="C");
+    firestore.put(draftPath(period,team),draft);
+    const result = await publishDraft(team,period,scope.owner,scope);
+    expect(result.errors).toEqual([]);
+    expect(storedPeriod(period)!.records.filter(r=>r.okr_id.startsWith("C"))).toHaveLength(4);
+  });
+
+  it("deletes only explicitly removed rows on publish, including after re-opening and saving", async () => {
+    seed();
+    const draft = await visible();
+    const removed = draft.objectives.splice(1,1)[0];
+    draft.removedIds = [removed.id,...removed.keyResults.map(kr=>kr.id)];
+    await writeOwnerScopedDraft(draft,scope);
+    await writeOwnerScopedDraft(await visible(),scope);
+    const result = await publishDraft(team,period,scope.owner,scope);
+    expect(result.errors).toEqual([]);
+    const rows = storedPeriod(period)!.records;
+    expect(rows).toHaveLength(13);
+    expect(rows.filter(r=>r.okr_id.startsWith("B"))).toHaveLength(0);
+    expect(rows.filter(r=>r.okr_id.startsWith("C"))).toHaveLength(4);
+    expect(rows.filter(r=>r.okr_id.startsWith("D"))).toHaveLength(4);
+  });
+
+  it("rejects a stale editor after a newer save", async () => {
+    seed();
+    const stale = await visible();
+    const current = await visible();
+    current.objectives[0].title = "New title";
+    await writeOwnerScopedDraft(current,scope);
+    await expect(writeOwnerScopedDraft(stale,scope)).rejects.toThrow();
+    expect((await visible()).objectives[0].title).toBe("New title");
+  });
+
+  it("does not let a team draft claim or remove a member's IDs", async () => {
+    seed();
+    const draft = await visible();
+    draft.removedIds = ["D", "D-KR1"];
+    await writeOwnerScopedDraft(draft,scope);
+    const current = await visible();
+    current.objectives[0].keyResults[0].id = "D-KR1";
+    current.removedIds = ["A-KR1"];
+    await expect(writeOwnerScopedDraft(current,scope)).rejects.toThrow(/another owner/);
+    await publishDraft(team,period,scope.owner,scope);
+    expect(storedPeriod(period)!.records.filter(row=>row.objective_scope==="member")).toHaveLength(4);
+  });
+
+  it("uses the member email even when their display name changed", async () => {
+    seed();
+    const member = { objectiveScope:"member" as const, ownerEmail:"LEAD@example.com", owner:"Renamed", aliases:["Renamed"] };
+    const mine = filterDraftByOwner(await readDraft(team,period),member.aliases,member.owner,member);
+    expect(mine.objectives.map(o=>o.id)).toEqual(["D"]);
+    await writeOwnerScopedDraft(mine,member);
+    await publishDraft(team,period,member.owner,member);
+    expect((await visible()).objectives.map(o=>o.id)).toEqual(["A","B","C"]);
+    expect(storedPeriod(period)!.records.filter(row=>row.team===team)).toHaveLength(16);
+  });
 });
 
 describe("periods are isolated from each other", () => {

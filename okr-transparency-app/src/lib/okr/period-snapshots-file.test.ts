@@ -2,7 +2,7 @@ import { promises as fs } from "fs";
 import path from "path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readAdminConfig } from "../admin/config";
-import { updatePublishedRecordProgress } from "./drafts";
+import { publishDraft, readDraft, updatePublishedRecordProgress, writeOwnerScopedDraft } from "./drafts";
 import { readOkrSnapshotState } from "./store";
 import type { OkrRecord } from "./types";
 
@@ -80,6 +80,38 @@ beforeEach(() => {
 });
 
 describe("the local period snapshot file under concurrent requests", () => {
+  const scope = { owner: "Owner", aliases: ["Owner"], objectiveScope: "team" as const };
+  const draftPath = path.join(process.cwd(), "data", "okr-drafts.json");
+
+  it("serializes overlapping saves and rejects stale publications", async () => {
+    const current = await readDraft("Software", "2026-q4");
+    const stale = await readDraft("Software", "2026-q4");
+    const results = await Promise.allSettled([writeOwnerScopedDraft(current,scope),writeOwnerScopedDraft(stale,scope)]);
+    expect(results.map(r=>r.status).sort()).toEqual(["fulfilled","rejected"]);
+    await expect(publishDraft("Software","2026-q4","Owner",scope,"Owner",stale.updatedAt)).rejects.toThrow(/Draft changed/);
+    expect((await readDraft("Software","2026-q4")).objectives[0].keyResults).toHaveLength(3);
+  });
+
+  it("keeps the previous draft intact on a failed disk replacement", async () => {
+    const saved = await writeOwnerScopedDraft(await readDraft("Software","2026-q4"),scope);
+    const original = disk.files.get(draftPath);
+    saved.objectives[0].title = "New title";
+    vi.mocked(fs.rename).mockRejectedValueOnce(Object.assign(new Error("ENOSPC"), {code:"ENOSPC"}));
+    await expect(writeOwnerScopedDraft(saved,scope)).rejects.toThrow("ENOSPC");
+    expect(disk.files.get(draftPath)).toBe(original);
+  });
+
+  it("does not treat damaged files as empty stores", async () => {
+    const draft = await readDraft("Software","2026-q4");
+    disk.files.set(draftPath,"{");
+    await expect(writeOwnerScopedDraft(draft,scope)).rejects.toThrow();
+    expect(disk.files.get(draftPath)).toBe("{");
+    disk.files.delete(draftPath);
+    disk.files.set(periodFile,"{}");
+    await expect(publishDraft("Software","2026-q4","Owner",scope)).rejects.toThrow(/Invalid period/);
+    expect(disk.files.get(periodFile)).toBe("{}");
+  });
+
   it("keeps every check-in and stays valid JSON", async () => {
     await Promise.all(["SW-KR1", "SW-KR2", "SW-KR3"].map((recordId) =>
       updatePublishedRecordProgress({ periodId: "2026-q4", team: "Software", recordId, progress: 90, actor: "Reviewer" })));

@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useMemo, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useTransition } from "react";
 import { ArrowDown, Check, CircleAlert, ClipboardPaste, Link2, Loader2, Lock, Plus, Save, Search, Send, Trash2, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { guardNavigation, useUnsavedWarning } from "@/app/engineering/month-editor";
 import { PeriodSwitcher } from "@/components/period-switcher";
-import { applyDraftObjectiveScope, calculateObjectiveProgress, createEmptyKr, createEmptyObjective, localizeDraftForLanguage, normalizeDraft, validateDraft, type EditableKr, type EditableObjective, type OkrDraft } from "@/lib/okr/edit-types";
+import { applyDraftObjectiveScope, calculateObjectiveProgress, createEmptyKr, createEmptyObjective, draftIds, localizeDraftForLanguage, normalizeDraft, validateDraft, type EditableKr, type EditableObjective, type OkrDraft } from "@/lib/okr/edit-types";
 import type { TeamEditPolicy } from "@/lib/admin/permissions";
 import type { ConfidenceLevel, OkrType } from "@/lib/okr/types";
 import { confidenceChoices, confidenceHelper, typeChoices, typeHelper, type FieldChoice } from "@/lib/okr/field-copy";
@@ -33,6 +34,7 @@ export function OkrEditBoard({ initialDraft, lang, alignmentOptions, teamOwner, 
   const router = useRouter();
   const boardRef = useRef<HTMLDivElement>(null);
   const fixedOwner = teamOwner.trim() || initialDraft.team;
+  const ownerLabel = (owner: string) => owner === fixedOwner && displayOwner ? displayOwner : owner;
   const ownerScoped = Boolean(ownerEmail);
   const canEditDraft = ownerScoped ? policy.canEdit : policy.canPublish;
   const canPublishDraft = ownerScoped ? canEditDraft : policy.canPublish;
@@ -40,7 +42,10 @@ export function OkrEditBoard({ initialDraft, lang, alignmentOptions, teamOwner, 
     ? { objectiveScope: "member" as const, ownerEmail }
     : { objectiveScope: "team" as const };
   const [draft, setDraft] = useState(() =>
-    applyDraftObjectiveScope(normalizeDraft(localizeDraftForLanguage(initialDraft, lang), fixedOwner, true), objectiveScope));
+    applyDraftObjectiveScope(normalizeDraft(localizeDraftForLanguage(initialDraft, lang), fixedOwner, ownerScoped), objectiveScope));
+  const revision = useRef(initialDraft.updatedAt);
+  const edits = useRef(0);
+  const saving = useRef(false);
   const [saveState, setSaveState] = useState<"saved" | "saving" | "dirty" | "error">("saved");
   const [message, setMessage] = useState("");
   const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
@@ -58,17 +63,54 @@ export function OkrEditBoard({ initialDraft, lang, alignmentOptions, teamOwner, 
   const confidenceOptions = useMemo(() => confidenceChoices(lang), [lang]);
   const showAlignment = ownerScoped || draft.team !== "Software";
 
-  useEffect(() => {
-    if (saveState !== "dirty") return;
-    const timer = window.setTimeout(() => {
-      void saveDraft(draft, fixedOwner, ownerEmail, setSaveState, setMessage, copy.saved, copy.translationFailed);
-    }, 900);
-    return () => window.clearTimeout(timer);
-  }, [draft, fixedOwner, ownerEmail, saveState, copy.saved, copy.translationFailed]);
+  const save = useCallback(async () => {
+    if (saving.current) return null;
+    const generation = edits.current;
+    saving.current = true;
+    setSaveState("saving");
+    try {
+      const response = await fetch("/api/okrs/draft", {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...draft, updatedAt: revision.current, ownerEmail })
+      });
+      const body = await response.json() as { draft?: OkrDraft; error?: string; translationWarnings?: string[] };
+      if (!response.ok || !body.draft) throw new Error(body.error || (lang === "en" ? "Save failed" : "保存失败"));
+      revision.current = body.draft.updatedAt;
+      // A slow autosave must not mark newer keystrokes as saved.
+      if (edits.current !== generation) {
+        setSaveState("dirty");
+        return null;
+      }
+      const translationWarnings = body.translationWarnings ?? [];
+      setSaveState("saved");
+      setMessage(translationWarnings.length ? `${copy.saved} · ${copy.translationFailed}` : "");
+      return { updatedAt: body.draft.updatedAt, translationWarnings };
+    } catch (error) {
+      setSaveState("error");
+      setMessage(error instanceof Error ? error.message : copy.publishFailed);
+      return null;
+    } finally {
+      saving.current = false;
+    }
+  }, [draft, ownerEmail, lang, copy]);
 
-  function changeDraft(updater: (current: OkrDraft) => OkrDraft) {
-    setSaveState("dirty");
-    setDraft(updater);
+  useEffect(() => {
+    if (saveState !== "dirty" || publishConfirmOpen) return;
+    const timer = window.setTimeout(() => void save(), 900);
+    return () => window.clearTimeout(timer);
+  }, [save, saveState, publishConfirmOpen]);
+
+  useUnsavedWarning(saveState !== "saved", lang === "en");
+
+  function changeDraft(updater: (current: OkrDraft) => OkrDraft, confirmedRemoval = false) {
+    edits.current++;
+    if (!saving.current) setSaveState("dirty");
+    setDraft(current => {
+      const next = updater(current);
+      if (!confirmedRemoval) return next;
+      const kept = new Set(draftIds(next));
+      return { ...next, removedIds: [...(current.removedIds ?? []), ...draftIds(current).filter(id => !kept.has(id))] };
+    });
   }
 
   function markFieldTouched(fieldKey: string) {
@@ -135,7 +177,7 @@ export function OkrEditBoard({ initialDraft, lang, alignmentOptions, teamOwner, 
     changeDraft((current) => ({
       ...current,
       objectives: current.objectives.filter((objective) => objective.id !== objectiveId)
-    }));
+    }), true);
   }
 
   function addKr(objectiveId: string) {
@@ -160,11 +202,11 @@ export function OkrEditBoard({ initialDraft, lang, alignmentOptions, teamOwner, 
         if (objective.id !== objectiveId) return objective;
         return { ...objective, keyResults: redistributeWeights(objective.keyResults.filter((kr) => kr.id !== krId)) };
       })
-    }));
+    }), true);
   }
 
   function importPastedObjectives(objectives: PastedOkrObjective[], mode: PastedOkrApplyMode) {
-    changeDraft((current) => applyPastedOkrs(current, objectives, fixedOwner, mode, undefined, objectiveScope));
+    changeDraft((current) => applyPastedOkrs(current, objectives, fixedOwner, mode, undefined, objectiveScope), mode === "replace");
     setPublishAttempted(false);
     setTouchedFields(new Set());
     setMessage(copy.importApplied(objectives.length));
@@ -177,8 +219,8 @@ export function OkrEditBoard({ initialDraft, lang, alignmentOptions, teamOwner, 
 
   async function publish() {
     setPublishing(true);
-    const saveResult = await saveDraft(draft, fixedOwner, ownerEmail, setSaveState, setMessage, copy.saved, copy.translationFailed);
-    if (!saveResult.ok) {
+    const saveResult = await save();
+    if (!saveResult) {
       stopPublishing();
       return;
     }
@@ -188,8 +230,14 @@ export function OkrEditBoard({ initialDraft, lang, alignmentOptions, teamOwner, 
       headers: {
         "content-type": "application/json",
       },
-      body: JSON.stringify({ team: draft.team, periodId: draft.periodId, ownerEmail })
-    });
+      body: JSON.stringify({ team: draft.team, periodId: draft.periodId, ownerEmail, updatedAt: saveResult.updatedAt })
+    }).catch(() => null);
+    if (!response) {
+      setSaveState("error");
+      setMessage(copy.publishFailed);
+      stopPublishing();
+      return;
+    }
     const body = await response.json() as { errors?: string[]; warnings?: string[]; error?: string };
     if (!response.ok) {
       setSaveState("error");
@@ -214,7 +262,7 @@ export function OkrEditBoard({ initialDraft, lang, alignmentOptions, teamOwner, 
   }
 
   return (
-    <div ref={boardRef} className="min-w-0">
+    <div ref={boardRef} className="min-w-0" data-okr-dirty={saveState !== "saved"}>
       <div className="mb-4 flex flex-col gap-3 rounded-lg border border-border bg-white px-5 py-4 shadow-subtle md:flex-row md:items-center md:justify-between">
         <div>
           <h1 className="text-2xl font-semibold text-slate-950">{title ?? `${draft.team} OKR`}</h1>
@@ -229,6 +277,7 @@ export function OkrEditBoard({ initialDraft, lang, alignmentOptions, teamOwner, 
           <StatusPill state={saveState} copy={copy} />
           <Link
             href={hrefWithLang(overviewHref(draft.team, draft.periodId, ownerEmail), lang)}
+            onNavigate={guardNavigation(lang === "en")}
             className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"
           >
             <X className="h-4 w-4" />
@@ -242,8 +291,8 @@ export function OkrEditBoard({ initialDraft, lang, alignmentOptions, teamOwner, 
           />
           <button
             type="button"
-            onClick={() => saveDraft(draft, fixedOwner, ownerEmail, setSaveState, setMessage, copy.saved, copy.translationFailed)}
-            disabled={publishInFlight}
+            onClick={() => void save()}
+            disabled={publishInFlight || saveState === "saving"}
             className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:text-slate-400"
           >
             <Save className="h-4 w-4" />
@@ -320,7 +369,7 @@ export function OkrEditBoard({ initialDraft, lang, alignmentOptions, teamOwner, 
                 {/* Four across only once there is room: beside the 300px sidebar a quarter of this
                     row is 50px, which truncated even a bare "Aspirational" long before it had a gloss. */}
                 <div className="mt-3 grid gap-2 md:grid-cols-2 xl:grid-cols-4">
-                  <ReadOnlyField label={copy.owner} value={displayOwner || fixedOwner} />
+                  <ReadOnlyField label={copy.owner} value={ownerLabel(objective.owner)} />
                   <ReadOnlyField label={lang === "en" ? "Scope" : "目标范围"} value={ownerScoped ? (lang === "en" ? "Member Objective" : "成员 Objective") : (lang === "en" ? "Team Objective" : "团队 Objective")} />
                   <Select label={copy.type} value={objective.type} options={typeOptions} onChange={(value) => updateObjective(objective.id, { type: value as OkrType })} disabled={objectiveLocked} helper={typeHelper(objective.type, lang)} />
                   <Select label={copy.confidence} value={objective.confidence} options={confidenceOptions} onChange={(value) => updateObjective(objective.id, { confidence: value as ConfidenceLevel })} disabled={objectiveLocked} helper={confidenceHelper(objective.confidence, lang)} />
@@ -356,6 +405,7 @@ export function OkrEditBoard({ initialDraft, lang, alignmentOptions, teamOwner, 
                             disabled={!canEditDraft && !isEditableOwner(kr.owner, policy.editableOwnerAliases)}
                             error={!kr.title.trim() && (publishAttempted || touchedFields.has(`${kr.id}:title`)) ? copy.requiredKr : undefined}
                           />
+                          {kr.owner !== objective.owner && <span className="text-xs text-slate-500">{copy.owner} · {ownerLabel(kr.owner)}</span>}
                         </div>
                       </div>
                     </div>
@@ -977,40 +1027,6 @@ function AlignmentOptionRow({
 
 function alignmentTone(confidence: string): "green" | "red" | "yellow" {
   return confidence === "Green" ? "green" : confidence === "Red" ? "red" : "yellow";
-}
-
-async function saveDraft(
-  draft: OkrDraft,
-  fixedOwner: string,
-  ownerEmail: string | undefined,
-  setSaveState: (state: "saved" | "saving" | "dirty" | "error") => void,
-  setMessage: (message: string) => void,
-  savedMessage: string,
-  translationFailedMessage = "Machine translation failed; original text was saved"
-): Promise<{ ok: boolean; translationWarnings: string[] }> {
-  setSaveState("saving");
-  const response = await fetch("/api/okrs/draft", {
-    method: "PUT",
-    headers: {
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      ...normalizeDraft(draft, fixedOwner, true),
-      ownerEmail
-    })
-  });
-
-  const body = await response.json().catch(() => ({})) as { error?: string; translationWarnings?: string[] };
-  if (!response.ok) {
-    setSaveState("error");
-    setMessage(body.error ?? "Save failed");
-    return { ok: false, translationWarnings: [] };
-  }
-
-  const translationWarnings = body.translationWarnings ?? [];
-  setSaveState("saved");
-  setMessage(translationWarnings.length > 0 ? `${savedMessage} · ${translationFailedMessage}` : "");
-  return { ok: true, translationWarnings };
 }
 
 function overviewHref(team: string, periodId: string, ownerEmail?: string) {

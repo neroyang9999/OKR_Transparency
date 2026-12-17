@@ -1,5 +1,6 @@
 import { promises as fs } from "fs";
 import path from "path";
+import { dataDir } from "./storage/data-dir";
 
 export type AppLogLevel = "debug" | "info" | "warn" | "error";
 
@@ -14,7 +15,6 @@ export type AppLogEntry = {
 
 export type AppLogDestination = "cloud-logging" | "file";
 
-const dataDir = path.join(process.cwd(), "data");
 const logPath = path.join(dataDir, "app-events.log");
 
 const cloudSeverity: Record<AppLogLevel, string> = {

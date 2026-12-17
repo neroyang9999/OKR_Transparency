@@ -42,7 +42,13 @@ export type OkrDraft = {
   periodId: string;
   updatedAt: string;
   objectives: EditableObjective[];
+  /** Explicitly removed objective and KR ids, retained across saves until publication. */
+  removedIds?: string[];
 };
+
+export function draftIds(draft: OkrDraft) {
+  return draft.objectives.flatMap(objective => [objective.id, ...objective.keyResults.map(kr => kr.id)]);
+}
 
 export type DraftValidation = {
   errors: string[];
@@ -146,13 +152,33 @@ export function filterDraftByOwner(
   const owner = fallbackOwner.trim() || ownerAliases[0] || draft.team;
   return normalizeDraft({
     ...draft,
+    removedIds: [],
     objectives: draft.objectives.filter((objective) => {
-      if (scope && !objectiveMatchesScope(objective, scope)) return false;
+      // A team is identified by scope, not by the name of its current lead.
+      if (scope) return objectiveMatchesScope(objective, scope);
       if (aliases.length === 0) return false;
       return aliases.includes(normalizeToken(objective.owner)) ||
         objective.keyResults.some((kr) => aliases.includes(normalizeToken(kr.owner)));
     })
-  }, owner, true);
+  }, owner, scope?.objectiveScope !== "team");
+}
+
+// Existing team assignments are read-only in the editor. Never trust an owner
+// supplied by the browser for either an existing row or a newly created one.
+export function retainDraftOwners(next: OkrDraft, previous: OkrDraft, fallback: string): OkrDraft {
+  const objectives = new Map(previous.objectives.map(o => [o.id, o]));
+  return {
+    ...next,
+    objectives: next.objectives.map(objective => {
+      const existing = objectives.get(objective.id);
+      const owners = new Map(existing?.keyResults.map(kr => [kr.id, kr.owner]));
+      return {
+        ...objective,
+        owner: existing?.owner || fallback,
+        keyResults: objective.keyResults.map(kr => ({ ...kr, owner: owners.get(kr.id) || fallback }))
+      };
+    })
+  };
 }
 
 export function mergeDraftByOwner(
@@ -164,9 +190,25 @@ export function mergeDraftByOwner(
   scope?: DraftObjectiveScope
 ): OkrDraft {
   const aliases = ownerAliases.map(normalizeToken).filter(Boolean);
-  const normalizedScope = normalizeDraft(scopedDraft, owner, true);
+  const normalizedScope = normalizeDraft(scopedDraft, owner, scope?.objectiveScope !== "team");
+  const pending = new Set(current.removedIds);
+  if (scope) {
+    const incoming = new Set(draftIds(normalizedScope));
+    const confirmed = new Set(scopedDraft.removedIds);
+    for (const objective of current.objectives) {
+      const editable = objectiveMatchesScope(objective, scope);
+      for (const id of [objective.id, ...objective.keyResults.map(kr => kr.id)]) {
+        if (!editable && incoming.has(id)) throw new Error("An OKR ID belongs to another owner scope.");
+        if (!editable || incoming.has(id)) continue;
+        if (!confirmed.has(id)) throw new Error("草稿缺少未确认删除的目标或 KR，请刷新核对。Unconfirmed removal. Reload the draft.");
+        pending.add(id);
+      }
+    }
+    for (const id of incoming) pending.delete(id);
+  }
   return {
     ...current,
+    removedIds: [...pending],
     objectives: [
       ...current.objectives.filter((objective) => {
         if (scope) return !objectiveMatchesScope(objective, scope);
@@ -423,7 +465,7 @@ function objectiveMatchesScope(objective: EditableObjective, scope: DraftObjecti
   const objectiveScope = objective.objectiveScope ?? "team";
   if (objectiveScope !== scope.objectiveScope) return false;
   if (scope.objectiveScope === "team") return true;
-  return normalizeEmail(objective.ownerEmail) === normalizeEmail(scope.ownerEmail);
+  return !!scope.ownerEmail && normalizeEmail(objective.ownerEmail) === normalizeEmail(scope.ownerEmail);
 }
 
 function collectText(items: string[]) {

@@ -19,7 +19,8 @@ export default async function MapPage({
 }: {
   searchParams: Promise<{ lang?: string; period?: string; team?: string }>;
 }) {
-  const [params, pageAccess] = await Promise.all([searchParams, getPageAccess()]);
+  const params = await searchParams;
+  const pageAccess = await getPageAccess(params.period);
   if (!pageAccess.access) {
     return (
       <AppShell active="okrMap" hideNavigation>
@@ -39,7 +40,7 @@ export default async function MapPage({
   const model = buildAlignmentMapModel(teamScope.records, teams, teamOwners, names.record);
 
   return (
-    <AppShell active="okrMap">
+    <AppShell active="okrMap" teamScope={{ team: teamScope.selectedTeam, period: selectedPeriod }}>
       {/* On a short viewport every row above the canvas is competing with it, so the heading block
           gives up its explainer and some of its scale — the canvas is the page. */}
       <div className="mb-5 flex flex-wrap items-start justify-between gap-4 short:mb-3">

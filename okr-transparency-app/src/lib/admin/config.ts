@@ -1,11 +1,11 @@
 import { promises as fs } from "fs";
 import path from "path";
+import { dataDir } from "../storage/data-dir";
 import { FirestorePreconditionError, listFirestoreCollection, readFirestoreDocumentWithMetadata, writeFirestoreDocument } from "../storage/firestore";
 import { isFirestoreStorageEnabled } from "../storage/mode";
 import { canonicalOwnerName, canonicalTeamName } from "../team-names";
 import { deriveDefaultPeriodId, periodStatuses } from "../period-stages";
 
-const dataDir = path.join(process.cwd(), "data");
 const configPath = path.join(dataDir, "okr-admin-config.json");
 const eventsPath = path.join(dataDir, "okr-admin-events.json");
 const configDocumentPath = "okrAdmin/config";

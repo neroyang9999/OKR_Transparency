@@ -1,5 +1,6 @@
 import { promises as fs } from "fs";
 import path from "path";
+import { dataDir } from "../storage/data-dir";
 import type { ConfidenceLevel } from "./types";
 import { documentIdFromParts } from "../storage/document-ids";
 import { deleteFirestoreDocument, listFirestoreCollection, queryFirestoreCollection, writeFirestoreDocument } from "../storage/firestore";
@@ -7,7 +8,6 @@ import { isFirestoreStorageEnabled } from "../storage/mode";
 import { readAdminConfig, type AdminConfig } from "../admin/config";
 import { resolveAdminTeamName } from "../admin/team-rename";
 
-const dataDir = path.join(/* turbopackIgnore: true */ process.cwd(), "data");
 const progressNotesPath = path.join(dataDir, "okr-progress-notes.json");
 
 export type ProgressNote = {

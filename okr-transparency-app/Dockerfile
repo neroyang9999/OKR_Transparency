@@ -8,6 +8,7 @@ WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
+RUN mkdir -p engineering-snapshots
 RUN npm run build
 RUN ./node_modules/.bin/tsc scripts/ap-roster.ts --outDir dist --target es2022 --module commonjs --esModuleInterop --skipLibCheck --strict
 
@@ -22,6 +23,7 @@ COPY --from=builder /app/package-lock.json ./package-lock.json
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/.next ./.next
 COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/engineering-snapshots ./engineering-snapshots
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/next.config.ts ./next.config.ts
 
