@@ -4,6 +4,10 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
+## v0.8.10 - 2026-12-17
+
+- My Actions skips personal KR entry reminders for super admins without an assigned team. Draft reviews and reminders for existing KRs stay visible.
+
 ## v0.8.9 - 2026-12-17
 
 - Administrators can preview the AP engineering roster in Organization & Access. The daily job reads a scoped Portal export, excludes Solutions, and flags changes to existing accounts for review. New ordinary accounts require an explicit switch after the first preview week.
