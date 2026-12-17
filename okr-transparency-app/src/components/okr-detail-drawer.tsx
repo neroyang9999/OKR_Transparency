@@ -17,6 +17,7 @@ import { ProgressNoteCard } from "@/components/progress-note-card";
 
 type OkrDetailDrawerProps = {
   records: OkrRecord[];
+  ownerLabels: Record<string, string>;
   progressNotes: ProgressNote[];
   showProgressNotes: boolean;
   progressReadOnlyNote?: string;
@@ -27,6 +28,7 @@ type OkrDetailDrawerProps = {
 
 export function OkrDetailDrawer({
   records,
+  ownerLabels,
   progressNotes,
   showProgressNotes,
   progressReadOnlyNote,
@@ -115,7 +117,7 @@ export function OkrDetailDrawer({
           </div>
 
           <div className="mt-4 grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
-            <Metric label={t(lang, "owner")} value={record.owner} />
+            <Metric label={t(lang, "owner")} value={ownerLabels[record.okr_id] ?? record.owner} />
             <Metric label={t(lang, "score")} value={<Score value={record.score} />} />
             <Metric label={t(lang, "updated")} value={record.last_update || t(lang, "notUpdated")} />
             <Metric label="OKR ID" value={record.okr_id} />

@@ -1,8 +1,11 @@
+import { matchesPersonName, type PersonName } from "../person-names";
+
 export type AlignmentOption = {
   id: string;
   kind: "O" | "KR";
   team: string;
   owner: string;
+  ownerNames?: PersonName;
   title: string;
   parentId?: string;
   parentTitle?: string;
@@ -73,6 +76,7 @@ export function alignmentOptionMatchesQuery(option: AlignmentOption, query: stri
 
 function matchesAlignmentQuery(option: AlignmentOption, normalizedQuery: string) {
   if (!normalizedQuery) return true;
+  if (option.ownerNames && matchesPersonName(option.ownerNames, normalizedQuery)) return true;
   return [option.id, option.kind, option.team, option.owner, option.title, option.parentTitle ?? ""]
     .join(" ")
     .toLowerCase()

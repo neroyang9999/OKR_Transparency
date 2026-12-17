@@ -17,13 +17,14 @@ export function resolveTeamOwner(users: AdminUser[], team: Pick<AdminTeam, "name
 }
 
 /** The name to show for a team's owner. Falls back to the configured label when no user resolves. */
-export function teamOwnerDisplayName(users: AdminUser[], team: Pick<AdminTeam, "name" | "owner">) {
-  return resolveTeamOwner(users, team)?.displayName || team.owner;
+export function teamOwnerDisplayName(users: AdminUser[], team: Pick<AdminTeam, "name" | "owner">, label = (user: AdminUser) => user.displayName) {
+  const owner = resolveTeamOwner(users, team);
+  return owner ? label(owner) : team.owner;
 }
 
 /** Owner display names keyed by team name, for views that render many teams at once. */
-export function teamOwnerDisplayNames(users: AdminUser[], teams: AdminTeam[]): Record<string, string> {
-  return Object.fromEntries(teams.map((team) => [team.name, teamOwnerDisplayName(users, team)]));
+export function teamOwnerDisplayNames(users: AdminUser[], teams: AdminTeam[], label?: (user: AdminUser) => string): Record<string, string> {
+  return Object.fromEntries(teams.map((team) => [team.name, teamOwnerDisplayName(users, team, label)]));
 }
 
 function hasCompleteIdentity(user: AdminUser) {

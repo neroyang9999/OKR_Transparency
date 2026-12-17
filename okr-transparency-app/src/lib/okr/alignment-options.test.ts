@@ -14,6 +14,13 @@ const options: AlignmentOption[] = [
 ];
 
 describe("alignment option groups", () => {
+  it("finds an alignment target in either language without changing its id", () => {
+    const target = { ...options[0], owner: "张三", ownerNames: { zh: "张三", en: "San Zhang" } };
+    for (const query of ["张三", "San Zhang", "zhangsan"]) {
+      expect(filterAlignmentOptionGroups([target], query)[0].objective?.id).toBe(target.id);
+    }
+  });
+
   it("keeps each Objective together with its Key Results", () => {
     const groups = filterAlignmentOptionGroups(options);
 

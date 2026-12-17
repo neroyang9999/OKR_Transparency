@@ -2,6 +2,7 @@ import { AppShell } from "@/components/app-shell";
 import { LoginPanel } from "@/components/login-panel";
 import { OkrRecordCard } from "@/components/okr-record-card";
 import { getPageAccess } from "@/lib/admin/page-access";
+import { loadPersonNames } from "@/lib/admin/person-names";
 import { readPeriodSnapshot } from "@/lib/okr/drafts";
 import { toOkrTreeResponse } from "@/lib/okr/store";
 import { searchOkrs } from "@/lib/okr/search";
@@ -26,14 +27,15 @@ export default async function SearchPage({
   // While a quarter closes and the next is drafted, both are worth searching.
   const periods = periodsForViewer(pageAccess.adminConfig, pageAccess.access.role);
   const selectedPeriod = resolveViewerPeriod(params.period, pageAccess.adminConfig, pageAccess.access.role);
-  const data = toOkrTreeResponse(await readPeriodSnapshot(selectedPeriod));
+  const [snapshot, names] = await Promise.all([readPeriodSnapshot(selectedPeriod), loadPersonNames(pageAccess.adminConfig)]);
+  const data = toOkrTreeResponse(snapshot);
   const lang = normalizeLang(params.lang);
   const results = searchOkrs(data.records, {
     q: params.q ?? "",
     team: params.team ?? "",
     confidence: confidenceLevels.includes(params.confidence as ConfidenceLevel) ? params.confidence as ConfidenceLevel : "",
     type: okrTypes.includes(params.type as OkrType) ? params.type as OkrType : ""
-  });
+  }, names);
 
   return (
     <AppShell active="search">
@@ -80,7 +82,7 @@ export default async function SearchPage({
 
       <div className="mb-3 text-sm text-muted-foreground">{results.length} {t(lang, "results")}</div>
       <div className="grid gap-3 xl:grid-cols-2">
-        {results.map((record) => <OkrRecordCard key={record.okr_id} record={record} lang={lang} />)}
+        {results.map((record) => <OkrRecordCard key={record.okr_id} record={record} owner={names.record(record)} lang={lang} />)}
       </div>
     </AppShell>
   );

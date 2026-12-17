@@ -1,3 +1,4 @@
+import { matchesPersonName, type PersonName } from "../person-names";
 import type { ConfidenceLevel, OkrRecord, OkrType } from "./types";
 
 export type OkrSearchParams = {
@@ -7,7 +8,7 @@ export type OkrSearchParams = {
   type?: OkrType | "";
 };
 
-export function searchOkrs(records: OkrRecord[], params: OkrSearchParams) {
+export function searchOkrs(records: OkrRecord[], params: OkrSearchParams, names?: { record: (record: OkrRecord) => PersonName }) {
   const query = params.q?.trim().toLowerCase();
 
   return records.filter((record) => {
@@ -15,6 +16,7 @@ export function searchOkrs(records: OkrRecord[], params: OkrSearchParams) {
     if (params.confidence && record.confidence !== params.confidence) return false;
     if (params.type && record.type !== params.type) return false;
     if (!query) return true;
+    if (names && matchesPersonName(names.record(record), query)) return true;
 
     return [
       record.okr_id,

@@ -6,6 +6,7 @@ import { LoginPanel } from "@/components/login-panel";
 import { ConfidenceBadge, Score, TypeBadge } from "@/components/okr-status";
 import { Badge } from "@/components/ui/badge";
 import { getPageAccess } from "@/lib/admin/page-access";
+import { loadPersonNames } from "@/lib/admin/person-names";
 import { hrefWithLang, normalizeLang, t, translateText, type Lang } from "@/lib/i18n";
 import { getPopulatedOkrDetailFields } from "@/lib/okr/detail-fields";
 import { readPeriodRecords } from "@/lib/okr/drafts";
@@ -58,9 +59,11 @@ export default async function OkrDetailPage({
   const parent = record.parent_id ? records.find((item) => item.okr_id === record.parent_id) : null;
   const children = records.filter((item) => item.parent_id === record.okr_id);
   const showProgressNotes = adminConfig.settings.allowProgressNotes;
-  const progressNotes = showProgressNotes
-    ? await readProgressNotesForObjective(record.team, period, record.okr_id)
-    : [];
+  const [progressNotes, names] = await Promise.all([
+    showProgressNotes ? readProgressNotesForObjective(record.team, period, record.okr_id) : [],
+    loadPersonNames(adminConfig)
+  ]);
+  const owner = names.record(record);
   const title = record.kr || record.objective;
   const populatedDetailFields = getPopulatedOkrDetailFields(record);
 
@@ -85,7 +88,7 @@ export default async function OkrDetailPage({
         </div>
         <h1 className="mt-4 text-2xl font-semibold leading-9 text-slate-950">{translateText(title, lang, record.kr ? record.localized?.kr : record.localized?.objective)}</h1>
         <div className="mt-4 grid gap-3 text-sm text-slate-600 md:grid-cols-4">
-          <Field label={t(lang, "owner")} value={record.owner} />
+          <Field label={t(lang, "owner")} value={<span title={lang === "zh" ? owner.en : owner.zh}>{owner[lang]}</span>} />
           <Field label={t(lang, "score")} value={<Score value={record.score} />} />
           <Field label={t(lang, "updated")} value={record.last_update || t(lang, "notUpdated")} />
           <Field label={lang === "en" ? "OKR ID" : "OKR ID"} value={record.okr_id} />
@@ -109,7 +112,7 @@ export default async function OkrDetailPage({
                   {lang === "en" ? "No weekly progress records yet." : "还没有周进展记录。"}
                 </div>
               ) : (
-                <WeeklyHistory notes={progressNotes} lang={lang} />
+                <WeeklyHistory notes={progressNotes} lang={lang} authorName={(raw) => names.owner(raw)[lang]} />
               )}
             </DetailSection>
           )}
@@ -157,7 +160,7 @@ export default async function OkrDetailPage({
   );
 }
 
-function WeeklyHistory({ notes, lang }: { notes: ProgressNote[]; lang: Lang }) {
+function WeeklyHistory({ notes, lang, authorName }: { notes: ProgressNote[]; lang: Lang; authorName: (raw: string) => string }) {
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2 rounded-md border border-border bg-slate-50 px-3 py-2">
@@ -188,7 +191,7 @@ function WeeklyHistory({ notes, lang }: { notes: ProgressNote[]; lang: Lang }) {
             {note.nextSteps && <SideField label={lang === "en" ? "Next steps" : "下周计划"} value={note.nextSteps} lang={lang} />}
           </div>
           <div className="mt-3 text-xs text-muted-foreground">
-            {note.updatedBy} · {note.updatedAt.slice(0, 10)}
+            {authorName(note.updatedBy)} · {note.updatedAt.slice(0, 10)}
           </div>
         </article>
       ))}

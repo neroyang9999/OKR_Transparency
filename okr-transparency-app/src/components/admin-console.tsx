@@ -31,7 +31,7 @@ import { useAppIdentity } from "@/components/auth-provider";
 import type { RosterSummary } from "@/lib/admin/ap-roster";
 import type { AdminConfig, AdminEvent, AdminPeriod, AdminRole, AdminTeam, AdminUser } from "@/lib/admin/config";
 import { getAdminRuntimeSummary, type VersionRecordChange } from "@/lib/admin/dashboard";
-import { filterAdminUsers, matchesAdminRoleCategory } from "@/lib/admin/user-filter";
+import { adminUserLabel, filterAdminUsers, matchesAdminRoleCategory, type AdminPersonNames } from "@/lib/admin/user-filter";
 import { resolveTeamOwner, selectableTeamOwners } from "@/lib/admin/team-owners";
 import { deleteAdminTeam, teamDeleteBlockReason } from "@/lib/admin/team-delete";
 import { renameAdminTeam, teamRenameError } from "@/lib/admin/team-rename";
@@ -71,6 +71,7 @@ export function AdminConsole() {
   const [activeTab, setActiveTab] = useState<TabId>("status");
   const [config, setConfig] = useState<AdminConfig | null>(null);
   const [savedConfig, setSavedConfig] = useState<AdminConfig | null>(null);
+  const [personNames, setPersonNames] = useState<AdminPersonNames>({});
   const [events, setEvents] = useState<AdminEvent[]>([]);
   const [apRoster, setApRoster] = useState<RosterSummary>();
   const [versions, setVersions] = useState<SnapshotVersion[]>([]);
@@ -92,8 +93,9 @@ export function AdminConsole() {
       fetch("/api/admin/feedback")
     ]);
     if (configResponse.ok) {
-      const body = await configResponse.json() as { config: AdminConfig; system: SystemInfo };
+      const body = await configResponse.json() as { config: AdminConfig; system: SystemInfo; personNames: AdminPersonNames };
       setConfig(body.config);
+      setPersonNames(body.personNames);
       setSavedConfig(structuredClone(body.config));
       setSystem(body.system);
     }
@@ -164,6 +166,7 @@ export function AdminConsole() {
     setAuthenticated(false);
     setConfig(null);
     setSavedConfig(null);
+    setPersonNames({});
     setEvents([]);
     setApRoster(undefined);
     setVersions([]);
@@ -282,7 +285,7 @@ export function AdminConsole() {
             </div>
             {activeTab === "status" && <RuntimeStatus config={config} events={events} versions={versions} records={records} onNavigate={setActiveTab} />}
             {activeTab === "periods" && <PeriodManagement config={config} setConfig={setConfig} />}
-            {activeTab === "organization" && <OrganizationAccess config={config} setConfig={setConfig} apRoster={apRoster} />}
+            {activeTab === "organization" && <OrganizationAccess config={config} setConfig={setConfig} personNames={personNames} apRoster={apRoster} />}
             {activeTab === "feedback" && <FeedbackReview feedback={feedback} onFeedbackChange={setFeedback} />}
             {activeTab === "recovery" && <RecoveryAudit config={config} events={events} versions={versions} busy={busy} onRollback={rollback} />}
           </main>
@@ -576,7 +579,9 @@ function RosterPanel({ summary }: { summary: RosterSummary }) {
   );
 }
 
-function OrganizationAccess({ config, setConfig, apRoster }: AdminSectionProps & { apRoster?: RosterSummary }) {
+type OrganizationProps = AdminSectionProps & { personNames: AdminPersonNames };
+
+function OrganizationAccess({ config, setConfig, personNames, apRoster }: OrganizationProps & { apRoster?: RosterSummary }) {
   const [mode, setMode] = useState<"teams" | "members">("teams");
   return (
     <div className="space-y-4">
@@ -585,12 +590,12 @@ function OrganizationAccess({ config, setConfig, apRoster }: AdminSectionProps &
         <SegmentButton active={mode === "teams"} onClick={() => setMode("teams")}><Users className="h-4 w-4" />团队结构</SegmentButton>
         <SegmentButton active={mode === "members"} onClick={() => setMode("members")}><Shield className="h-4 w-4" />成员与权限</SegmentButton>
       </div>
-      {mode === "teams" ? <TeamStructure config={config} setConfig={setConfig} /> : <MemberAccess config={config} setConfig={setConfig} />}
+      {mode === "teams" ? <TeamStructure config={config} setConfig={setConfig} personNames={personNames} /> : <MemberAccess config={config} setConfig={setConfig} personNames={personNames} />}
     </div>
   );
 }
 
-function TeamStructure({ config, setConfig }: AdminSectionProps) {
+function TeamStructure({ config, setConfig, personNames }: OrganizationProps) {
   const orderedTeams = useMemo(() => orderTeams(config.teams), [config.teams]);
   const [selectedId, setSelectedId] = useState(config.teams[0]?.id ?? "");
   const [deleteTeamId, setDeleteTeamId] = useState<string | null>(null);
@@ -645,7 +650,7 @@ function TeamStructure({ config, setConfig }: AdminSectionProps) {
   if (!selected) return <Panel><EmptyState text="暂无团队" /></Panel>;
   const isNew = selected.id.startsWith("new-");
   const owner = resolveTeamOwner(config.users, selected);
-  const ownerOptions = selectableTeamOwners(config.users).map((user) => user.displayName);
+  const ownerOptions = selectableTeamOwners(config.users);
   const parentOptions = config.teams.filter((team) => team.id !== selected.id && !isDescendant(config.teams, selected.name, team.name)).map((team) => team.name);
   const deleteBlockReason = teamDeleteBlockReason(config, selected.id);
 
@@ -670,7 +675,7 @@ function TeamStructure({ config, setConfig }: AdminSectionProps) {
           {isNew
             ? <TextField label="团队名称" value={selected.name} onChange={(name) => renameTeam(config, setConfig, selected.id, name)} hint="保存后名称将作为 OKR 团队标识。" />
             : <div><div className="flex items-end gap-2"><div className="min-w-0 flex-1"><TextField label="团队名称" value={selected.name} disabled onChange={() => undefined} /></div><button type="button" onClick={openRenameConfirmation} className="inline-flex h-9 shrink-0 items-center rounded-md border border-border px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"><Pencil className="mr-1.5 h-4 w-4" />修改名称</button></div><p className="mt-1 text-xs leading-5 text-slate-500">修改前需二次确认；团队层级、成员归属和历史 OKR 关联会保留。</p></div>}
-          <div><SelectField label="负责人" value={owner?.displayName ?? ""} options={ownerOptions} onChange={(owner) => assignTeamOwner(config, setConfig, selected.id, owner)} placeholder="选择现有成员" /><p className={cn("mt-1 text-xs leading-5", owner ? "text-slate-500" : "text-amber-700")}>{owner ? "仅显示已启用且信息完整的现有成员。" : "当前没有有效负责人，请从现有成员中重新选择。"}</p></div>
+          <div><SelectField label="负责人" value={owner?.displayName ?? ""} options={ownerOptions.map((user) => user.displayName)} optionLabel={(_, index) => adminUserLabel(ownerOptions[index], personNames, ownerOptions)} onChange={(owner) => assignTeamOwner(config, setConfig, selected.id, owner)} placeholder="选择现有成员" /><p className={cn("mt-1 text-xs leading-5", owner ? "text-slate-500" : "text-amber-700")}>{owner ? "仅显示已启用且信息完整的现有成员。" : "当前没有有效负责人，请从现有成员中重新选择。"}</p></div>
           <SelectField label="上级团队" value={selected.parentTeam} options={parentOptions} onChange={(parentTeam) => updateTeam(config, setConfig, selected.id, { parentTeam })} placeholder="无上级团队" allowEmpty />
           <div><div className="text-xs font-medium text-slate-500">团队颜色</div><div className="mt-2 flex gap-2">{teamColors.map((color) => <button key={color} type="button" onClick={() => updateTeam(config, setConfig, selected.id, { color })} aria-label={`选择 ${color}`} className={cn("h-7 w-7 rounded-full ring-offset-2", teamColorClass(color), selected.color === color && "ring-2 ring-slate-950")} />)}</div></div>
         </div>
@@ -691,13 +696,13 @@ function TeamDeleteDialog({ teamName, confirmation, setConfirmation, onCancel, o
   return <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/40 px-4" role="dialog" aria-modal="true" aria-label={`永久删除 ${teamName}`}><div className="w-full max-w-md rounded-xl border border-rose-200 bg-white p-6 shadow-2xl"><div className="flex items-start gap-3"><div className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-rose-100 text-rose-600"><AlertTriangle className="h-5 w-5" /></div><div><h3 className="text-lg font-semibold text-slate-950">永久删除团队</h3><p className="mt-2 text-sm leading-6 text-slate-600">将永久删除 <strong>{teamName}</strong> 的团队配置及成员关联。历史 OKR、快照和审计记录仍会保留。</p></div></div><label className="mt-5 block"><span className="text-xs font-medium text-slate-600">输入团队名称 <strong>{teamName}</strong> 以确认</span><input autoFocus value={confirmation} onChange={(event) => setConfirmation(event.target.value)} className="mt-2 h-10 w-full rounded-md border border-border px-3 text-sm outline-none focus:border-rose-400" /></label><div className="mt-5 flex justify-end gap-2"><button type="button" onClick={onCancel} className="h-9 rounded-md border border-border px-4 text-sm font-medium text-slate-700">取消</button><button type="button" onClick={onConfirm} disabled={confirmation !== teamName} className="h-9 rounded-md bg-rose-600 px-4 text-sm font-medium text-white disabled:cursor-not-allowed disabled:bg-slate-300">永久删除团队</button></div></div></div>;
 }
 
-function MemberAccess({ config, setConfig }: AdminSectionProps) {
+function MemberAccess({ config, setConfig, personNames }: OrganizationProps) {
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState<number | null>(config.users.length > 0 ? 0 : null);
   const [roleFilter, setRoleFilter] = useState<AdminRole>(config.users[0]?.role ?? "user");
   const [importOpen, setImportOpen] = useState(false);
   const memberListRef = useRef<HTMLDivElement>(null);
-  const visibleUsers = filterAdminUsers(config.users, roleFilter, query);
+  const visibleUsers = filterAdminUsers(config.users, roleFilter, query, personNames);
   const selected = selectedIndex === null ? null : config.users[selectedIndex] ?? null;
 
   function selectRole(role: AdminRole) {
@@ -763,8 +768,8 @@ function MemberAccess({ config, setConfig }: AdminSectionProps) {
         <div ref={memberListRef} className="mt-3 max-h-[620px] space-y-1 overflow-y-auto">
           {visibleUsers.map(({ user, index }) => (
             <button key={`${user.email}-${index}`} type="button" onClick={() => setSelectedIndex(index)} className={cn("flex w-full items-center gap-3 rounded-md px-3 py-2 text-left", selectedIndex === index ? "bg-slate-950 text-white" : "hover:bg-slate-50")}>
-              <UserAvatar name={user.displayName || user.email} enabled={user.enabled} />
-              <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{user.displayName}</span><span className={cn("block truncate text-xs", selectedIndex === index ? "text-slate-300" : "text-slate-500")}>{userRoleSummary(user)} · {user.teams.join("、") || "全部团队"}</span></span>
+              <UserAvatar name={personNames[user.email]?.zh || user.displayName || user.email} enabled={user.enabled} />
+              <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{adminUserLabel(user, personNames)}</span><span className={cn("block truncate text-xs", selectedIndex === index ? "text-slate-300" : "text-slate-500")}>{userRoleSummary(user)} · {user.teams.join("、") || "全部团队"}</span></span>
             </button>
           ))}
           {visibleUsers.length === 0 && <EmptyState text="没有匹配成员" />}
@@ -1020,7 +1025,7 @@ function periodMoveConfirmation(period: AdminPeriod, to: AdminPeriod["status"], 
 function DiffMetric({ label, value, tone }: { label: string; value: number; tone: "green" | "blue" | "rose" }) { return <div className="rounded-lg border border-border bg-white px-4 py-3"><div className="text-xs text-slate-500">{label}</div><div className={cn("mt-1 text-2xl font-semibold", tone === "green" && "text-emerald-700", tone === "blue" && "text-blue-700", tone === "rose" && "text-rose-700")}>{value}</div></div>; }
 
 function TextField({ label, value, onChange, hint, disabled = false }: { label: string; value: string; onChange: (value: string) => void; hint?: string; disabled?: boolean }) { return <label className="block"><span className="text-xs font-medium text-slate-500">{label}</span><input value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-border px-3 text-sm outline-none focus:border-blue-400 disabled:bg-slate-50 disabled:text-slate-500" />{hint && <span className="mt-1 block text-xs leading-5 text-slate-500">{hint}</span>}</label>; }
-function SelectField({ label, value, options, onChange, placeholder, allowEmpty = false, optionLabel }: { label: string; value: string; options: string[]; onChange: (value: string) => void; placeholder?: string; allowEmpty?: boolean; optionLabel?: (value: string) => string }) { return <label className="block"><span className="text-xs font-medium text-slate-500">{label}</span><select value={value} onChange={(event) => onChange(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-border bg-white px-3 text-sm outline-none focus:border-blue-400">{allowEmpty && <option value="">{placeholder ?? "未选择"}</option>}{!allowEmpty && placeholder && !value && <option value="">{placeholder}</option>}{options.map((option) => <option key={option} value={option}>{optionLabel ? optionLabel(option) : option}</option>)}</select></label>; }
+function SelectField({ label, value, options, onChange, placeholder, allowEmpty = false, optionLabel }: { label: string; value: string; options: string[]; onChange: (value: string) => void; placeholder?: string; allowEmpty?: boolean; optionLabel?: (value: string, index: number) => string }) { return <label className="block"><span className="text-xs font-medium text-slate-500">{label}</span><select value={value} onChange={(event) => onChange(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-border bg-white px-3 text-sm outline-none focus:border-blue-400">{allowEmpty && <option value="">{placeholder ?? "未选择"}</option>}{!allowEmpty && placeholder && !value && <option value="">{placeholder}</option>}{options.map((option, index) => <option key={`${option}-${index}`} value={option}>{optionLabel ? optionLabel(option, index) : option}</option>)}</select></label>; }
 function FilterSelect({ value, onChange, options, allLabel }: { value: string; onChange: (value: string) => void; options: string[]; allLabel: string }) { return <select value={value} onChange={(event) => onChange(event.target.value)} className="h-9 rounded-md border border-border bg-white px-3 text-sm outline-none focus:border-blue-400">{options.map((option) => <option key={option} value={option}>{option === "all" ? allLabel : option}</option>)}</select>; }
 function SegmentButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) { return <button type="button" onClick={onClick} className={cn("inline-flex h-9 items-center gap-2 rounded-md px-3 text-sm font-medium", active ? "bg-slate-950 text-white" : "text-slate-600 hover:bg-slate-50")}>{children}</button>; }
 function SettingToggle({ label, description, checked, onChange }: { label: string; description: string; checked: boolean; onChange: (checked: boolean) => void }) { return <label className="flex cursor-pointer items-start justify-between gap-4"><span><span className="block text-sm font-medium text-slate-900">{label}</span><span className="mt-1 block text-xs leading-5 text-slate-500">{description}</span></span><input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} className="mt-1 h-4 w-4 rounded border-border" /></label>; }

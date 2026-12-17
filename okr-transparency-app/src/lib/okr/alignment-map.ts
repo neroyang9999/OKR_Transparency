@@ -1,4 +1,5 @@
 import type { AdminTeam } from "@/lib/admin/config";
+import type { PersonName } from "@/lib/person-names";
 import type { ConfidenceLevel, OkrLocalizedFields, OkrRecord, OkrType } from "./types";
 
 const preferredTopLevelOrder = ["Software", "Hardware", "Advanced Technology", "AP OPS"];
@@ -14,6 +15,7 @@ export type AlignmentObjective = {
   localized?: OkrLocalizedFields;
   team: string;
   owner: string;
+  ownerNames?: PersonName;
   type: OkrType;
   confidence: ConfidenceLevel;
   /** 0..1, or null when neither the Objective nor its KRs report progress. */
@@ -120,9 +122,10 @@ export function groupNodeId(team: string) {
 export function buildAlignmentMapModel(
   records: OkrRecord[],
   teams: AdminTeam[],
-  /** Owner display names by team, from `teamOwnerDisplayNames`. The configured owner label is
+  /** Owner display names by team. The configured owner label is
    *  only a lookup key, so falling back to it shows a different name than every other view. */
-  teamOwners: Record<string, string> = {}
+  teamOwners: Record<string, string> = {},
+  recordName?: (record: OkrRecord) => PersonName
 ): AlignmentMapModel {
   const teamByName = new Map(teams.filter((team) => team.enabled).map((team) => [team.name, team]));
   const topLevelTeamOf = buildTopLevelResolver(teamByName);
@@ -163,6 +166,7 @@ export function buildAlignmentMapModel(
       localized: objective.localized,
       team: objective.team,
       owner: objective.owner,
+      ownerNames: recordName?.(objective),
       type: objective.type,
       confidence: objective.confidence,
       progress: resolveProgress(objective, keyResults),

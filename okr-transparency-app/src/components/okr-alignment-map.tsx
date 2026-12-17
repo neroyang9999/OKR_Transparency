@@ -5,16 +5,16 @@ import { ChevronDown, Search } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { confidenceTone } from "@/components/okr-status";
 import { Badge } from "@/components/ui/badge";
-import type { AdminTeam } from "@/lib/admin/config";
 import { t, translateText, type Lang } from "@/lib/i18n";
 import { okrDetailHref } from "@/lib/periods";
-import {
-  buildAlignmentMapModel,
-  type AlignmentEmptyNote,
-  type AlignmentGroup,
-  type AlignmentMemberGroup,
-  type AlignmentObjective,
-  type AlignmentStatusCounts
+import { matchesPersonName } from "@/lib/person-names";
+import type {
+  AlignmentMapModel,
+  AlignmentEmptyNote,
+  AlignmentGroup,
+  AlignmentMemberGroup,
+  AlignmentObjective,
+  AlignmentStatusCounts
 } from "@/lib/okr/alignment-map";
 import { buildEdgePaths, type EdgeInput, type EdgePath } from "@/lib/okr/alignment-edge-path";
 import type { ConfidenceLevel, OkrRecord } from "@/lib/okr/types";
@@ -53,23 +53,14 @@ const maxCanvasZoom = 1.4;
 const edgeFollowDuration = 320;
 
 export function OkrAlignmentMap({
-  records,
-  teams,
-  teamOwners,
+  model,
   period,
   lang
 }: {
-  records: OkrRecord[];
-  teams: AdminTeam[];
-  teamOwners: Record<string, string>;
+  model: AlignmentMapModel;
   period: string;
   lang: Lang;
 }) {
-  const model = useMemo(() => buildAlignmentMapModel(records, teams, teamOwners), [records, teams, teamOwners]);
-  const colorOf = useMemo(() => {
-    const byTeam = new Map(teams.map((team) => [team.name, team.color]));
-    return (team: string) => teamColor(byTeam.get(team));
-  }, [teams]);
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
   /** Bands past a few Objectives start folded, so the first paint is already short. Leaving them
    *  open would hand the shorter column only to whoever thinks to click. */
@@ -108,6 +99,7 @@ export function OkrAlignmentMap({
       if (statusFilter !== "all" && objective.confidence !== statusFilter) return false;
       const needle = query.trim().toLowerCase();
       if (!needle) return true;
+      if (objective.ownerNames && matchesPersonName(objective.ownerNames, needle)) return true;
       return [objective.owner, objective.team, translate(objective)].some((value) =>
         value.toLowerCase().includes(needle)
       );
@@ -565,7 +557,7 @@ export function OkrAlignmentMap({
                       lang={lang}
                       column={0}
                       title={translate(objective)}
-                      color={colorOf(objective.team)}
+                      color={teamColor(group.color)}
                       showTeam={false}
                       {...cardState(objective.nodeId, matches(objective))}
                       onHover={setHoveredNodeId}
@@ -609,7 +601,7 @@ export function OkrAlignmentMap({
                       lang={lang}
                       column={1}
                       title={translate(objective)}
-                      color={colorOf(objective.team)}
+                      color={teamColor(band.color)}
                       showTeam={false}
                       {...cardState(objective.nodeId, matches(objective))}
                       onHover={setHoveredNodeId}
@@ -666,7 +658,7 @@ export function OkrAlignmentMap({
   );
 }
 
-function MetricsBar({ model, lang }: { model: ReturnType<typeof buildAlignmentMapModel>; lang: Lang }) {
+function MetricsBar({ model, lang }: { model: AlignmentMapModel; lang: Lang }) {
   const metrics = [
     { value: String(model.metrics.objectiveCount), label: "Objective", tone: "text-slate-950" },
     {
@@ -788,7 +780,7 @@ function GroupBand({
         />
         <span className="h-[13px] w-[3px] flex-none rounded-sm" style={{ backgroundColor: teamColor(band.color) }} />
         <span className="flex-none text-[11.5px] font-bold text-slate-950">{band.team}</span>
-        <span className="min-w-0 truncate text-[10.5px] text-slate-400">{band.owner}</span>
+        <span className="min-w-0 truncate text-[10.5px] text-slate-400" title={band.owner}>{band.owner}</span>
         <span className="flex-1" />
         <span className="flex-none text-[10px] tabular-nums text-slate-400">{stats}</span>
       </button>
@@ -830,6 +822,10 @@ function StatusDots({ counts }: { counts: AlignmentStatusCounts }) {
   );
 }
 
+function ownerName(objective: AlignmentObjective, lang: Lang) {
+  return objective.ownerNames?.[lang] || objective.owner;
+}
+
 function ObjectiveCard({
   objective,
   lang,
@@ -860,6 +856,7 @@ function ObjectiveCard({
   /** Inside its band the header already names the team. Lifted, the card has left that header
    *  behind, so it has to carry the name itself. */
   const showTeamName = showTeam || lift !== undefined;
+  const owner = ownerName(objective, lang);
 
   return (
     <article
@@ -885,16 +882,17 @@ function ObjectiveCard({
         <span
           className="grid h-[17px] w-[17px] flex-none place-items-center rounded-full text-[7.5px] font-bold text-white"
           style={{ backgroundColor: color }}
+          title={owner}
         >
-          {teamInitials(objective.owner || objective.team)}
+          {teamInitials(owner || objective.team)}
         </span>
-        <span className="min-w-0 flex-1 truncate text-[10.5px] text-muted-foreground">
+        <span className="min-w-0 flex-1 truncate text-[10.5px] text-muted-foreground" title={owner}>
           {showTeamName ? (
             <>
-              <strong className="font-bold text-slate-600">{objective.team}</strong> · {objective.owner}
+              <strong className="font-bold text-slate-600">{objective.team}</strong> · {owner}
             </>
           ) : (
-            objective.owner
+            owner
           )}
         </span>
         <TypeMark type={objective.type} />
@@ -1026,9 +1024,9 @@ function MemberGroupCard({
                   index % 2 === 0 ? "bg-slate-500" : "bg-[#7c8798]",
                   index > 0 && "-ml-1.5"
                 )}
-                title={member.owner}
+                title={ownerName(member, lang)}
               >
-                {teamInitials(member.owner)}
+                {teamInitials(ownerName(member, lang))}
               </span>
             ))}
             {total > 4 && (
@@ -1055,7 +1053,9 @@ function MemberGroupCard({
               )}
             >
               <span className={cn("h-1.5 w-1.5 flex-none rounded-full", confidenceTone[member.confidence].ring)} />
-              <span className="w-[74px] flex-none truncate text-[10.5px] font-semibold text-slate-600">{member.owner}</span>
+              <span className="w-[74px] flex-none truncate text-[10.5px] font-semibold text-slate-600" title={ownerName(member, lang)}>
+                {ownerName(member, lang)}
+              </span>
               <span className="min-w-0 flex-1 truncate text-[11px] text-slate-700">{translate(member)}</span>
               {member.unaligned ? (
                 <MiniBadge tone="yellow">{lang === "en" ? "Unaligned" : "未对齐"}</MiniBadge>
@@ -1208,7 +1208,7 @@ function MiniBadge({ tone, children }: { tone: "blue" | "yellow"; children: Reac
   );
 }
 
-function buildNodeIndex(model: ReturnType<typeof buildAlignmentMapModel>, lang: Lang) {
+function buildNodeIndex(model: AlignmentMapModel, lang: Lang) {
   const index = new Map<string, { label: string; okrId?: string; downstream: number; isRoot: boolean }>();
 
   [...model.groups.flatMap((group) => group.objectives), ...model.secondLevel].forEach((objective) => {

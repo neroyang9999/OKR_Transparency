@@ -5,10 +5,12 @@ import { LoginPanel } from "@/components/login-panel";
 import { ConfidenceBadge, Score, TypeBadge } from "@/components/okr-status";
 import { Badge } from "@/components/ui/badge";
 import { getPageAccess } from "@/lib/admin/page-access";
+import { loadPersonNames } from "@/lib/admin/person-names";
 import { hrefWithLang, normalizeLang, t, translateText, type Lang } from "@/lib/i18n";
 import { readPeriodRecords, readPeriodSnapshot } from "@/lib/okr/drafts";
 import { toOkrTreeResponse } from "@/lib/okr/store";
 import type { OkrRecord } from "@/lib/okr/types";
+import type { PersonName } from "@/lib/person-names";
 import { periodLabel, type Period } from "@/lib/periods";
 import { periodsForViewer } from "@/lib/period-stages";
 
@@ -26,7 +28,11 @@ export default async function TeamsPage({
     );
   }
 
-  const data = toOkrTreeResponse(await readPeriodSnapshot(pageAccess.adminConfig.defaultPeriodId));
+  const [snapshot, names] = await Promise.all([
+    readPeriodSnapshot(pageAccess.adminConfig.defaultPeriodId),
+    loadPersonNames(pageAccess.adminConfig)
+  ]);
+  const data = toOkrTreeResponse(snapshot);
   const lang = normalizeLang(rawLang);
   const allLabel = t(lang, "all");
   const selectedTeam = team ?? allLabel;
@@ -112,7 +118,7 @@ export default async function TeamsPage({
           {objectiveGroups.length === 0 ? (
             <div className="rounded-lg border border-dashed border-border bg-white p-8 text-center text-sm text-muted-foreground">{t(lang, "noTeamData")}</div>
           ) : (
-            objectiveGroups.map((group) => <ObjectiveGroup key={group.objective.okr_id} group={group} lang={lang} />)
+            objectiveGroups.map((group) => <ObjectiveGroup key={group.objective.okr_id} group={group} owner={names.record(group.objective)} lang={lang} />)
           )}
         </section>
 
@@ -206,7 +212,7 @@ function PeriodTrendCard({ row, lang }: { row: PeriodRow; lang: Lang }) {
   );
 }
 
-function ObjectiveGroup({ group, lang }: { group: ObjectiveGroupData; lang: Lang }) {
+function ObjectiveGroup({ group, owner, lang }: { group: ObjectiveGroupData; owner: PersonName; lang: Lang }) {
   const objective = group.objective;
   return (
     <article className="rounded-lg border border-border bg-white p-4 shadow-subtle">
@@ -220,7 +226,7 @@ function ObjectiveGroup({ group, lang }: { group: ObjectiveGroupData; lang: Lang
         {translateText(objective.objective, lang, objective.localized?.objective)}
       </h3>
       <div className="mt-3 grid gap-3 text-xs text-slate-600 sm:grid-cols-3">
-        <Field label={t(lang, "owner")} value={objective.owner} />
+        <Field label={t(lang, "owner")} value={<span title={lang === "zh" ? owner.en : owner.zh}>{owner[lang]}</span>} />
         <Field label={t(lang, "score")} value={<Score value={objective.score} />} />
         <Field label={t(lang, "updated")} value={objective.last_update} />
       </div>

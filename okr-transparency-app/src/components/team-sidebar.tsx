@@ -4,29 +4,25 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ChevronDown, Search, UserRound } from "lucide-react";
 import { hrefWithLang, t, type Lang } from "@/lib/i18n";
+import { matchesPersonName, type PersonName } from "@/lib/person-names";
 import { teamColor, teamInitials as initials } from "@/lib/team-colors";
 import { cn } from "@/lib/utils";
 
-export type TeamNavMember = {
+type TeamNavPerson = {
   email: string;
-  displayName: string;
-  role: string;
+  displayName: PersonName;
 };
+
+export type TeamNavMember = TeamNavPerson & { role: string };
 
 export type TeamNavChild = {
   name: string;
-  owner: string;
+  owner: TeamNavPerson | null;
   color: string;
   members: TeamNavMember[];
 };
 
-export type TeamNavItem = {
-  name: string;
-  owner: string;
-  color: string;
-  members: TeamNavMember[];
-  children: TeamNavChild[];
-};
+export type TeamNavItem = TeamNavChild & { children: TeamNavChild[] };
 
 export function TeamSidebar({
   items,
@@ -49,7 +45,19 @@ export function TeamSidebar({
   const [openTeams, setOpenTeams] = useOpenTeams(initialOpen);
   const [openMemberGroups, setOpenMemberGroups] = useOpenTeams(selectedMemberEmail ? [selectedTeam] : []);
   const [query, setQuery] = useState("");
+  const [collapsedResults, setCollapsedResults] = useOpenTeams([]);
+  const searching = Boolean(query.trim());
   const visibleItems = useMemo(() => filterTeamItems(items, query), [items, query]);
+
+  function toggleGroup(name: string, child = false) {
+    const update = searching ? setCollapsedResults : child ? setOpenMemberGroups : setOpenTeams;
+    update((current) => {
+      const next = new Set(current);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  }
 
   return (
     <aside className="rounded-lg border border-border bg-white p-4 shadow-subtle">
@@ -59,7 +67,10 @@ export function TeamSidebar({
           aria-label={t(lang, "searchTeam")}
           placeholder={t(lang, "searchTeam")}
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setCollapsedResults(new Set());
+          }}
           className="h-10 w-full rounded-md border border-border bg-slate-50 pl-9 pr-3 text-sm outline-none focus:border-blue-400 focus:bg-white"
         />
       </div>
@@ -69,7 +80,7 @@ export function TeamSidebar({
         <div className="mt-2 space-y-1">
           {visibleItems.map((item) => {
             const selected = selectedTeam === item.name;
-            const expanded = openTeams.has(item.name);
+            const expanded = searching ? !collapsedResults.has(item.name) : openTeams.has(item.name);
             const hasNestedItems = item.children.length > 0 || item.members.length > 0;
 
             return (
@@ -93,7 +104,7 @@ export function TeamSidebar({
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-semibold" title={item.name}>{item.name}</span>
-                      <span className="block truncate text-xs text-muted-foreground" title={teamOwnerLabel(lang, item.owner)}>
+                      <span className="line-clamp-2 break-words text-xs text-muted-foreground" title={personTitle(item.owner, lang)}>
                         {teamOwnerLabel(lang, item.owner)}
                       </span>
                     </span>
@@ -103,12 +114,7 @@ export function TeamSidebar({
                       type="button"
                       aria-label={`${expanded ? "Collapse" : "Expand"} ${item.name}`}
                       aria-expanded={expanded}
-                      onClick={() => setOpenTeams((current) => {
-                        const next = new Set(current);
-                        if (next.has(item.name)) next.delete(item.name);
-                        else next.add(item.name);
-                        return next;
-                      })}
+                      onClick={() => toggleGroup(item.name)}
                       className="mr-2 grid h-8 w-8 shrink-0 place-items-center rounded-md text-slate-400 hover:bg-white hover:text-slate-700"
                     >
                       <ChevronDown className={cn("h-4 w-4 transition-transform", !expanded && "-rotate-90")} />
@@ -128,7 +134,7 @@ export function TeamSidebar({
                     )}
                     {item.children.map((child) => {
                       const selectedChild = selectedTeam === child.name;
-                      const childMembersOpen = openMemberGroups.has(child.name);
+                      const childMembersOpen = searching ? !collapsedResults.has(child.name) : openMemberGroups.has(child.name);
                       return (
                         <div key={child.name}>
                           <div
@@ -145,7 +151,7 @@ export function TeamSidebar({
                               <TeamAvatar name={child.name} color={child.color} selected={selectedChild && !selectedMemberEmail} />
                               <span className="min-w-0 flex-1">
                                 <span className="block truncate font-semibold" title={child.name}>{child.name}</span>
-                                <span className="block truncate text-xs text-muted-foreground" title={teamOwnerLabel(lang, child.owner)}>
+                                <span className="line-clamp-2 break-words text-xs text-muted-foreground" title={personTitle(child.owner, lang)}>
                                   {teamOwnerLabel(lang, child.owner)}
                                 </span>
                               </span>
@@ -155,12 +161,7 @@ export function TeamSidebar({
                                 type="button"
                                 aria-label={`${childMembersOpen ? "Collapse" : "Expand"} ${child.name} members`}
                                 aria-expanded={childMembersOpen}
-                                onClick={() => setOpenMemberGroups((current) => {
-                                  const next = new Set(current);
-                                  if (next.has(child.name)) next.delete(child.name);
-                                  else next.add(child.name);
-                                  return next;
-                                })}
+                                onClick={() => toggleGroup(child.name, true)}
                                 className="mr-1 grid h-7 w-7 shrink-0 place-items-center rounded-md text-slate-400 hover:bg-white hover:text-slate-700"
                               >
                                 <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", !childMembersOpen && "-rotate-90")} />
@@ -195,26 +196,29 @@ function filterTeamItems(items: TeamNavItem[], query: string) {
   const normalizedQuery = query.trim().toLowerCase();
   if (!normalizedQuery) return items;
   const matches = (value: string) => value.toLowerCase().includes(normalizedQuery);
+  const matchesPerson = (person: TeamNavPerson) => matchesPersonName(person.displayName, normalizedQuery) || matches(person.email);
 
   return items.flatMap((item) => {
-    const parentMatches = matches(item.name) || matches(item.owner);
-    const members = parentMatches
-      ? item.members
-      : item.members.filter((member) => matches(member.displayName) || matches(member.email));
+    const parentMatches = matches(item.name) || (item.owner && matchesPerson(item.owner));
+    const members = parentMatches ? item.members : item.members.filter(matchesPerson);
     const children = item.children.flatMap((child) => {
-      const childMatches = matches(child.name) || matches(child.owner);
-      const childMembers = childMatches
-        ? child.members
-        : child.members.filter((member) => matches(member.displayName) || matches(member.email));
+      const childMatches = matches(child.name) || (child.owner && matchesPerson(child.owner));
+      const childMembers = childMatches ? child.members : child.members.filter(matchesPerson);
       return parentMatches || childMatches || childMembers.length > 0 ? [{ ...child, members: childMembers }] : [];
     });
     return parentMatches || members.length > 0 || children.length > 0 ? [{ ...item, members, children }] : [];
   });
 }
 
-function teamOwnerLabel(lang: Lang, owner: string) {
+function teamOwnerLabel(lang: Lang, owner: TeamNavPerson | null) {
   if (!owner) return lang === "zh" ? "未配置负责人" : "Owner not configured";
-  return lang === "zh" ? `负责人 · ${owner}` : `Owner · ${owner}`;
+  return lang === "zh" ? `负责人 · ${owner.displayName.zh}` : `Owner · ${owner.displayName.en}`;
+}
+
+function personTitle(person: TeamNavPerson | null, lang: Lang) {
+  if (!person) return undefined;
+  const name = person.displayName;
+  return name.zh === name.en ? name[lang] : `${name[lang]} · ${name[lang === "zh" ? "en" : "zh"]}`;
 }
 
 function useOpenTeams(initialOpen: string[]) {
@@ -250,7 +254,7 @@ function MemberList({
               <UserRound className="h-3.5 w-3.5" />
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block truncate font-medium" title={member.displayName}>{member.displayName}</span>
+              <span className="line-clamp-2 break-words font-medium" title={personTitle(member, lang)}>{member.displayName[lang]}</span>
               <span className="block truncate text-[11px] text-muted-foreground" title={member.email}>{member.email}</span>
             </span>
           </Link>

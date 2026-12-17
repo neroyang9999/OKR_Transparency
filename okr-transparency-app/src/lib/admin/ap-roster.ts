@@ -30,7 +30,7 @@ export type RosterSummary = {
 export type RosterState = {
   summary: RosterSummary;
   // Observed identities are for matching only. They never confer access.
-  identities: { id: string; email: string }[];
+  identities: { id: string; email: string; name?: string }[];
 };
 
 const departmentTeams = new Map([
@@ -87,6 +87,7 @@ export function planRoster(config: AdminConfig, data: unknown, previous: RosterS
     runId: data.runId, fetchedAt: data.fetchedAt, total: data.people.length, applied: false, additions: [], review: []
   };
   const identities = new Map((previous?.identities ?? []).map(x => [x.id, x.email]));
+  const displayNames = new Map<string, string>();
   const knownEmails = new Map([...identities].map(([id, email]) => [email, id]));
   const current = new Set(data.people.map(p => p.id));
   const users = new Map(config.users.map(u => [normalized(u.email), u]));
@@ -103,6 +104,7 @@ export function planRoster(config: AdminConfig, data: unknown, previous: RosterS
     }
     if (user) {
       identities.set(id, email);
+      if (user.enabled) displayNames.set(id, name);
       if (!user.enabled) review("已有停用账号，核实后手工处理");
       else if (team && !user.teams.includes(team) && !user.leaderTeams?.includes(team)) {
         review("核实团队归属或调岗，名册对应 " + team);
@@ -124,7 +126,11 @@ export function planRoster(config: AdminConfig, data: unknown, previous: RosterS
     const reason = data.departedIds.includes(id) ? "Moka 标记离职，请确认后停用并交接 OKR" : "名册缺席，核实是否调出或数据不全";
     summary.review.push({ email, reason });
   }
-  return { summary, identities: Array.from(identities, ([id, email]) => ({ id, email })) };
+  return {
+    summary,
+    identities: Array.from(identities, ([id, email]) =>
+      displayNames.has(id) ? { id, email, name: displayNames.get(id) } : { id, email })
+  };
 }
 
 export function newMembers(summary: RosterSummary): AdminUser[] {

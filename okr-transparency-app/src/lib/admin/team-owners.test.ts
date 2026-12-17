@@ -34,5 +34,6 @@ describe("team owners", () => {
     ];
 
     expect(teamOwnerDisplayNames(users, teams)).toEqual({ "QA Team": "Xiaojun Duan", Hardware: "Hardware Lead" });
+    expect(teamOwnerDisplayNames(users, teams, () => "测试负责人")).toEqual({ "QA Team": "测试负责人", Hardware: "Hardware Lead" });
   });
 });

@@ -116,7 +116,7 @@ describe("daily consumer", () => {
     expect(summary).toMatchObject({ runId: feed.runId, applied: false, additions: [], review: [] });
     expect(writeFirestoreDocument).toHaveBeenCalledWith("okrAdmin/apRoster", {
       summary, previewStartedAt: start, identities: expect.arrayContaining([
-        { id: "direct", email: "direct@unitxlabs.com" }, { id: "moved", email: "moved@unitxlabs.com" }
+        { id: "direct", email: "direct@unitxlabs.com", name: p.name }, { id: "moved", email: "moved@unitxlabs.com", name: p.name }
       ])
     }, { updateTime: "v1" });
     expect(writeAdminConfig).not.toHaveBeenCalled();
@@ -128,6 +128,19 @@ describe("daily consumer", () => {
     expect(writeAdminConfig).not.toHaveBeenCalled();
     expect(writeFirestoreDocument).not.toHaveBeenCalled();
   });
+  it("backfills only verified active names in a repeat preview without writing accounts", async () => {
+    const current = { ...feed, people: [{ ...p, id: "staff", email: "lead@unitxlabs.com", name: "张三", departmentId: "715072" }] };
+    const before = planRoster(config, current, null, now);
+    before.identities = [{ id: "staff", email: current.people[0].email }];
+    mockPrevious(before);
+    await syncApRoster(current, false, now);
+    expect(writeFirestoreDocument).toHaveBeenCalledWith("okrAdmin/apRoster", expect.objectContaining({
+      identities: [{ ...before.identities[0], name: "张三" }]
+    }), { updateTime: "v1" });
+    expect(writeAdminConfig).not.toHaveBeenCalled();
+    const conflict = planRoster(config, { ...current, people: [{ ...current.people[0], id: "other" }] }, before, now);
+    expect(conflict.identities).toEqual(before.identities);
+  });
   it("blocks early writes even if apply is enabled", async () => {
     await expect(syncApRoster(feed, true, now)).rejects.toThrow("week");
     expect(writeAdminConfig).not.toHaveBeenCalled();
@@ -137,7 +150,7 @@ describe("daily consumer", () => {
     await syncApRoster(feed, true, now);
     expect(writeAdminConfig).toHaveBeenCalledWith({ ...config, users: [...config.users, expect.objectContaining({ email: p.email, role: "user" })] }, "AP roster sync", 21);
     expect(writeFirestoreDocument).toHaveBeenCalledWith("okrAdmin/apRoster", expect.objectContaining({
-      identities: [{ id: p.id, email: p.email }]
+      identities: [{ id: p.id, email: p.email, name: p.name }]
     }), { updateTime: "v1" });
   });
   it("does not mark a conflicting config update as applied", async () => {
