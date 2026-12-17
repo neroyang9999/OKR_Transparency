@@ -5,7 +5,7 @@ import { LoginPanel } from "@/components/login-panel";
 import { ConfidenceBadge } from "@/components/okr-status";
 import { Badge } from "@/components/ui/badge";
 import { buildActionCenter, type ActionCenterData, type ActionCenterKr, type AlignmentUpdate, type PendingReview } from "@/lib/action-center";
-import { buildMyKrEntryTeams } from "@/lib/action-center-entry";
+import { canPromptForMyKrs } from "@/lib/action-center-entry";
 import { getPageAccess } from "@/lib/admin/page-access";
 import { getTeamEditPolicy } from "@/lib/admin/permissions";
 import { hrefWithLang, normalizeLang, translateText, type Lang } from "@/lib/i18n";
@@ -48,7 +48,7 @@ export default async function MyActionsPage({
   const reviewTeams = adminConfig.teams.filter((team) =>
     team.enabled && getTeamEditPolicy(adminConfig, team.name, access).canPublish
   );
-  const canEnterKrs = buildMyKrEntryTeams(adminConfig, access).length > 0;
+  const canPromptForKrs = canPromptForMyKrs(adminConfig, access);
   const progressNotes = adminConfig.settings.allowProgressNotes ? await readProgressNotes() : [];
   const sections: PeriodSection[] = await Promise.all(periods.map(async (period) => {
     const okrOpen = allowsOkrEdits(period.status);
@@ -74,7 +74,7 @@ export default async function MyActionsPage({
       attentionIds,
       updateDueIds,
       priorityKrs: data.ownedKrs.filter((item) => updateDueIds.has(item.record.okr_id) || attentionIds.has(item.record.okr_id)),
-      needsOkrs: okrOpen && canEnterKrs && data.ownedKrs.length === 0
+      needsOkrs: okrOpen && canPromptForKrs && data.ownedKrs.length === 0
     };
   }));
 

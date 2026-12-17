@@ -20,6 +20,11 @@ export function buildMyKrEntryTeams(config: AdminConfig, access: UserAccess): My
     );
 }
 
+export function canPromptForMyKrs(config: AdminConfig, access: UserAccess) {
+  if (access.role === "super_admin" && access.teams.length === 0) return false;
+  return buildMyKrEntryTeams(config, access).length > 0;
+}
+
 function scopePriority(scope: MyKrEntryTeam["scope"]) {
   return scope === "personal" ? 0 : 1;
 }
