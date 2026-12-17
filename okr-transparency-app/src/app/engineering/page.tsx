@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
 import { getPageAccess } from "@/lib/admin/page-access";
-import { quarterChoices, readArchive, readPastProgress } from "@/lib/engineering/archive";
+import { quarterChoices, readArchive, readPastProgress, reportedActuals } from "@/lib/engineering/archive";
 import { reportSummary } from "@/lib/engineering/past-progress";
 import { localQ4Plan, readQ4Months } from "@/lib/engineering/month-store";
 import { engineeringLive, englishCopy, plan, previewEnabled } from "@/lib/engineering/preview";
@@ -64,8 +64,9 @@ export default async function EngineeringPage({ searchParams }: Props) {
         const rows = reports.groups.flatMap(group => group.rows);
         person = rows.find(kr => kr.owner === cookie || encodeURIComponent(kr.owner) === cookie)?.owner ?? rows[0].owner;
       }
+      const actuals = await reportedActuals(reports.actuals, english);
       return <AppShell active="engineering">
-        <Q4Board data={{...reports,entries,...englishCopy(english, "q4")}} production={production} initialPerson={person} english={english} choices={choices} source={snapshot.source}>
+        <Q4Board data={{...reports,entries,actuals,...englishCopy(english, "q4")}} production={production} initialPerson={person} english={english} choices={choices} source={snapshot.source}>
           {history}
         </Q4Board>
       </AppShell>;

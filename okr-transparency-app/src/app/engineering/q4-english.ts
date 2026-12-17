@@ -1,4 +1,5 @@
 import type { Entry, Group, Kr, Plan, Q4Plan } from "./model";
+import { localizedValue } from "../../lib/okr/bilingual";
 
 type Localized = { translations?: Record<string, string> };
 
@@ -16,23 +17,30 @@ function translate(data: Localized) {
       }))
     }));
   }
-  function entries(items: Record<string, Entry>) {
-    return Object.fromEntries(Object.entries(items).map(([id, entry]) => [
-      id, id.endsWith("@12") ? entry : { ...entry, note: t(entry.note) }
-    ]));
-  }
-  return { t, title, groups, entries };
+  return { t, title, groups };
+}
+
+// The editor and optimistic concurrency checks always use the unmodified entries.
+export function displayEntries(items: Record<string, Entry>, english: boolean, translations?: Record<string, string>) {
+  return Object.fromEntries(Object.entries(items).map(([id, entry]) => {
+    const original = entry.note;
+    const fallback = english && !id.endsWith("@12") ? translations?.[original] ?? original : original;
+    const note = localizedValue(fallback, entry.noteLocalized, english ? "en" : "zh");
+    return [id, { ...entry, note }];
+  }));
 }
 
 export function englishQ1(data: Plan & Localized): Plan {
-  const { t, groups, entries } = translate(data);
-  return { ...data, groups: groups(data.groups), entries: entries(data.entries),
+  const { t, groups } = translate(data);
+  return { ...data, groups: groups(data.groups), entries: displayEntries(data.entries, true, data.translations),
     changes: data.changes.map(change => ({...change, from: t(change.from), to: t(change.to)})) };
 }
 
-export function englishQ4(data: Q4Plan & Localized): Q4Plan {
-  const { t, title, groups, entries } = translate(data);
-  return { ...data, groups: groups(data.groups), entries: entries(data.entries),
+export function localizedQ4(data: Q4Plan & Localized, english: boolean): Q4Plan {
+  const entries = displayEntries(data.entries, english, data.translations);
+  if (!english) return { ...data, entries };
+  const { t, title, groups } = translate(data);
+  return { ...data, groups: groups(data.groups), entries,
     references: Object.fromEntries(Object.entries(data.references).map(([id, ref]) => [id,{...ref, note:t(ref.note)}])),
     changes: Object.fromEntries(Object.entries(data.changes).map(([id, change]) => [
       id, {...change, note:t(change.note), october:change.october && title(change.october)}

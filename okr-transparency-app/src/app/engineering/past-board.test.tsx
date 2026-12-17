@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { quarterChoices, readArchive, readPastProgress, type ArchiveTeam } from "../../lib/engineering/archive";
 import { comparableChange, reportSummary, type PastQuarter } from "../../lib/engineering/past-progress";
 import { HistoryBrowser } from "./history-browser";
+import { wording } from "./wording";
 import { PastBoard } from "./past-board";
 
 const route = vi.hoisted(() => ({ query: new URLSearchParams() }));
@@ -30,6 +31,52 @@ it.each(["zh","en"])("keeps the missing-report notice off the 3D Team plan heade
   expect(plan).toMatch(/<h2[^>]*>3D Team<\/h2>/);
   expect(plan).not.toMatch(/无独立月报|没有独立月报|separate report|text-amber-800/i);
   expect(render("monthly")).toContain(lang === "zh" ? "3D Team 在本季度没有独立月报" : "3D Team has no separate report");
+});
+
+it.each(["zh","en"])("renders bilingual Master rows with a compact original in %s", lang => {
+  const teams = [{ name: "Test", objectives: [
+    { title: "O1: Improve search", summary: "改进搜索", results: [
+      { text: "[75%]KR2: Find 3 items", summary: "[75%] 找到 3 项" },
+      { text: "KR3: 准确率 ≥ 90%", summary: "Accuracy ≥ 90%" },
+      { text: "KR4: Pending translation" }
+    ] }
+  ] }];
+  const html = board("2026-q2", "tab=plan&lang=" + lang, {start:4,teams:[]}, teams, "source");
+  expect(html).toContain("Pending translation");
+  expect(html).toContain("KR2");
+  expect(html).toContain("KR4");
+  if (lang === "zh") {
+    expect(html).toMatch(/<summary[^>]*>改进搜索/);
+    expect(html).toMatch(/<summary[^>]*>\[75%\] 找到 3 项/);
+    expect(html).toContain("查看原文");
+    expect(html).toContain("[75%] Find 3 items");
+    expect(html).not.toContain("Accuracy ≥ 90%");
+  } else {
+    expect(html).toMatch(/<summary[^>]*>Accuracy ≥ 90%/);
+    expect(html).toContain("View original");
+    expect(html).toContain("准确率 ≥ 90%");
+    expect(html).not.toContain("改进搜索");
+  }
+});
+
+it.skipIf(!existsSync(".local-preview/history-translations.json"))("covers both languages for every archived objective, result and nonempty criterion", async () => {
+  function check(text: string, translation?: string) {
+    if (!text) return;
+    expect(Boolean(translation?.trim())).toBe(true);
+    expect(/\p{Script=Han}/u.test(wording(text, translation, true))).toBe(false);
+    expect(/\p{Script=Han}/u.test(wording(text, translation, false))).toBe(true);
+  }
+  for (const {period, teams} of await readArchive()) {
+    for (const team of teams) for (const o of team.objectives) {
+      check(o.title,o.summary);
+      for (const row of o.results) check(row.text,row.summary);
+    }
+    const data = await readPastProgress(period, teams);
+    for (const team of data?.teams ?? []) for (const item of team.items) {
+      check(item.goal, item.goalTranslation);
+      for (const e of item.entries) if (e) check(e.target,e.targetTranslation);
+    }
+  }
 });
 
 describe.skipIf(!existsSync(".local-preview/history-progress.json"))("archived engineering boards", () => {

@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { Q4Plan } from "./model";
 import { Monthly } from "./monthly";
+import { localizedQ4 } from "./q4-english";
 
 const kr = { id:"alpha", title:"Catalog", short:"Catalog", owner:"Owner B", goal:"Organize library", original:"Organize library" };
 const q4: Q4Plan = {
@@ -19,6 +20,31 @@ const props = {
 };
 
 describe("monthly check-in", () => {
+  it.each([true,false])("renders both note languages without changing source or scores (English %s)", english => {
+    const noteLocalized = { zh:"完成检索验证", en:"Search verified" };
+    const note = english ? noteLocalized.zh : noteLocalized.en;
+    const translated = english ? noteLocalized.en : noteLocalized.zh;
+    const rawEntries = { ...q4.entries, "beta@12": { score:75, note, flag:true, noteLocalized } };
+    const {entries} = localizedQ4({...q4, entries:rawEntries},english);
+    expect(entries["beta@12"]).toMatchObject({ score:75, flag:true, note:translated });
+    for (const meeting of [false,true]) {
+      const view = renderToStaticMarkup(<Monthly {...props} {...{english,entries,rawEntries,meeting}} editing={null}/>);
+      expect(view).toContain(translated);
+      expect(view).toContain("75%");
+    }
+    const edit = renderToStaticMarkup(<Monthly {...props} {...{english,entries,rawEntries}} editing="beta"/>);
+    expect(edit).toContain('value="' + note + '"');
+    expect(edit).toContain('data-okr-dirty="false"');
+    expect(rawEntries["beta@12"].note).toBe(note);
+  });
+
+  it("falls back to the original when translation is unavailable and keeps the published report dictionary", () => {
+    const entries = {...q4.entries, "beta@12":{score:20,note:"本月原文",flag:false}};
+    const display = localizedQ4({...q4,entries,translations:{"Testing":"Verified","本月原文":"Stale"}},true);
+    expect(display.entries["beta@12"].note).toBe("本月原文");
+    expect(display.entries["beta@11"].note).toBe("Verified");
+  });
+
   it("never opens a transferred item, even with its id requested explicitly", () => {
     const html = renderToStaticMarkup(<Monthly {...props} planTeam="Example" editing={kr.id} />);
     expect(html).toContain("0 / 1");

@@ -1,4 +1,6 @@
-export type Entry = { score: number; note: string; flag: boolean };
+import type { LocalizedText } from "../../lib/okr/types";
+
+export type Entry = { score: number; note: string; noteLocalized?: LocalizedText; flag: boolean };
 export type Kr = {
   id: string;
   title: string;

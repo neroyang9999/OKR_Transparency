@@ -1,6 +1,8 @@
 import { activePeriod, isHandedOff, monthKey, type Entry, type Q4Plan } from "../../app/engineering/model";
 import type { AdminConfig, AdminUser } from "../admin/config";
 import type { UserAccess } from "../admin/permissions";
+import { updateLocalizedText } from "../okr/bilingual";
+import { createGoogleCloudTranslator } from "../okr/translation";
 import { allowsProgressUpdates } from "../period-stages";
 import { FirestorePreconditionError, readFirestoreDocumentWithMetadata, writeFirestoreDocument } from "../storage/firestore";
 import { checkedEntry, checkPrevious, MonthError } from "./month-store";
@@ -50,12 +52,17 @@ export async function saveLiveMonth(access: UserAccess, config: AdminConfig, dat
   if (isHandedOff(data, body.id, 12)) throw new MonthError(422, "该项目已移交 SA，暂不接受填报");
   const person = liveOwner(access, config, data);
   if (!person) throw new MonthError(403, "该账号当前无填报权限");
-  const next = checkedEntry(data.groups, person, body.id, body.entry, body.previous);
+  const next: Entry = checkedEntry(data.groups, person, body.id, body.entry, body.previous);
   const key = monthKey(body.id, 12);
   const document = await readDocument();
   if (document && (!document.updateTime || !document.value.entries)) throw new MonthError(500, "月报版本异常，请联系管理员");
   const changes = document?.value.entries ?? {};
-  checkPrevious(changes[key], body.previous);
+  const current = changes[key];
+  checkPrevious(current, body.previous);
+  // A language switch can make yesterday's translation today's source text.
+  const existing = current?.note === next.note ? current.noteLocalized : undefined;
+  const localized = await updateLocalizedText(next.note, existing, createGoogleCloudTranslator().translate);
+  if (localized?.zh?.trim() && localized.en?.trim()) next.noteLocalized = localized;
   const entries = { ...changes, [key]: next };
   try {
     await writeFirestoreDocument(documentPath, { entries }, document ? { updateTime: document.updateTime } : { exists: false });

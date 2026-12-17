@@ -160,6 +160,8 @@ gcloud auth login xinyang.yang@unitxlabs.com
 
 ## 3. 构建并推送镜像
 
+从 v0.9.1 起，快照源目录还需包含 `history-translations.json`，用完整原文作为键，另一种语言的译文作为值。打包时会逐条检查季度计划的双语覆盖。复用旧快照时请选择包含该文件的版本。
+
 从 v0.9.0 起，在干净的应用目录内准备工程总表快照。用 `node scripts/package-engineering-snapshots.mjs <审核过的快照源目录绝对路径>` 生成 `engineering-snapshots/`，或复用上次私有发布中已核验的同名目录。检查清单和季度范围，确认没有模拟填报。缺少清单会关闭工程总表。不要提交快照、原始月报或本地预览目录到 Git，也不要把它们放进 public。仅在受控的私有构建环境中打包。
 
 tag 要同时包含版本、PR 范围和提交 SHA，便于追溯：

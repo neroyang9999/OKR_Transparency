@@ -4,6 +4,11 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
+## v0.9.1 - 2026-12-17
+
+- Show historical Engineering objectives, key results and criteria in the selected language with expandable originals.
+- Translate new monthly updates on save. Preserve the author's text during editing, language changes and translation outages.
+
 ## v0.9.0 - 2026-12-17
 
 - Add the Engineering board with quarterly plans, monthly comparisons, source links and a presentation mode. Keep archived reports read-only and flag missing or conflicting results.

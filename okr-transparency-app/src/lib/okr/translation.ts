@@ -32,7 +32,7 @@ export async function translateDraftContent(draft: OkrDraft): Promise<{ draft: O
   return { draft: translatedDraft, warnings: translator.warnings };
 }
 
-function createGoogleCloudTranslator(): Translator {
+export function createGoogleCloudTranslator(): Translator {
   const queues: Record<TargetLanguage, PendingTranslation[]> = { zh: [], en: [] };
   const warnings: string[] = [];
   let scheduled = false;

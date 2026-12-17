@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { ChevronDown, ExternalLink, LockKeyhole, Presentation, Users } from "lucide-react";
 import { comparableChange, matchingTeam, reportDelta, reportSummary, selectHistoryTeam, splitObjectives, type PastKr, type PastQuarter, type PastTeam } from "@/lib/engineering/past-progress";
 import { Overlay } from "./board";
+import { Wording, wording } from "./wording";
 import { ProgressTrack } from "./monthly";
 import { monthLabel, quarterLabel, quarterStatus } from "./model";
 import { QuarterPicker, type QuarterChoice } from "./quarter-picker";
@@ -39,8 +40,8 @@ function RecordDetail({data, selection, index, english, close}: PanelProps & {se
   const review = entry?.review ?? item.entries.find(e => e?.review)?.review;
   return <Overlay title={title(entry?.title ?? item.title)} close={close} side>
     <p className={s.subtitle}>{label(team)}　O{item.o} · KR{item.kr}　{item.owner && t("Master 负责人　", "Master owner · ") + item.owner}</p>
-    <h3>{t("季度目标原文", "Original quarterly target")}</h3>
-    <p className={s.original}>{item.goal}</p>
+    <h3>{t("季度目标", "Quarterly target")}</h3>
+    <div className={s.original}><Wording original={item.goal} translation={item.goalTranslation} english={english}/></div>
     {(change || item.difference || review) && <div className={s.revisionNote}>
       {review && <p>{t(review.zh, review.en)}</p>}
       {change?.change && <p>{month(data.start + item.entries.indexOf(change))}{t("口径调整　", " · Target revised · ")}{title(change.change)}</p>}
@@ -64,8 +65,9 @@ function RecordDetail({data, selection, index, english, close}: PanelProps & {se
           {e.conflict.analysis && <p>{e.conflict.analysis}</p>}
         </div>}
         <details className={h.original} open={i === index}>
-          <summary>{t("当月验收标准和偏差说明","Original monthly criteria")}</summary>
-          <p>{e.target}</p>{!english && e.analysis && <p>{e.analysis}</p>}
+          <summary>{t("当月验收标准","Monthly criteria")}</summary>
+          <Wording original={e.target} translation={e.targetTranslation} english={english}/>
+          {!english && e.analysis && <details><summary>偏差说明原文</summary><p>{e.analysis}</p></details>}
         </details>
       </> : <p>{item.omitted ? t("Master 有该目标，月报未列出对应成绩。","Only the master lists this goal.") :
         t("未找到该月结项记录，未沿用前一个月的分数。","No closing record. The previous score was not carried forward.")}</p>}
@@ -180,7 +182,8 @@ export function PastBoard({period, data, source, choices, english, children}: Pr
       review?.kind === "basis" ? t("待核","Review") : review?.kind === "score" ? t("分数冲突","Conflict") : "";
     const note = current && t(current.note, [current.actual && "Actual · " + current.actual, current.analysis].filter(Boolean).join(" · ").replaceAll("\n"," · "));
     const missing = !current ? t("暂无记录","No data") : current.raw === "TBD" ? t("待确认","TBD") : t("分区记录","Regional");
-    return <button type="button" key={item.kr} className={h.row} title={current?.target ?? item.goal}
+    return <button type="button" key={item.kr} className={h.row} title={current?.target
+      ? wording(current.target, current.targetTranslation, english) : wording(item.goal, item.goalTranslation, english)}
       onClick={() => setPanel({team,item})}>
       <span className={h.name}><small>KR{item.kr}</small>{title(current?.title ?? item.title)}</span>
       <ProgressTrack current={current?.score} prior={prev?.score} changed={!!mark || current?.score == null}/>
