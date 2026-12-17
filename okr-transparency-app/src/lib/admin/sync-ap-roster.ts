@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { readAdminConfig, validateAdminConfig, writeAdminConfig } from "./config";
 import { newMembers, planRoster, type RosterState } from "./ap-roster";
 import { readFirestoreDocumentWithMetadata, writeFirestoreDocument } from "../storage/firestore";
@@ -17,7 +18,8 @@ export async function syncApRoster(data: unknown, apply: boolean, now = new Date
   const state = planRoster(config, data, before?.value ?? null, now);
   const { summary } = state;
   const previous = before?.value;
-  if (previous?.summary.runId === summary.runId) return previous.summary;
+  // A batch can only be applied once, but admins can fix OKR accounts between previews.
+  if (apply && previous?.summary.runId === summary.runId) return previous.summary;
 
   const previewStartedAt = previous?.previewStartedAt ?? now.toISOString();
   if (apply) {
@@ -32,7 +34,9 @@ export async function syncApRoster(data: unknown, apply: boolean, now = new Date
     summary.applied = true;
   }
 
-  await writeFirestoreDocument(documentPath, { ...state, previewStartedAt },
+  const nextRoster = { ...state, previewStartedAt };
+  if (isDeepStrictEqual(previous, nextRoster)) return summary;
+  await writeFirestoreDocument(documentPath, nextRoster,
     before ? { updateTime: before.updateTime } : { exists: false });
   return summary;
 }
