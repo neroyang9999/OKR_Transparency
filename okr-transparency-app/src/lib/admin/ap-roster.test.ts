@@ -99,6 +99,35 @@ describe("daily consumer", () => {
     await syncApRoster(feed, false, now);
     expect(writeFirestoreDocument).toHaveBeenCalledTimes(1);
   });
+  it("refreshes the same batch after an admin adds a direct report and fixes a transfer", async () => {
+    const roster = { ...feed, people: [
+      { ...p, id: "direct", departmentId: "542791", email: "direct@unitxlabs.com" },
+      { ...p, id: "moved", departmentId: "1321289", email: "moved@unitxlabs.com" }
+    ] };
+    const initial = planRoster({ ...config, users: [...config.users, account("moved")] }, roster, null, now);
+    expect(initial.summary.review).toHaveLength(2);
+    const start = "2026-12-17T21:20:00Z";
+    mockPrevious(initial, start);
+    vi.mocked(readAdminConfig).mockResolvedValue({
+      ...config, revision: config.revision + 1,
+      users: [...config.users, { ...account("moved"), teams: ["Algorithm Team"] }, { ...account("direct", "super_admin"), teams: [] }]
+    });
+    const summary = await syncApRoster(roster, false, now);
+    expect(summary).toMatchObject({ runId: feed.runId, applied: false, additions: [], review: [] });
+    expect(writeFirestoreDocument).toHaveBeenCalledWith("okrAdmin/apRoster", {
+      summary, previewStartedAt: start, identities: expect.arrayContaining([
+        { id: "direct", email: "direct@unitxlabs.com" }, { id: "moved", email: "moved@unitxlabs.com" }
+      ])
+    }, { updateTime: "v1" });
+    expect(writeAdminConfig).not.toHaveBeenCalled();
+  });
+  it("never applies a previously consumed batch", async () => {
+    const previous = planRoster(config, feed, null, now);
+    mockPrevious(previous);
+    await syncApRoster(feed, true, now);
+    expect(writeAdminConfig).not.toHaveBeenCalled();
+    expect(writeFirestoreDocument).not.toHaveBeenCalled();
+  });
   it("blocks early writes even if apply is enabled", async () => {
     await expect(syncApRoster(feed, true, now)).rejects.toThrow("week");
     expect(writeAdminConfig).not.toHaveBeenCalled();
