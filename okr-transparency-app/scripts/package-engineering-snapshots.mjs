@@ -19,6 +19,24 @@ assert.deepEqual(Object.keys(entries).sort(), keys.sort(), "Only the two publish
 assert.deepEqual(Object.keys(actuals).sort(), keys.sort());
 const archive = load("history");
 const progress = load("history-progress");
+const translations = load("history-translations");
+const wording = new Set();
+for (const quarter of archive) for (const team of quarter.teams) for (const objective of team.objectives) {
+  for (const text of [objective.title, ...objective.results.map(row => row.text)]) {
+    const counterpart = translations[text]?.trim();
+    assert(counterpart && /\p{Script=Han}/u.test(counterpart) !== /\p{Script=Han}/u.test(text),
+      "Missing bilingual plan text in " + quarter.period);
+    wording.add(text);
+  }
+  for (const row of objective.results) {
+    if (row.actual) wording.add(row.actual);
+    if (row.variance) wording.add(row.variance);
+  }
+}
+for (const quarter of Object.values(progress)) for (const team of quarter.teams) for (const item of team.items) {
+  for (const text of [item.goal, ...item.entries.map(entry => entry?.target)]) if (text) wording.add(text);
+}
+for (const text of Object.values(actuals)) wording.add(text);
 const english = load("engineering-en");
 const dictionaryFor = data => {
   const strings = new Set();
@@ -34,6 +52,7 @@ mkdirSync(target);
 save("history", archive);
 save("history-progress", progress);
 save("history-english", load("history-english"));
+save("history-translations", Object.fromEntries(Object.entries(translations).filter(([key]) => wording.has(key))));
 save("plan", plan);
 save("q4-plan", report);
 save("q1-en", dictionaryFor(plan));

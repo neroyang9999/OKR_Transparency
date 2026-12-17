@@ -7,7 +7,7 @@ import { Overlay } from "./board";
 import { activePeriod, isHandedOff, monthKey, monthLabel, quarterStatus, type Entry, type Kr, type Q4Plan } from "./model";
 import { changeLabel, Monthly } from "./monthly";
 import { confirmLeave, useMonthEntries } from "./month-editor";
-import { englishQ4 } from "./q4-english";
+import { localizedQ4 } from "./q4-english";
 import { QuarterPicker, type QuarterChoice } from "./quarter-picker";
 import s from "./board.module.css";
 
@@ -38,7 +38,7 @@ export function Q4Board({data: initial, choices, initialPerson, english, source,
   const [meeting, setMeeting] = useState(false);
   const { entries: rawEntries, saveEntry, stale } = useMonthEntries(activePeriod, initial.entries, meeting, english, production);
   const sourceData = { ...initial, entries: rawEntries };
-  const data = english ? englishQ4(sourceData) : sourceData;
+  const data = localizedQ4(sourceData, english);
   const { entries } = data;
   const [detailId, setDetail] = useState<string | null>(null);
   const [message, setMessage] = useState("");
@@ -102,9 +102,11 @@ export function Q4Board({data: initial, choices, initialPerson, english, source,
   }
 
   async function save(id: string, entry: Entry, previous: Entry | null) {
-    await saveEntry(id, 12, entry, previous);
+    const saved = await saveEntry(id, 12, entry, previous);
     if (new URLSearchParams(window.location.search).get("edit") === id) view(12, null, false);
-    setMessage(production ? (english ? "December progress saved" : "12 月进展已保存")
+    setMessage(production && !saved.noteLocalized
+      ? (english ? "Original saved. Save again to retry translation." : "原文已保存，翻译暂不可用，可再次保存重试。")
+      : production ? (english ? "December progress saved" : "12 月进展已保存")
       : (english ? "December progress saved locally" : "12 月进展已保存到本机"));
     router.refresh();
   }
@@ -168,14 +170,14 @@ export function Q4Board({data: initial, choices, initialPerson, english, source,
       onDetail={setDetail}/>
       : <div className={s.plan}>{children}</div>}
     {message && <div role="status" className={s.toast}>{message}</div>}
-    {detail && <Q4Detail english={english} kr={detail} data={data} entries={entries} month={month} person={person}
+    {detail && <Q4Detail english={english} kr={detail} data={data} rawEntries={rawEntries} month={month} person={person}
       close={() => setDetail(null)} edit={canFill(detail) ? () => fill(detail) : undefined}/>}
   </div>;
 }
 
-function Q4Detail({kr,data,entries,month,person,close,edit,english}: {
+function Q4Detail({kr,data,rawEntries,month,person,close,edit,english}: {
   english: boolean;
-  kr: Kr; data: Q4Plan; entries: Record<string,Entry>; month: number; person: string;
+  kr: Kr; data: Q4Plan; rawEntries: Record<string,Entry>; month: number; person: string;
   close: () => void; edit?: () => void;
 }) {
   const change = data.changes[kr.id];
@@ -194,12 +196,17 @@ function Q4Detail({kr,data,entries,month,person,close,edit,english}: {
     {[10,11,12].map(m => {
       const key = monthKey(kr.id,m);
       const transferred = isHandedOff(data, kr.id, m);
-      const entry = transferred ? undefined : entries[key];
+      const entry = transferred ? undefined : data.entries[key];
+      const original = rawEntries[key]?.note;
       return <div key={m} className={s.record} data-selected={m === month}>
         <b>{monthLabel(m,english)}　{transferred ? (english ? "Transferred · No update due" : "已移交 · 无需填报") : entry ? entry.score + "%" : (english ? "Due" : "待填")}</b>
         {entry?.flag && <span>{english ? "Discuss" : "会上讨论"}</span>}
         {m < 12 && <a className={s.originalLink} href={data.reports[m]} target="_blank" rel="noopener noreferrer">{english ? "Original report" : "月报原文"} ↗</a>}
         {entry && <p>{entry.note}</p>}
+        {entry && original && original !== entry.note && <details>
+          <summary className={s.changeLink}>{english ? "View original update" : "查看填报原文"}</summary>
+          <p className={s.original}>{original}</p>
+        </details>}
         {data.actuals[key] && <p className={s.actual}>{english ? "Reported result" : "月报实绩"}　{data.actuals[key].replaceAll("\n"," · ")}</p>}
         {m === 12 && !transferred && ref && <p><a className={s.changeLink} href={ref.source} target="_blank" rel="noopener noreferrer">{ref.date} {english ? "Source" : "参考"} ↗</a>　{ref.note}</p>}
       </div>;

@@ -1,20 +1,27 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { cache } from "react";
 import { engineeringLive, previewDir, previewEnabled, snapshotDir } from "./preview";
 import { period, quarterHref } from "../../app/engineering/model";
 import { matchingTeam, type PastQuarter } from "./past-progress";
 
-type Result = { text: string; summary?: string; owner?: string; actual?: string; completion?: string; variance?: string };
+type Result = { text: string; summary?: string; owner?: string; actual?: string; actualTranslation?: string; completion?: string; variance?: string; varianceTranslation?: string };
 export type ArchiveTeam = { name: string; source?: string; objectives: { title: string; summary?: string; results: Result[] }[] };
 type ArchiveQuarter = { period: string; source: string; teams: ArchiveTeam[] };
 
-async function englishHeadings(): Promise<Record<string, string>> {
+const dictionary = cache(async (file: "history-english" | "history-translations"): Promise<Record<string, string>> => {
   try {
-    return JSON.parse(await readFile(path.join(previewEnabled() ? previewDir : snapshotDir(), "history-english.json"), "utf8"));
+    return JSON.parse(await readFile(path.join(previewEnabled() ? previewDir : snapshotDir(), file + ".json"), "utf8"));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
     throw error;
   }
+});
+
+export async function reportedActuals(actuals: Record<string, string>, english: boolean) {
+  if (english) return actuals;
+  const translations = await dictionary("history-translations");
+  return Object.fromEntries(Object.entries(actuals).map(([key, value]) => [key, translations[value] ?? value]));
 }
 
 // Derive review notes from matching source rows without changing reported scores.
@@ -69,7 +76,11 @@ export async function readPastProgress(periodId: string, teams: ArchiveTeam[]): 
     const progress: Record<string, PastQuarter> = JSON.parse(file);
     const data = progress[periodId];
     if (!data) return null;
-    const headings = await englishHeadings();
+    const [headings, translations] = await Promise.all([dictionary("history-english"), dictionary("history-translations")]);
+    for (const team of data.teams) for (const item of team.items) {
+      item.goalTranslation = translations[item.goal];
+      for (const e of item.entries) if (e?.target) e.targetTranslation = translations[e.target];
+    }
     const titles = data.teams.flatMap(team => [
       ...team.objectives.map(o => o.title),
       ...team.items.flatMap(item => [item.title, item.difference, ...item.entries.flatMap(e => [e?.title, e?.change])])
@@ -86,10 +97,14 @@ export async function readArchive(): Promise<ArchiveQuarter[]> {
   if (!previewEnabled() && !engineeringLive()) return [];
   try {
     const archive: ArchiveQuarter[] = JSON.parse(await readFile(path.join(previewEnabled() ? previewDir : snapshotDir(), "history.json"), "utf8"));
-    const headings = await englishHeadings();
+    const [headings, translations] = await Promise.all([dictionary("history-english"), dictionary("history-translations")]);
     for (const { teams } of archive) for (const team of teams) for (const o of team.objectives) {
-      o.summary = headings[o.title];
-      for (const r of o.results) r.summary = headings[r.text];
+      o.summary = translations[o.title] ?? headings[o.title];
+      for (const r of o.results) {
+        r.summary = translations[r.text] ?? headings[r.text];
+        if (r.actual) r.actualTranslation = translations[r.actual];
+        if (r.variance) r.varianceTranslation = translations[r.variance];
+      }
     }
     return archive;
   } catch (error) {

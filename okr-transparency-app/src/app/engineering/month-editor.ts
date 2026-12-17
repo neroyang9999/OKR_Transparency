@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { period, type Entry } from "./model";
+import { monthKey, period, type Entry } from "./model";
 
 export function confirmLeave(english: boolean) {
   return !document.querySelector('[data-okr-dirty="true"]') ||
@@ -94,6 +94,7 @@ export function useMonthEntries(id: string, initial: Record<string, Entry>, meet
     setEntries(result.entries);
     setStale(false);
     channel.current?.postMessage("saved");
+    return result.entries[monthKey(kr, month)] as Entry;
   }
   return { entries, saveEntry, stale };
 }

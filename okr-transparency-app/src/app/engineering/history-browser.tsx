@@ -8,6 +8,7 @@ import type { Lang } from "@/lib/i18n";
 import type { ArchiveTeam } from "@/lib/engineering/archive";
 import { matchingTeam, type reportSummary } from "@/lib/engineering/past-progress";
 import { quarterHref } from "./model";
+import { Wording } from "./wording";
 
 function numbered(text: string, fallback: string) {
   // Preserve the original numbering, including skipped KRs and completion prefixes.
@@ -86,7 +87,7 @@ export function HistoryBrowser({ period, teams, selected, lang, results }: {
             return <div key={o.title}>
               <h3 className="flex items-baseline gap-3 bg-slate-100 px-5 py-3 text-base font-semibold leading-6 text-slate-900">
                 <span className="w-9 shrink-0 text-sm font-medium text-slate-500">{title.label}</span>
-                {!zh && o.summary ? <details><summary>{o.summary}</summary><p className="text-sm font-normal">{title.body}</p></details> : title.body}
+                <Wording original={title.body} translation={o.summary} english={!zh}/>
               </h3>
               <ul className="mx-5 divide-y divide-slate-100">
                 {o.results.map((r, j) => {
@@ -95,23 +96,20 @@ export function HistoryBrowser({ period, teams, selected, lang, results }: {
                   return <li key={j} className="flex items-baseline gap-3 py-3 text-sm leading-6">
                     <span className="w-9 shrink-0 text-xs text-slate-500">{row.label}</span>
                     <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                      {!zh && r.summary ? <>
-                        <p>{r.summary}</p>
-                        <details className="text-[13px] text-slate-500">
-                          <summary>Original wording</summary><p className="whitespace-pre-line">{row.body}</p>
-                        </details>
-                      </> : <p className="whitespace-pre-line">{row.body}</p>}
+                      <Wording original={row.body} translation={r.summary} english={!zh}/>
                       {review && <p className="mt-1 text-[13px] text-amber-800">{review[lang]}</p>}
                       {r.owner && <p className="mt-1 flex flex-wrap gap-x-5 text-[13px] text-slate-500 xl:hidden">
                         <span>{zh ? "负责人" : "Owner"} {r.owner}</span>
                         {r.completion && <span>{zh ? "完成度" : "Completion"} {r.completion}</span>}
-                        {r.actual && <span>{r.actual.replaceAll("\n", " · ")}</span>}
+                        {r.actual && <span>{(zh && r.actualTranslation || r.actual).replaceAll("\n", " · ")}</span>}
                       </p>}
-                      {r.variance && <p className="mt-1 text-[13px] text-slate-500">{r.variance}</p>}
+                      {r.variance && <div className="mt-1 text-[13px] text-slate-500">
+                        <Wording original={r.variance} translation={r.varianceTranslation} english={!zh}/>
+                      </div>}
                     </div>
                     {hasMetrics && <div className="hidden shrink-0 grid-cols-[6rem_11rem_5rem] gap-3 text-slate-600 xl:grid">
                       <span>{r.owner || "—"}</span>
-                      <span className="whitespace-pre-line text-[13px]">{r.actual || "—"}</span>
+                      <span className="whitespace-pre-line text-[13px]">{(zh && r.actualTranslation) || r.actual || "—"}</span>
                       <span className="text-right font-medium">{r.completion || "—"}</span>
                     </div>}
                   </li>;

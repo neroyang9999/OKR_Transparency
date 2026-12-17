@@ -1,5 +1,6 @@
 export type ReportEntry = {
   target: string;
+  targetTranslation?: string;
   actual: string;
   analysis: string;
   score: number | null;
@@ -15,6 +16,7 @@ export type PastKr = {
   o: number;
   kr: number;
   goal: string;
+  goalTranslation?: string;
   title: string;
   owner?: string;
   difference?: string;
