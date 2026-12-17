@@ -1,6 +1,6 @@
 import { promises as fs } from "fs";
 import path from "path";
-import { listFirestoreCollection, readFirestoreDocument, writeFirestoreDocument } from "../storage/firestore";
+import { FirestorePreconditionError, listFirestoreCollection, readFirestoreDocumentWithMetadata, writeFirestoreDocument } from "../storage/firestore";
 import { isFirestoreStorageEnabled } from "../storage/mode";
 import { canonicalOwnerName, canonicalTeamName } from "../team-names";
 import { deriveDefaultPeriodId, periodStatuses } from "../period-stages";
@@ -88,21 +88,36 @@ type AdminConfigInput = Partial<Omit<AdminConfig, "version" | "periods" | "teams
 };
 
 export async function readAdminConfig(): Promise<AdminConfig> {
+  return (await readAdminConfigState()).config;
+}
+
+async function readAdminConfigState(): Promise<{ config: AdminConfig; updateTime?: string }> {
   if (isFirestoreStorageEnabled()) {
-    const config = await readFirestoreDocument<AdminConfigInput>(configDocumentPath);
-    return normalizeAdminConfig(config ?? {});
+    const document = await readFirestoreDocumentWithMetadata<AdminConfigInput>(configDocumentPath);
+    return { config: normalizeAdminConfig(document?.value ?? {}), updateTime: document?.updateTime };
   }
 
   try {
     const text = await fs.readFile(configPath, "utf8");
-    return normalizeAdminConfig(JSON.parse(text) as AdminConfigInput);
+    return { config: normalizeAdminConfig(JSON.parse(text) as AdminConfigInput) };
   } catch {
-    return defaultAdminConfig();
+    return { config: defaultAdminConfig() };
   }
 }
 
-export async function writeAdminConfig(config: AdminConfig, actor = "Admin") {
-  const currentConfig = await readAdminConfig();
+export class AdminConfigConflictError extends Error {
+  readonly currentRevision: number;
+
+  constructor(currentRevision: number) {
+    super("配置已被其他管理员更新，请刷新后重试");
+    this.name = "AdminConfigConflictError";
+    this.currentRevision = currentRevision;
+  }
+}
+
+export async function writeAdminConfig(config: AdminConfig, actor = "Admin", expectedRevision = config.revision) {
+  const { config: currentConfig, updateTime } = await readAdminConfigState();
+  if (currentConfig.revision !== expectedRevision) throw new AdminConfigConflictError(currentConfig.revision);
   const nextConfig = normalizeAdminConfig({
     ...config,
     version: 2,
@@ -111,7 +126,13 @@ export async function writeAdminConfig(config: AdminConfig, actor = "Admin") {
   const details = summarizeAdminConfigChanges(currentConfig, nextConfig);
 
   if (isFirestoreStorageEnabled()) {
-    await writeFirestoreDocument(configDocumentPath, nextConfig);
+    if (updateTime === "") throw new Error("Missing Firestore update time for admin configuration");
+    try {
+      await writeFirestoreDocument(configDocumentPath, nextConfig, updateTime ? { updateTime } : { exists: false });
+    } catch (error) {
+      if (!(error instanceof FirestorePreconditionError)) throw error;
+      throw new AdminConfigConflictError((await readAdminConfig()).revision);
+    }
   } else {
     await fs.mkdir(dataDir, { recursive: true });
     await fs.writeFile(configPath, JSON.stringify(nextConfig, null, 2), "utf8");

@@ -1,6 +1,7 @@
 .git
 .next
 node_modules
+dist
 npm-debug.log
 coverage
 data

@@ -1,5 +1,43 @@
-import { describe, expect, it } from "vitest";
-import { normalizeAdminConfig, summarizeAdminConfigChanges, validateAdminConfig, validateAdminConfigUpdate } from "./config";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { FirestorePreconditionError, readFirestoreDocumentWithMetadata, writeFirestoreDocument } from "../storage/firestore";
+import { AdminConfigConflictError, normalizeAdminConfig, summarizeAdminConfigChanges, validateAdminConfig, validateAdminConfigUpdate, writeAdminConfig } from "./config";
+
+vi.mock("../storage/mode", () => ({ isFirestoreStorageEnabled: () => true }));
+vi.mock("../storage/firestore", () => ({
+  FirestorePreconditionError: class extends Error {},
+  readFirestoreDocumentWithMetadata: vi.fn(),
+  writeFirestoreDocument: vi.fn()
+}));
+
+describe("admin config conditional writes", () => {
+  const config = normalizeAdminConfig({ revision: 3 });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(readFirestoreDocumentWithMetadata).mockResolvedValue({ value: config, updateTime: "t3" });
+  });
+
+  it("does not overwrite changes made after a preview", async () => {
+    await expect(writeAdminConfig(config, "Sync", 2)).rejects.toBeInstanceOf(AdminConfigConflictError);
+    expect(writeFirestoreDocument).not.toHaveBeenCalled();
+  });
+
+  it("guards the write and skips the success event if another writer wins", async () => {
+    vi.mocked(readFirestoreDocumentWithMetadata)
+      .mockResolvedValueOnce({ value: config, updateTime: "t3" })
+      .mockResolvedValueOnce({ value: { ...config, revision: 4 }, updateTime: "t4" });
+    vi.mocked(writeFirestoreDocument).mockRejectedValueOnce(new FirestorePreconditionError());
+
+    await expect(writeAdminConfig(config)).rejects.toMatchObject({ name: "AdminConfigConflictError", currentRevision: 4 });
+    expect(writeFirestoreDocument).toHaveBeenCalledExactlyOnceWith("okrAdmin/config", expect.objectContaining({ revision: 4 }), { updateTime: "t3" });
+  });
+
+  it("creates a missing configuration only if it is still absent", async () => {
+    vi.mocked(readFirestoreDocumentWithMetadata).mockResolvedValueOnce(null);
+    await expect(writeAdminConfig(normalizeAdminConfig({}))).resolves.toMatchObject({ revision: 2 });
+    expect(writeFirestoreDocument).toHaveBeenNthCalledWith(1, "okrAdmin/config", expect.objectContaining({ revision: 2 }), { exists: false });
+  });
+});
 
 describe("admin config v2", () => {
   it("migrates legacy period flags, colors, permissions, and aliases without writing files", () => {

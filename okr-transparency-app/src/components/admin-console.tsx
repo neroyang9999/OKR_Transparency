@@ -28,6 +28,7 @@ import {
   X
 } from "lucide-react";
 import { useAppIdentity } from "@/components/auth-provider";
+import type { RosterSummary } from "@/lib/admin/ap-roster";
 import type { AdminConfig, AdminEvent, AdminPeriod, AdminRole, AdminTeam, AdminUser } from "@/lib/admin/config";
 import { getAdminRuntimeSummary, type VersionRecordChange } from "@/lib/admin/dashboard";
 import { filterAdminUsers, matchesAdminRoleCategory } from "@/lib/admin/user-filter";
@@ -71,6 +72,7 @@ export function AdminConsole() {
   const [config, setConfig] = useState<AdminConfig | null>(null);
   const [savedConfig, setSavedConfig] = useState<AdminConfig | null>(null);
   const [events, setEvents] = useState<AdminEvent[]>([]);
+  const [apRoster, setApRoster] = useState<RosterSummary>();
   const [versions, setVersions] = useState<SnapshotVersion[]>([]);
   const [records, setRecords] = useState<OkrRecord[]>([]);
   const [feedback, setFeedback] = useState<UserFeedback[]>([]);
@@ -96,8 +98,11 @@ export function AdminConsole() {
       setSystem(body.system);
     }
     if (eventsResponse.ok) {
-      const body = await eventsResponse.json() as { events: AdminEvent[] };
+      const body = await eventsResponse.json() as { events: AdminEvent[]; apRoster?: RosterSummary };
       setEvents(body.events);
+      setApRoster(body.apRoster);
+    } else {
+      setApRoster(undefined);
     }
     if (versionsResponse.ok) {
       const body = await versionsResponse.json() as { versions: SnapshotVersion[] };
@@ -160,6 +165,7 @@ export function AdminConsole() {
     setConfig(null);
     setSavedConfig(null);
     setEvents([]);
+    setApRoster(undefined);
     setVersions([]);
     setRecords([]);
     setFeedback([]);
@@ -276,7 +282,7 @@ export function AdminConsole() {
             </div>
             {activeTab === "status" && <RuntimeStatus config={config} events={events} versions={versions} records={records} onNavigate={setActiveTab} />}
             {activeTab === "periods" && <PeriodManagement config={config} setConfig={setConfig} />}
-            {activeTab === "organization" && <OrganizationAccess config={config} setConfig={setConfig} />}
+            {activeTab === "organization" && <OrganizationAccess config={config} setConfig={setConfig} apRoster={apRoster} />}
             {activeTab === "feedback" && <FeedbackReview feedback={feedback} onFeedbackChange={setFeedback} />}
             {activeTab === "recovery" && <RecoveryAudit config={config} events={events} versions={versions} busy={busy} onRollback={rollback} />}
           </main>
@@ -538,10 +544,43 @@ function PeriodManagement({ config, setConfig }: AdminSectionProps) {
   );
 }
 
-function OrganizationAccess({ config, setConfig }: AdminSectionProps) {
+function RosterPanel({ summary }: { summary: RosterSummary }) {
+  const { fetchedAt, applied, total, additions, review } = summary;
+  const additionLabel = applied ? "已新增" : "预计新增";
+  return (
+    <details className="rounded-xl border border-border bg-white px-4 py-3 text-sm shadow-subtle">
+      <summary className="cursor-pointer leading-7 text-slate-700">
+        <span className="mr-2 font-semibold text-slate-950">AP 研发人员同步</span>
+        <StatusBadge tone={applied ? "green" : "blue"}>{applied ? "已应用" : "仅预览"}</StatusBadge>
+        <span className="ml-3 inline-block text-xs text-slate-500">名册时间 <time dateTime={fetchedAt}>{formatDate(fetchedAt)}</time> · 共 {total} 人</span>
+        <span className="ml-3 inline-block">{additionLabel} {additions.length} 人</span>
+        <span className={cn("ml-3 inline-block", review.length > 0 && "text-amber-700")}>待复核 {review.length} 项</span>
+      </summary>
+      <div className="mt-3 grid gap-4 break-words border-t border-border pt-3 md:grid-cols-2">
+        <div className="min-w-0">
+          <h4 className="font-medium text-slate-900">{additionLabel}</h4>
+          <ul className="mt-2 space-y-2 text-xs text-slate-600">
+            {additions.map(({ email, name, team }) => <li key={email}>{name} · {team} · {email}</li>)}
+            {!additions.length && <li>无新增成员</li>}
+          </ul>
+        </div>
+        <div className="min-w-0">
+          <h4 className="font-medium text-slate-900">待复核</h4>
+          <ul className="mt-2 space-y-2 text-xs text-slate-600">
+            {review.map(({ email, reason }, index) => <li key={index}>{email && <span className="mr-2">{email}</span>}{reason}</li>)}
+            {!review.length && <li>无待复核事项</li>}
+          </ul>
+        </div>
+      </div>
+    </details>
+  );
+}
+
+function OrganizationAccess({ config, setConfig, apRoster }: AdminSectionProps & { apRoster?: RosterSummary }) {
   const [mode, setMode] = useState<"teams" | "members">("teams");
   return (
     <div className="space-y-4">
+      {apRoster && <RosterPanel summary={apRoster} />}
       <div className="inline-flex rounded-lg border border-border bg-white p-1 shadow-subtle">
         <SegmentButton active={mode === "teams"} onClick={() => setMode("teams")}><Users className="h-4 w-4" />团队结构</SegmentButton>
         <SegmentButton active={mode === "members"} onClick={() => setMode("members")}><Shield className="h-4 w-4" />成员与权限</SegmentButton>
