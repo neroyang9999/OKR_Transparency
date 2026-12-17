@@ -4,6 +4,11 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
+## v0.8.9 - 2026-12-17
+
+- Administrators can preview the AP engineering roster in Organization & Access. The daily job reads a scoped Portal export, excludes Solutions, and flags changes to existing accounts for review. New ordinary accounts require an explicit switch after the first preview week.
+- Concurrent configuration writes now check the Firestore document version before saving.
+
 ## v0.8.8 - 2026-10-10
 
 - Let a quarter close while the next one is drafted. Periods now move planned → drafting → in progress → closing → locked, and two can be open at once: one being drafted or closing next to the one in progress. Drafting takes OKR changes but no check-ins; closing takes check-ins and scores while its OKRs stay frozen; planned periods are shown to administrators only. Starting a period moves the one in progress into closing instead of locking it, so Q4 OKRs can be written and published while Q3 progress is still being finished. The overview, progress cards, My Actions, the KR entry page, search and the alignment map follow the stage of the period being viewed, and My Actions lists every open period.

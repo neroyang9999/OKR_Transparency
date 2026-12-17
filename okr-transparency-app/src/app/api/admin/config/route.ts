@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { readAdminConfig, validateAdminConfigUpdate, writeAdminConfig, type AdminConfig } from "@/lib/admin/config";
+import { AdminConfigConflictError, readAdminConfig, validateAdminConfigUpdate, writeAdminConfig, type AdminConfig } from "@/lib/admin/config";
 import { canManageAdmin, resolveRequestAccess } from "@/lib/admin/permissions";
 import { APP_VERSION } from "@/lib/app-version";
 import { getStorageMode } from "@/lib/storage/mode";
@@ -25,15 +25,18 @@ export async function PUT(request: NextRequest) {
   const body = await request.json() as AdminConfig | { config: AdminConfig; expectedRevision?: number };
   const config = "config" in body ? body.config : body;
   const expectedRevision = "config" in body ? body.expectedRevision : config.revision;
-  if (expectedRevision !== currentConfig.revision) {
+  try {
+    if (expectedRevision !== currentConfig.revision) throw new AdminConfigConflictError(currentConfig.revision);
+    const errors = validateAdminConfigUpdate(config, access?.email ?? "");
+    if (errors.length > 0) return NextResponse.json({ error: errors[0], errors }, { status: 422 });
+    const savedConfig = await writeAdminConfig(config, access?.displayName ?? "Admin", expectedRevision);
+    return NextResponse.json({ config: savedConfig });
+  } catch (error) {
+    if (!(error instanceof AdminConfigConflictError)) throw error;
     return NextResponse.json({
-      error: "配置已被其他管理员更新，请刷新后重试",
+      error: error.message,
       code: "CONFIG_CONFLICT",
-      currentRevision: currentConfig.revision
+      currentRevision: error.currentRevision
     }, { status: 409 });
   }
-  const errors = validateAdminConfigUpdate(config, access?.email ?? "");
-  if (errors.length > 0) return NextResponse.json({ error: errors[0], errors }, { status: 422 });
-  const savedConfig = await writeAdminConfig(config, access?.displayName ?? "Admin");
-  return NextResponse.json({ config: savedConfig });
 }

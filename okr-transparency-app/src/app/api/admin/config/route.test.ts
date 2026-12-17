@@ -1,11 +1,12 @@
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdminConfig } from "@/lib/admin/config";
-import { readAdminConfig, validateAdminConfigUpdate, writeAdminConfig } from "@/lib/admin/config";
+import { AdminConfigConflictError, readAdminConfig, validateAdminConfigUpdate, writeAdminConfig } from "@/lib/admin/config";
 import { resolveRequestAccess } from "@/lib/admin/permissions";
 import { GET, PUT } from "./route";
 
-vi.mock("@/lib/admin/config", () => ({
+vi.mock("@/lib/admin/config", async () => ({
+  ...await vi.importActual<typeof import("@/lib/admin/config")>("../../../../lib/admin/config"),
   readAdminConfig: vi.fn(),
   validateAdminConfigUpdate: vi.fn(() => []),
   writeAdminConfig: vi.fn(async (config: AdminConfig) => config)
@@ -147,7 +148,7 @@ describe("/api/admin/config account management permissions", () => {
           enabled: true
         })
       ])
-    }), "Admin");
+    }), "Admin", baseConfig.revision);
     await expect(response.json()).resolves.toEqual({
       config: expect.objectContaining({
         users: expect.arrayContaining([
@@ -189,7 +190,7 @@ describe("/api/admin/config account management permissions", () => {
           ownerAliases: ["Member", "member@company.com", "Application Lead"]
         })
       ])
-    }), "Admin");
+    }), "Admin", baseConfig.revision);
   });
 
   it("rejects teamlead and personal accounts from adding or changing accounts", async () => {
@@ -239,6 +240,19 @@ describe("/api/admin/config account management permissions", () => {
     }));
     expect(response.status).toBe(422);
     expect(writeAdminConfig).not.toHaveBeenCalled();
+  });
+
+  it("returns the same conflict response when the configuration changes during the write", async () => {
+    vi.mocked(resolveRequestAccess).mockResolvedValueOnce(adminAccess);
+    vi.mocked(writeAdminConfig).mockRejectedValueOnce(new AdminConfigConflictError(4));
+    const response = await PUT(new NextRequest("http://localhost/api/admin/config", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ config: baseConfig, expectedRevision: baseConfig.revision })
+    }));
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toMatchObject({ code: "CONFIG_CONFLICT", currentRevision: 4 });
   });
 
   it("rejects stale configuration revisions", async () => {
