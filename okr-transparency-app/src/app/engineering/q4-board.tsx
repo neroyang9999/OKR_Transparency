@@ -1,13 +1,17 @@
 "use client";
 
-import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ChevronDown, ExternalLink, FilePenLine, Presentation } from "lucide-react";
+import { ChevronDown, ExternalLink, FilePenLine, Minimize2, Presentation } from "lucide-react";
 import { Overlay } from "./board";
 import { activePeriod, isHandedOff, monthKey, monthLabel, quarterStatus, type Entry, type Kr, type Q4Plan } from "./model";
 import { changeLabel, Monthly } from "./monthly";
 import { confirmLeave, useMonthEntries } from "./month-editor";
 import { localizedQ4 } from "./q4-english";
+import { latestReports } from "./latest-report";
+import { QuarterPlan } from "./quarter";
+import type { ArchiveTeam } from "../../lib/engineering/archive";
+import { Wording } from "./wording";
 import { QuarterPicker, type QuarterChoice } from "./quarter-picker";
 import s from "./board.module.css";
 
@@ -18,14 +22,14 @@ type Props = {
   initialPerson: string;
   english: boolean;
   source: string;
-  children: ReactNode;
+  master?: ArchiveTeam;
 };
 
 function rememberPerson(name: string) {
   document.cookie = "okr-q4-person=" + encodeURIComponent(name) + "; Path=/; SameSite=Lax";
 }
 
-export function Q4Board({data: initial, choices, initialPerson, english, source, children, production = false}: Props) {
+export function Q4Board({data: initial, choices, initialPerson, english, source, master, production = false}: Props) {
   const router = useRouter();
   const params = useSearchParams();
   const monthly = params.get("tab") === "monthly";
@@ -35,26 +39,33 @@ export function Q4Board({data: initial, choices, initialPerson, english, source,
   const [previewPerson, setPerson] = useState(initialPerson);
   const person = production ? initialPerson : previewPerson;
   const [mine, setMine] = useState(false);
-  const [meeting, setMeeting] = useState(false);
+  const meeting = monthly && params.get("meeting") === "1";
   const { entries: rawEntries, saveEntry, stale } = useMonthEntries(activePeriod, initial.entries, meeting, english, production);
   const sourceData = { ...initial, entries: rawEntries };
   const data = localizedQ4(sourceData, english);
   const { entries } = data;
+  const latest = latestReports(data);
   const [detailId, setDetail] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const all = data.groups.flatMap(group => group.rows);
   const detail = all.find(kr => kr.id === detailId);
+  const detailGroup = data.groups.findIndex(group => group.rows.some(row => row.id === detailId));
+  const detailIndex = data.groups[detailGroup]?.rows.findIndex(row => row.id === detailId);
+  const sourceRow = master?.objectives[detailGroup]?.results[detailIndex];
   const people = [...new Set(all.map(kr => kr.owner))];
   const owned = all.filter(kr => person && person !== "待确认" && kr.owner === person);
   const due = owned.filter(kr => !isHandedOff(data, kr.id, 12));
   const editing = monthly && month === 12 && !meeting
     ? due.find(kr => kr.id === params.get("edit"))?.id ?? null : null;
 
-  function view(nextMonth: number | null, edit: string | null = null, confirm = true) {
+  function view(nextMonth: number | null, edit: string | null = null, confirm = true, present = meeting) {
     if (confirm && editing && editing !== edit && !confirmLeave(english)) return false;
     const query = new URLSearchParams(window.location.search);
     query.set("period", activePeriod);
     query.delete("scope");
+    query.delete("group");
+    if (nextMonth && present) query.set("meeting", "1");
+    else query.delete("meeting");
     if (nextMonth) {
       query.set("tab", "monthly");
       query.set("month", String(nextMonth));
@@ -78,7 +89,7 @@ export function Q4Board({data: initial, choices, initialPerson, english, source,
   const escape = useEffectEvent((e: KeyboardEvent) => {
     if (e.key !== "Escape" || detailId) return;
     if (editing) view(month);
-    else setMeeting(false);
+    else if (meeting) toggleMeeting();
   });
   useEffect(() => {
     window.addEventListener("keydown", escape);
@@ -112,46 +123,49 @@ export function Q4Board({data: initial, choices, initialPerson, english, source,
   }
 
   function toggleMeeting() {
-    if (!view(month)) return;
+    if (!view(month, null, true, !meeting)) return;
     setMine(false);
-    setMeeting(!meeting);
     window.scrollTo(0,0);
   }
 
-  const months = <div className={s.months} aria-label={english ? "Choose month" : "选择月份"}>
-    {[10,11,12].map(m => <button key={m} aria-pressed={month === m} onClick={() => {
-      if (m !== month && view(m)) setMine(false);
-    }}>{monthLabel(m, english)}</button>)}
-  </div>;
+  const months = [10,11,12].map(m => <button key={m} aria-pressed={monthly && month === m} onClick={() => {
+    if ((!monthly || m !== month) && view(m)) setMine(false);
+  }}>{monthLabel(m, english)}{!meeting && (english ? " progress" : "进展")}</button>);
   const published = month !== 12;
-  const sourceLabel = published ? (english ? "Report · Read only" : "公司月报 · 只读")
-    : !production ? (english ? "Local updates" : "本地填报")
-    : person ? (english ? "Owner updates" : "负责人填报") : (english ? "Read only" : "只读");
-  return <div className={s.board} data-meeting={meeting}>
+  const tabs = <div className={s.tabs}>
+    <button aria-pressed={!monthly} onClick={() => { if (monthly && view(null)) setMine(false); }}>{english ? "Quarterly plan" : "季度计划"}</button>
+    {months}
+  </div>;
+  return <div className={s.board} data-meeting={meeting} data-quarter="q4">
     <div className={s.hero}>
       <h1>{meeting ? (english ? "Engineering progress" : "工程 OKR 完成度") : (english ? "Engineering OKRs" : "Engineering 总表")}</h1>
       {meeting ? <>
-        <span className={s.subtitle}>2026 Q4 · {sourceLabel}</span>
-        <div className={s.right}>{months}<button className={s.outline} onClick={toggleMeeting}>{english ? "Exit" : "退出会议"}</button></div>
+        <span className={s.subtitle}>2026 Q4</span>
+        <div className={s.right}>
+          <div className={s.months} aria-label={english ? "Choose month" : "选择月份"}>{months}</div>
+          <button className={s.outline} onClick={toggleMeeting}><Minimize2 size={15}/>{english ? "Exit" : "退出会议"}</button>
+        </div>
       </> : <>
         <QuarterPicker current={activePeriod} choices={choices} english={english}/>
         <span className={s.phase}>{quarterStatus(activePeriod,english)}</span>
         <div className={s.right}>
-          {(!production || due.length > 0) && <button className={s.outline} disabled={!due.length} onClick={() => fill(due.find(kr => !entries[monthKey(kr.id,12)]) ?? due[0])}>
+          {!monthly && <a className={s.source} href={source} target="_blank" rel="noopener noreferrer">
+            {english ? "Master document" : "Master 原表"}<ExternalLink size={14}/>
+          </a>}
+          {(!monthly || !published) && (!production || due.length > 0) && <button className={s.outline} disabled={!due.length} onClick={() => fill(due.find(kr => !entries[monthKey(kr.id,12)]) ?? due[0])}>
             <FilePenLine size={16}/>{english ? "Update Dec" : "填报 12 月"}
           </button>}
           <button className={s.primary} onClick={toggleMeeting}><Presentation size={18}/>{english ? "Present" : "会议模式"}</button>
         </div>
       </>}
     </div>
-    {!meeting && <div className={s.toolbar} data-report={monthly}>
-      <div className={s.tabs}>
-        <button aria-pressed={!monthly} onClick={() => { if (monthly && view(null)) setMine(false); }}>{english ? "Quarterly plan" : "季度计划"}</button>
-        <button aria-pressed={monthly} onClick={() => { if (!monthly) view(month); }}>{english ? "Monthly progress" : "月度进展"}</button>
-      </div>
-      {monthly ? <>
-        {months}
-        <span className={s.subtitle}>{sourceLabel}</span>
+    {monthly && !meeting && <div className={s.toolbar} data-report={true}>
+      {tabs}
+        {!published && <span className={s.subtitle}>{!production ? (english ? "Local updates" : "本地填报")
+          : !person ? (english ? "Read only" : "只读") : null}</span>}
+        {published && <a href={data.reports[month]} className={s.source} target="_blank" rel="noopener noreferrer">
+          {english ? "Source report" : "月报原文"}<ExternalLink size={13}/>
+        </a>}
         {(!production || owned.length > 0) && <div className={s.filters}>
           <button aria-pressed={!mine} onClick={() => { if (mine && view(month)) setMine(false); }}>{english ? "All KRs" : "全部 KR"}</button>
           <button aria-pressed={mine} onClick={() => { if (!mine && view(month)) setMine(true); }}>{english ? "My KRs" : "我的 KR"} {published ? owned.length : due.length}</button>
@@ -161,21 +175,23 @@ export function Q4Board({data: initial, choices, initialPerson, english, source,
             </select>
           </label>}
         </div>}
-      </> : <a className={s.source} href={source} target="_blank" rel="noopener noreferrer">
-        {english ? "Open master document" : "查看 Master 原表"}<ExternalLink size={14}/>
-      </a>}
     </div>}
-    {monthly ? <Monthly q4={data} production={production} english={english} rawEntries={rawEntries} stale={stale} planTeam={params.get("group")} groups={data.groups} entries={entries} month={month} person={person}
+    {monthly ? <Monthly key={[month, mine, meeting, person].join("-")} q4={data} production={production} english={english} rawEntries={rawEntries} stale={stale} planTeam={params.get("group")} groups={data.groups} entries={entries} month={month} person={person}
       mine={mine} meeting={meeting} editing={editing} onSave={save} onEdit={id => view(12,id)}
       onDetail={setDetail}/>
-      : <div className={s.plan}>{children}</div>}
+      : <>
+        {stale && <p role="alert" className={s.revisionNote}>{english ? "Refresh failed. Showing the last available data." : "刷新失败，当前显示上次读取的数据。"}</p>}
+        <QuarterPlan tabs={tabs} groups={data.groups} updates={{latest, changes:data.changes}} english={english} onDetail={setDetail}/>
+      </>}
     {message && <div role="status" className={s.toast}>{message}</div>}
-    {detail && <Q4Detail english={english} kr={detail} data={data} rawEntries={rawEntries} month={month} person={person}
-      close={() => setDetail(null)} edit={canFill(detail) ? () => fill(detail) : undefined}/>}
+    {detail && <Q4Detail english={english} kr={detail} data={data} rawEntries={rawEntries} month={monthly ? month : latest[detail.id]?.month ?? 11} person={person}
+      master={sourceRow}
+      close={() => setDetail(null)} edit={canFill(detail) && (!monthly || month === 12) ? () => fill(detail) : undefined}/>}
   </div>;
 }
 
-function Q4Detail({kr,data,rawEntries,month,person,close,edit,english}: {
+function Q4Detail({kr,data,rawEntries,month,person,close,edit,english,master}: {
+  master?: ArchiveTeam["objectives"][number]["results"][number];
   english: boolean;
   kr: Kr; data: Q4Plan; rawEntries: Record<string,Entry>; month: number; person: string;
   close: () => void; edit?: () => void;
@@ -183,10 +199,23 @@ function Q4Detail({kr,data,rawEntries,month,person,close,edit,english}: {
   const change = data.changes[kr.id];
   const ref = data.references[kr.id];
   const current = month === 10 && change?.october ? change.october : kr;
-  return <Overlay title={current.title} close={close}>
+  return <Overlay title={current.title} close={close} side>
     <p className={s.subtitle}>2026 Q4　/　{monthLabel(month,english)}　　{english ? "Owner" : "负责人"}　{kr.owner}</p>
     <p>{current.goal}</p>
-    <details><summary className={s.changeLink}>{english ? "Original KR for this month" : "查看当月 KR 原文"}</summary><p className={s.original}>{current.original}</p></details>
+    <details className={s.fullTarget}>
+      <summary className={s.changeLink}>{english ? "Quarterly criteria and source" : "完整验收标准与原文"}</summary>
+      {master ? <>
+        <Wording original={master.text} translation={master.summary} english={english}/>
+        {master.variance && <div className={s.revisionNote}>
+          <b>{english ? "Master note" : "Master 补充说明"}</b>
+          <Wording original={master.variance} translation={master.varianceTranslation} english={english}/>
+        </div>}
+      </> : <p className={s.original}>{kr.original}</p>}
+      {current.original !== (master?.text ?? kr.original) && <details>
+        <summary>{english ? "Report wording" : "查看月报原文"}</summary>
+        <p className={s.original}>{current.original}</p>
+      </details>}
+    </details>
     {change && <div className={s.revisionNote}>
       <b>{monthLabel(11,english)} · {changeLabel(change.kind,english)}</b>
       <p>{change.note}</p>
@@ -211,7 +240,7 @@ function Q4Detail({kr,data,rawEntries,month,person,close,edit,english}: {
         {m === 12 && !transferred && ref && <p><a className={s.changeLink} href={ref.source} target="_blank" rel="noopener noreferrer">{ref.date} {english ? "Source" : "参考"} ↗</a>　{ref.note}</p>}
       </div>;
     })}
-    {edit && month === 12 && <button className={s.primary} onClick={edit}>
+    {edit && <button className={s.primary} onClick={edit}>
       {english ? "Update December" + (kr.owner === person ? "" : " as " + kr.owner)
         : (kr.owner === person ? "" : "以 " + kr.owner + " 身份") + "填报 12 月进展"}
     </button>}

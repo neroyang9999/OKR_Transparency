@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { cache } from "react";
 import { engineeringLive, previewDir, previewEnabled, snapshotDir } from "./preview";
-import { period, quarterHref } from "../../app/engineering/model";
+import { activePeriod, period, quarterHref } from "../../app/engineering/model";
 import { matchingTeam, type PastQuarter } from "./past-progress";
 
 type Result = { text: string; summary?: string; owner?: string; actual?: string; actualTranslation?: string; completion?: string; variance?: string; varianceTranslation?: string };
@@ -76,6 +76,20 @@ export async function readPastProgress(periodId: string, teams: ArchiveTeam[]): 
     const progress: Record<string, PastQuarter> = JSON.parse(file);
     const data = progress[periodId];
     if (!data) return null;
+    // The Q3 Hardware export used weekly figures in place of a disputed September report.
+    // Keep the company report in details only, never as a confirmed quarter-end score.
+    if (periodId === "2026-q3") {
+      const hardware = data.teams.find(team => team.name === "Hardware");
+      if (hardware) {
+        hardware.sources[2] = data.conflictSource ?? null;
+        for (const item of hardware.items) {
+          const entry = item.entries[2];
+          if (!entry?.conflict) continue;
+          const {score, actual, analysis} = entry.conflict;
+          item.entries[2] = { target:entry.target, score:null, reportedScore:score, actual, analysis, note:"" };
+        }
+      }
+    }
     const [headings, translations] = await Promise.all([dictionary("history-english"), dictionary("history-translations")]);
     for (const team of data.teams) for (const item of team.items) {
       item.goalTranslation = translations[item.goal];
@@ -98,6 +112,16 @@ export async function readArchive(): Promise<ArchiveQuarter[]> {
   try {
     const archive: ArchiveQuarter[] = JSON.parse(await readFile(path.join(previewEnabled() ? previewDir : snapshotDir(), "history.json"), "utf8"));
     const [headings, translations] = await Promise.all([dictionary("history-english"), dictionary("history-translations")]);
+    for (const quarter of archive) {
+      if (quarter.period === "2026-q2" || quarter.period === "2026-q3") {
+        quarter.teams = quarter.teams.filter(team => ["Software", "Hardware", "Hardware Engineering",
+          "Advanced Technology", "Advanced Technologies"].includes(team.name));
+      }
+      if (quarter.period !== activePeriod) {
+        quarter.source = "";
+        for (const team of quarter.teams) delete team.source;
+      }
+    }
     for (const { teams } of archive) for (const team of teams) for (const o of team.objectives) {
       o.summary = translations[o.title] ?? headings[o.title];
       for (const r of o.results) {
@@ -119,7 +143,7 @@ export function quarterChoices(archive: ArchiveQuarter[], english: boolean, grou
     { id: period, href: quarterHref(period, english) },
     ...archive.map(item => {
       const teams = item.teams.map(team => team.name);
-      return { id: item.period, teams, href: quarterHref(item.period, english, matchingTeam(teams, group)) };
+      return { id: item.period, teams, href: quarterHref(item.period, english, item.period === activePeriod ? undefined : matchingTeam(teams, group)) };
     })
   ];
 }

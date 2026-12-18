@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Check, ChevronRight, Flag, PencilLine } from "lucide-react";
+import { Check, ChevronRight, CircleHelp, Flag, ListFilter, PencilLine, X } from "lucide-react";
 import { monthKey, monthLabel, type Entry, type Group, type Q4Plan, type GoalChange } from "./model";
 import { useUnsavedWarning } from "./month-editor";
-import { monthRow, meanOf, quarterTime, summarize, type Row } from "./monthly-model";
+import { monthRow, meanOf, quarterTime, reviewRows, summarize, type Row } from "./monthly-model";
 import s from "./monthly.module.css";
 
 type Props = {
@@ -182,6 +182,67 @@ export function Monthly({ q4, production = false, english, rawEntries, stale, pl
   const count = (n: number) => n + (english ? "" : " 项");
   const total = (n: number) => comparable.length ? count(n) : "—";
   const first = month === (q4 ? 10 : 1);
+  const t = (zh: string, en: string) => english ? en : zh;
+  const filters = reviewRows(eligible, elapsed);
+  type Filter = keyof typeof filters;
+  const [filter, setFilter] = useState<Filter | null>(null);
+  const matched = filter && filters[filter].length ? filters[filter] : null;
+  const filtered = sections.map(({group, rows}) => ({
+    group, rows: matched ? rows.filter(row => matched.includes(row) || row.kr.id === editing) : rows
+  }));
+  const left = filtered.slice(0, 2);
+  const right = filtered.slice(2);
+  const hasRows = (parts: typeof filtered) => parts.some(part => part.rows.length);
+  const single = mine || !!matched && (!hasRows(left) || !hasRows(right));
+
+  function metric(key: Filter, title: string, value: string, caption: string) {
+    const available = filters[key].length > 0;
+    const selected = key === filter && available;
+    return <button type="button" className={s.metric} aria-pressed={selected} disabled={!!editing || !available}
+      onClick={() => setFilter(selected ? null : key)}>
+      <span>{title}{available && (selected ? <X size={14}/> : <ListFilter size={14}/>)}</span>
+      <strong>{value}</strong>
+      <small>{selected ? t("取消筛选","Clear filter") : caption}</small>
+    </button>;
+  }
+
+  function summaryBar() {
+    const details = [
+      lost.length && t("回退 " + lost.length, lost.length + " down"),
+      flat.length && t("持平 " + flat.length, flat.length + " flat"),
+      discussion.length && t("讨论 " + discussion.length, discussion.length + " flagged")
+    ].filter(Boolean).join(" · ");
+    const filed = filled.length + " / " + eligible.length;
+    const trend = mixed ? comparableDiff : diff;
+    const showDue = !published && filters.due.length > 0;
+    return <section className={s.metrics} aria-label={t("本月摘要","Monthly summary")}>
+      <div className={s.metric}>
+        <span>{mine ? t("我的均值","My average") : published ? t("整体完成度","Completion") : t("已填均值","Filed average")}</span>
+        <strong>{current == null ? pending : pct(current)}</strong>
+        <small>{published ? t("共 " + eligible.length + " 项 KR",eligible.length + " KRs") : t("已填 ","Filed ") + filed}</small>
+      </div>
+      {!first && <div className={s.metric}>
+        <span>{t("较上月","Monthly change")}
+          <button type="button" className={s.explain} aria-label={t("查看计算口径","Calculation details")}>
+            <CircleHelp size={14}/>
+            <span role="tooltip">
+              {publishedPair ? t("整体均值按 12 项 KR 等权计算，包含 3 项变更和 1 项移交。","The average includes all 12 KRs, with three revised targets and one transfer.")
+                : t("环比仅比较两月均已填报且目标相同的 KR。","Changes use matching targets reported in both months.")}
+              <br/>{t("可比 ","Comparable ") + count(comparable.length)}
+              {comparableDiff !== null && <> · {pct(comparablePrior)} → {pct(comparableCurrent)} ({signed(comparableDiff)} pp)</>}
+              <br/>{t("pp 表示百分点。","pp = percentage points.")}
+            </span>
+          </button>
+        </span>
+        <strong className={trend === null ? s.neutral : trend < 0 ? s.down : s.up}>{trend === null ? "—" : <>{signed(trend)}<em> pp</em></>}</strong>
+        <small>{trend === null ? t("暂无可比数据","No comparison") : previousLabel + " " + pct(previous)}</small>
+      </div>}
+      {metric("below",t("季度时间进度","Quarter elapsed"),pct(elapsed),t("截至 ","As of ") + asOf)}
+      {showDue && metric("due",t("待填报","Due"),count(filters.due.length),transferred ? t("另有 " + transferred + " 项移交",transferred + " transferred") : t("仅看未填项","View pending"))}
+      {(!first && !showDue || filters.watch.length > 0) &&
+        metric("watch",t("需关注","For review"),count(filters.watch.length),details || t("暂无异常","None"))}
+    </section>;
+  }
 
   function renderRow(row: Row) {
     const { kr, current: value, prior, change } = row;
@@ -196,7 +257,7 @@ export function Monthly({ q4, production = false, english, rawEntries, stale, pl
             <span>KR{row.number}</span>{kr.title}{value?.flag && <Flag size={13} aria-label={discuss} />}
           </button>
           <ProgressTrack current={value?.score} prior={prior?.score} changed={!!row.exception} elapsed={elapsed} />
-          {!first && <span>{pct(prior?.score)}</span>}
+          {!first && <span>{pct(row.exception ? null : prior?.score)}</span>}
           {editable ? (
             <button className={s.edit} onClick={() => onEdit(active ? null : kr.id)} aria-expanded={active}
               aria-label={english ? "Update " + kr.short + " for " + label : "更新" + kr.short + "的" + month + "月进展"} title={english ? "Update " + label : "更新 " + month + " 月进展"}>
@@ -230,10 +291,13 @@ export function Monthly({ q4, production = false, english, rawEntries, stale, pl
     const reported = rows.filter(row => row.current).length;
     return (
       <section className={s.board}>
-        <div className={s.boardTitle}><h2>{title}</h2><span>{reported < rows.length ? (english ? "Filed " : "已填 ") + reported + "/" + rows.length : rows.length + (english ? " KRs" : " 项 KR")} · {english ? "Avg" : "平均"} {pct(meanOf(rows))}</span></div>
+        <div className={s.boardTitle}><h2>{title}</h2><span>{reported < rows.length ? (english ? "Filed " : "已填 ") + reported + "/" + rows.length : rows.length + (english ? " KRs" : " 项 KR")} · {english ? "Avg" : "平均"} <b>{pct(meanOf(rows))}</b></span></div>
         <div className={s.columns}>
           <span>{english ? "Key results and progress" : "关键结果与本月进展"}</span>
-          <span>{english ? "Progress" : first ? "完成度" : "进度对比"}</span>
+          {q4 ? <span className={s.keys}>
+            {!first && <><i className={s.past}/>{t("上月","Prior")}</>}
+            <i className={s.rise}/>{first ? t("完成度","Progress") : t("本月新增","Gain")}
+          </span> : <span>{english ? "Progress" : first ? "完成度" : "进度对比"}</span>}
           {!first && <span>{previousLabel}</span>}<span>{label}</span>{!first && <span>{english ? "Δ (pp)" : "变化 (pp)"}</span>}
         </div>
         {parts.filter(part => part.rows.length).map(({ group, rows: items }) => (
@@ -253,23 +317,18 @@ export function Monthly({ q4, production = false, english, rawEntries, stale, pl
       {planTeam && planTeam !== "Engineering" && <p className={s.scope}>{english
         ? "Monthly reports and meetings cover all Engineering teams. The " + planTeam + " filter is off."
         : "月报和会议按 Engineering 总表展示，未按 " + planTeam + " 筛选。"}</p>}
+      {q4 ? summaryBar() : <>
       <section className={s.stats} aria-label={english ? "Monthly summary" : "本月摘要"}>
         <div className={s.compare}>
-          <span>{english ? mine ? "My avg" : published ? "Report avg" : "Filed avg"
-            : mine ? "我的均值" : published ? "月报均值" : q4 ? "已填均值" : "平均完成度"}</span>
+          <span>{mine ? t("我的均值","My avg") : t("平均完成度","Filed avg")}</span>
           {!first && !mixed && previous !== null && <>{previousLabel} <b>{pct(previous)}</b><span>→</span></>}
           {label} <strong>{current === null ? pending : pct(current)}</strong>
           {diff !== null && !mixed && <b className={diff < 0 ? s.down : s.up}>{signed(diff)} pp</b>}
         </div>
-        <div>{q4 ? (english ? "Quarter" : "季度进度") : (english ? "Simulated" : "模拟进度")} ({asOf})<b>{elapsed}%</b></div>
+        <div>{t("模拟进度","Simulated")} ({asOf})<b>{elapsed}%</b></div>
         <div>{english ? "Filed" : "已填报"}<b>{filled.length} / {eligible.length}</b></div>
-        {q4 && month === 12 ? <>
-          <div>{english ? "Due" : "待填报"}<b>{count(eligible.length - filled.length)}</b></div>
-          <div>{discuss}<b>{count(discussion.length)}</b></div>
-        </> : <>
-          <div>{flatLabel}<b>{total(flat.length)}</b></div>
-          <div>{downLabel}<b className={lost.length ? s.down : undefined}>{total(lost.length)}</b></div>
-        </>}
+        <div>{flatLabel}<b>{total(flat.length)}</b></div>
+        <div>{downLabel}<b className={lost.length ? s.down : undefined}>{total(lost.length)}</b></div>
       </section>
       <div className={s.legend}>
         {!first && <span className={s.comparable}>
@@ -285,29 +344,28 @@ export function Monthly({ q4, production = false, english, rawEntries, stale, pl
         {!!discussion.length && <span><Flag size={13} />{discuss}</span>}
         {!meeting && <span className={s.hint}>{canUpdate && <><PencilLine size={13} />{english ? "Update" : "填报进展"}　</>}{english ? "Select a KR for details" : "点击 KR 查看完整记录"}</span>}
       </div>
-      <div className={s.boards}>
-        {mine ? board(person + (english ? " · My KRs" : " · 我的 KR"), sections) : <>
-          {board(q4 ? (english ? "EOL software & applications" : "EOL 软件与应用") : (english ? "Quality & DeteX" : "产品质量与 DeteX"), sections.slice(0, 2))}
-          {board(q4 ? (english ? "DeteX & new technology" : "DeteX 与新技术") : (english ? "EOL margin, technology & IP" : "EOL 毛利、新技术与知识产权"), sections.slice(2))}
+      </>}
+      {filter && matched && <div className={s.selection}>
+        {filter === "watch" ? t("需关注","For review") : filter === "below" ? t("低于季度时间进度，仅供对照","Below elapsed time · for reference") : t("待填报","Due")} · {count(matched.length)}
+        <button type="button" disabled={!!editing} onClick={() => setFilter(null)}>{t("清除筛选","Clear filter")} <X size={13}/></button>
+      </div>}
+      <div className={s.boards} data-single={single}>
+        {mine ? board(person + (english ? " · My KRs" : " · 我的 KR"), filtered) : <>
+          {hasRows(left) && board(q4 ? (english ? "EOL software & applications" : "EOL 软件与应用") : (english ? "Quality & DeteX" : "产品质量与 DeteX"), left)}
+          {hasRows(right) && board(q4 ? (english ? "DeteX & new technology" : "DeteX 与新技术") : (english ? "EOL margin, technology & IP" : "EOL 毛利、新技术与知识产权"), right)}
         </>}
       </div>
+      {!q4 && <>
       <div key={String(month) + person + mine} className={s.bottom}>
         <Rollup title={english ? "Flat or down" : "持平与回退"} rows={[...lost, ...flat]} onDetail={onDetail} english={english} />
-        {published ? <div className={s.rollup}><b>{english ? "Source" : "月报来源"}</b>
-          <a href={q4.reports[month]} target="_blank" rel="noopener noreferrer">{label} {english ? "Engineering report" : "工程 OKR 原表"} ↗</a>
-        </div> : <Rollup title={english ? "For discussion" : "本月待讨论"} rows={discussion} discussion onDetail={onDetail} english={english} />}
+        <Rollup title={english ? "For discussion" : "本月待讨论"} rows={discussion} discussion onDetail={onDetail} english={english} />
       </div>
       <div className={s.foot}>
-        <span>{first ? (english ? "First month of the quarter. No prior month to compare." : "季度首月，暂无上月数据。")
-          : publishedPair ? (english ? "Report averages include all 12 KRs. The comparison excludes three changes and one transfer." : "月报均值按全部 12 项 KR 等权计算。可比均值排除 3 项目标变更和 1 项移交。")
-          : published ? (english ? "Only unchanged targets are comparable." : "只比较目标相同的 KR，改写、替换和移交的目标不计涨跌。")
-          : q4 ? (english ? "References and transfers are excluded. Both averages use the same submitted KRs." : "参考和移交项不计分。两月均值均按本月已填的相同 KR 计算。")
-          : (english ? "Averages include submitted KRs. Changes use KRs filed in both months. pp = percentage points." : "按已填 KR 等权平均。变化按两个月均已填报的 KR 计算，pp 表示百分点。")}</span>
-        <span>{q4 ? (published ? (english ? "Company report · Read only" : "公司月报 · 只读")
-          : production ? (english ? "References through Dec 17" : "参考截至 12/17")
-          : (english ? "Local updates · References through Dec 17" : "本地填报 · 参考截至 12/17"))
-          : (english ? "Local preview · Simulated monthly progress" : "本地体验 · 月度进展为模拟数据")}</span>
+        <span>{first ? t("季度首月，暂无上月数据。","First month of the quarter. No prior month to compare.")
+          : t("按已填 KR 等权平均。变化按两个月均已填报的 KR 计算，pp 表示百分点。","Averages include submitted KRs. Changes use KRs filed in both months. pp = percentage points.")}</span>
+        <span>{t("本地体验 · 月度进展为模拟数据","Local preview · Simulated monthly progress")}</span>
       </div>
+      </>}
     </div>
   );
 }

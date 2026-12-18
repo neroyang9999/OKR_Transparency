@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
 import { previewEnabled } from "@/lib/engineering/preview";
+import { TeamReference } from "./team-snapshot";
 import { LoginPanel } from "@/components/login-panel";
 import { OkrDetailDrawer, OkrDetailLink } from "@/components/okr-detail-drawer";
 import { PeriodStageTag, PeriodSwitcher } from "@/components/period-switcher";
@@ -33,9 +34,9 @@ import { cn } from "@/lib/utils";
 export default async function HomePage({
   searchParams
 }: {
-  searchParams: Promise<{ team?: string; period?: string; lang?: string; mode?: string; member?: string; detail?: string }>;
+  searchParams: Promise<{ team?: string; period?: string; lang?: string; mode?: string; member?: string; detail?: string; master?: string; refTeam?: string }>;
 }) {
-  const { team, period, lang: rawLang, mode, member, detail } = await searchParams;
+  const { team, period, lang: rawLang, mode, member, detail, master, refTeam } = await searchParams;
   const pageAccess = await getPageAccess(period);
   const { adminConfig, sessionUser, access } = pageAccess;
   const lang = normalizeLang(rawLang ?? adminConfig.settings.defaultLanguage);
@@ -149,6 +150,10 @@ export default async function HomePage({
                   <span>{displayRecordCount} {t(lang, "records")}</span>
                   <span>·</span>
                   <span>{periodSnapshot.meta.source} {t(lang, "source")}</span>
+                  {previewEnabled() && !mode && !selectedMember && !detail && (
+                    <TeamReference team={selectedTeam} lang={lang} master={master} requested={refTeam}
+                      returnHref={hrefWithLang(buildOverviewHref({ team: selectedTeam, period: selectedPeriod }), lang)}/>
+                  )}
                 </div>
               </div>
             </div>

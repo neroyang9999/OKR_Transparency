@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { comparableChange, matchingTeam, reportDelta, reportSummary, selectHistoryTeam, splitObjectives, type PastKr, type PastTeam } from "./past-progress";
+import { comparableChange, matchingTeam, reportDelta, reportSummary, archiveRows, closingMean, type PastKr } from "./past-progress";
 
 function row(values: (number | null)[], o = 1): PastKr {
   return {
@@ -52,27 +52,33 @@ describe("historical engineering results", () => {
     expect(comparableChange([kr,row([0,80,70])], 2)).toEqual({count:1, delta:-10});
   });
 
-  it("synchronizes the plan and report filters, including a team with no separate report", () => {
-    const q = new URLSearchParams("lang=en&month=8&group=Software&scope=Hardware");
-    selectHistoryTeam(q, "Software", true);
-    expect(q.get("scope")).toEqual("Software");
-    selectHistoryTeam(q, "Advanced Technology", true);
-    selectHistoryTeam(q, q.get("scope")!, false);
-    expect(Object.fromEntries(q)).toEqual({lang:"en",month:"8",tab:"plan",group:"Advanced Technology"});
-    selectHistoryTeam(q, "AI Team", true);
-    expect(q.get("scope")).toBe("AI Team");
-    expect(matchingTeam(["Software","Hardware","Advanced Technology"],q.get("group"))).toBeUndefined();
-    selectHistoryTeam(q, "", true);
-    expect(Object.fromEntries(q)).toEqual({lang:"en",month:"8",tab:"monthly"});
+  it("uses the original KR number and goal before showing a score, including unnumbered rows", () => {
+    const team = { name:"Example",objectives:[{ title:"O3: Scope", results:[
+      {text:"[80%]KR4: Goal"}, {text:"Other"}, {text:"KR8: New wording"}
+    ] }] };
+    const report = {name:team.name,label:team.name,sources:[],objectives:[],items:[
+      {...row([30,80,80],3),kr:4}, {...row([40,50,0],3),kr:2,goal:"Other"}, {...row([10,20,75],3),kr:8}
+    ]};
+    const results = archiveRows(team,report)[0].rows;
+    expect(results.map(r=>r.id)).toEqual(["O3-KR4","O3-KR2","O3-KR8"]);
+    expect(results.map(r=>r.score)).toEqual([80,0,null]);
+    expect(closingMean(results)).toBeNull();
+    expect(closingMean(results.slice(0,2))).toBe(40);
+    expect(matchingTeam(["Hardware Engineering"],"Hardware")).toBe("Hardware Engineering");
   });
 
-  it("splits on objective boundaries without duplicating KRs", () => {
-    const team: PastTeam = { name:"Team",label:"Team",sources:[],
-      objectives:[1,2,3].map(n=>({title:String(n),original:""})),
-      items:[1,1,2,2,2,3,3].map(n=>row([5,10,15],n)) };
-    const columns = splitObjectives([team]);
-    expect(columns).toHaveLength(2);
-    expect(columns.flat().map(g=>g.number)).toEqual([1,2,3]);
-    expect(columns.flatMap(c=>c.flatMap(g=>g.items))).toEqual(team.items);
+  it("keeps a missing third month empty and never averages a weekly reference with a closing score", () => {
+    const team = {name:"Example",objectives:[{title:"O1",results:[{text:"Goal"},{text:"Goal"},{text:"Goal"}]}]};
+    const reference = row([50,80,90]);
+    reference.entries[2]!.conflict = {score:50,analysis:"Verify",actual:""};
+    const report = {name:team.name,label:team.name,sources:[],objectives:[],items:[
+      reference, {...row([20,30,null]),kr:2}, {...row([80,96,125]),kr:3}
+    ]};
+    const results = archiveRows(team,report)[0].rows;
+    expect(results.map(r=>r.score)).toEqual([90,null,125]);
+    expect(results[0].status).toBe("reference");
+    expect(results[1].item?.entries[1]?.score).toBe(30);
+    expect(closingMean([results[0],results[2]])).toBeNull();
+    expect(closingMean([results[2]])).toBe(125);
   });
 });

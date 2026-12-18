@@ -43,3 +43,6 @@ a {
     zoom: 0.9;
   }
 }
+body:has([data-meeting="true"]) [data-feedback-trigger] {
+  display: none;
+}

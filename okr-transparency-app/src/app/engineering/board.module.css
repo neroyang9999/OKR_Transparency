@@ -22,8 +22,6 @@
 .archived,.source{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
 .source{margin-left:auto}
 .source:hover{color:var(--blue)}
-.toolbar[data-report=false]:has(.source){border-radius:12px;justify-content:space-between}
-.plan{margin-top:12px}
 .revisionNote{background:#f6f3ed;color:#72532b;font-size:13px;padding:10px 12px;margin-top:12px;border-radius:7px}
 .revisionNote p:last-child{margin-bottom:0}
 .originalLink{float:right;font-size:13px;color:#345f9a}
@@ -47,11 +45,16 @@
 .changeLink,.pending[aria-pressed=true],.pending:hover,.filters button[aria-pressed=true],.filters button:hover,.filters label:hover,.filters a,.filters a:hover{color:var(--blue)}
 .toolbar{background:#fff;border:1px solid var(--edge);border-radius:13px 13px 0 0;padding-inline:var(--side);height:50px;gap:20px}
 .tabs{align-self:stretch;gap:32px}
-.planLabel{display:flex;align-items:center;min-height:40px;color:var(--blue);font-size:14px;font-weight:650;white-space:nowrap}
+.planLabel{position:relative;display:flex;align-self:stretch;align-items:center;min-height:40px;color:var(--blue);font-size:clamp(14px,1.03vw,16px);font-weight:650;white-space:nowrap}
+.fullTarget{margin:12px 0;font-size:14px;line-height:1.6}
+.fullTarget>summary{margin-bottom:5px}
+.hero .right>.source{margin-right:6px}
+@media(max-width:1120px){.board[data-quarter=q4] .stats{display:none}}
+@media(max-width:760px){.hero .right>.source{font-size:12px;margin-right:0}}
 .tabs button{align-self:stretch;position:relative;white-space:nowrap;color:var(--muted);font-size:clamp(14px,1.03vw,16px)}
 .tabs button:hover{color:var(--blue)}
 .tabs button[aria-pressed=true]{font-weight:650;color:var(--blue)}
-.tabs button[aria-pressed=true]:after{content:"";position:absolute;bottom:-1px;left:-2px;right:-2px;background:currentColor;height:3px;border-radius:3px}
+.tabs button[aria-pressed=true]:after,.planLabel:after{content:"";position:absolute;bottom:-1px;left:-2px;right:-2px;background:currentColor;height:3px;border-radius:3px}
 .stats{padding-left:20px;border-left:1px solid var(--edge);color:#44556b;white-space:nowrap;font-size:13px}
 .filters{margin-left:auto;white-space:nowrap;color:#34465b;font-size:14px}
 .filters button,.filters label,.filters a{display:flex;align-items:center;gap:8px;padding-inline:16px;min-height:22px}
@@ -67,6 +70,27 @@
 .board[data-meeting=true]{padding-bottom:0}
 .board[data-meeting=true] .hero{min-height:0;padding:8px 0}
 .board[data-meeting=true] .right .outline:last-child{font-size:14px;min-width:90px;height:35px}
+.board[data-quarter=q4] .tabs{gap:clamp(10px,2.1vw,36px)}
+.board[data-quarter=q4] .tabs button:first-child{margin-right:8px}
+.board[data-quarter=q4] .source+.filters {margin-left:0}
+.board[data-quarter=q4] .tabs button:first-child:before{content:"";position:absolute;right:calc(-.5 * clamp(10px,2.1vw,36px) - 4px);top:30%;height:40%;border-right:1px solid var(--edge)}
+.board[data-quarter=q4][data-meeting=true] .outline:last-child{width:auto;gap:6px;padding-inline:12px}
+@media(max-width:900px){
+  .board[data-quarter=q4] .tabs button{font-size:13px}
+  .board[data-quarter=q4] .toolbar .subtitle{display:none}
+  .board[data-quarter=q4] .toolbar{height:auto;flex-wrap:wrap;gap:0}
+  .board[data-quarter=q4] .tabs{height:42px}
+  .board[data-quarter=q4] .filters{padding-block:6px}
+}
+@media(max-width:570px){
+  .board[data-quarter=q4] .tabs{width:100%;justify-content:space-between;gap:4px}
+  .board[data-quarter=q4] .tabs button{font-size:clamp(10px,3.2vw,13px);white-space:normal}
+  .board[data-quarter=q4] .tabs button:first-child{margin:0}
+  .board[data-quarter=q4] .tabs button:first-child:before{display:none}
+  .board[data-quarter=q4] .toolbar .source{font-size:12px;margin-left:0}
+  .board[data-quarter=q4] .toolbar[data-report=true] .filters{width:auto;padding-top:4px;margin-left:auto}
+  .board[data-quarter=q4][data-meeting=true] .right{width:100%;justify-content:space-between}
+}
 .dialog,.drawer{border:1px solid var(--edge);margin:auto;border-radius:14px;padding:0;width:min(575px,95vw);max-height:90dvh;box-shadow:0 20px 65px #0c234a29;color:var(--ink);font-size:14px}
 .dialog::backdrop,.drawer::backdrop{background:#15294755}
 .drawer{position:fixed;inset:0 0 0 auto;width:min(520px,100vw);margin:0 0 0 auto;height:100dvh;max-height:100dvh;max-width:none;border:0;border-radius:0}

@@ -1,10 +1,9 @@
 import { ExternalLink, LockKeyhole } from "lucide-react";
 import { cookies } from "next/headers";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
 import { getPageAccess } from "@/lib/admin/page-access";
 import { quarterChoices, readArchive, readPastProgress, reportedActuals } from "@/lib/engineering/archive";
-import { reportSummary } from "@/lib/engineering/past-progress";
 import { localQ4Plan, readQ4Months } from "@/lib/engineering/month-store";
 import { engineeringLive, englishCopy, plan, previewEnabled } from "@/lib/engineering/preview";
 import { liveOwner, readLiveMonths } from "@/lib/engineering/live-months";
@@ -12,14 +11,13 @@ import { previewSession } from "@/lib/engineering/session";
 import { normalizeLang } from "@/lib/i18n";
 import { EngineeringBoard } from "./board";
 import { Q4Board } from "./q4-board";
-import { PastBoard } from "./past-board";
 import { HistoryBrowser } from "./history-browser";
 import { QuarterPicker } from "./quarter-picker";
 import { activePeriod, validMonth, period, quarterLabel, quarterStatus } from "./model";
 import s from "./board.module.css";
 
 type Props = {
-  searchParams: Promise<{period?:string;lang?:string;tab?:string;month?:string;edit?:string;detail?:string;revision?:string;group?:string}>
+  searchParams: Promise<{period?:string;lang?:string;tab?:string;month?:string;edit?:string;detail?:string;revision?:string;group?:string;scope?:string}>
 };
 
 export async function generateMetadata({searchParams}: Props) {
@@ -38,23 +36,31 @@ export default async function EngineeringPage({ searchParams }: Props) {
   const lang = normalizeLang(q.lang);
   const english = lang === "en";
   const selected = q.period || activePeriod;
-  const choices = quarterChoices(archive, english, selected === period ? undefined : q.group)
+  const choices = quarterChoices(archive, english, selected === period || selected === activePeriod ? undefined : q.group ?? q.scope)
     .filter(({ id }) => !production || access.role === "super_admin" ||
       !adminConfig.periods.some(p => p.id === id && p.status === "planned"));
   if (!choices.some(option => option.id === selected)) notFound();
   if (selected !== period) {
     const snapshot = archive.find(item => item.period === selected);
     if (!snapshot) notFound();
-    const past = selected !== activePeriod ? await readPastProgress(selected, snapshot.teams) : null;
-    const results = past && Object.fromEntries(past.teams.map(team => [team.name,reportSummary(team.items,2)]));
-    const history = <HistoryBrowser key={selected} period={selected} teams={snapshot.teams} selected={q.group} lang={lang} results={results} />;
-    if (past) return <AppShell active="engineering">
-      <PastBoard key={selected} period={selected} data={past} source={snapshot.source} choices={choices} english={english}>
-        {history}
-      </PastBoard>
-    </AppShell>;
-    const reports = selected === activePeriod ? localQ4Plan() : null;
-    if (reports) {
+    if (selected === activePeriod) {
+      // Older links to a named subteam now open its read-only quarter in Team OKRs.
+      if (previewEnabled() && q.tab !== "monthly" && q.group && q.group !== "Engineering" &&
+          snapshot.teams.some(team => team.name === q.group)) {
+        const query = new URLSearchParams({master: selected, refTeam: q.group});
+        if (english) query.set("lang","en");
+        redirect("/?" + query);
+      }
+      const reports = localQ4Plan();
+      if (!reports) return <AppShell active="engineering">
+        <div className={s.hero}>
+          <h1>{english ? "Engineering OKRs" : "Engineering 总表"}</h1>
+          <QuarterPicker current={selected} choices={choices} english={english} />
+          <a className={s.source} href={snapshot.source} target="_blank" rel="noopener noreferrer">
+            {english ? "Report unavailable · Open Master" : "月报暂不可用 · 查看 Master 原表"}<ExternalLink size={14}/>
+          </a>
+        </div>
+      </AppShell>;
       const entries = production ? await readLiveMonths(reports) : await readQ4Months(reports);
       let person = "";
       if (production) {
@@ -66,23 +72,19 @@ export default async function EngineeringPage({ searchParams }: Props) {
       }
       const actuals = await reportedActuals(reports.actuals, english);
       return <AppShell active="engineering">
-        <Q4Board data={{...reports,entries,actuals,...englishCopy(english, "q4")}} production={production} initialPerson={person} english={english} choices={choices} source={snapshot.source}>
-          {history}
-        </Q4Board>
+        <Q4Board data={{...reports,entries,actuals,...englishCopy(english, "q4")}} production={production} initialPerson={person} english={english} choices={choices} source={snapshot.source}
+          master={snapshot.teams.find(team => team.name === "Engineering")}/>
       </AppShell>;
     }
+    const past = await readPastProgress(selected, snapshot.teams);
     return <AppShell active="engineering">
       <div className={s.board} data-meeting={false}>
         <div className={s.hero}>
-          <h1>Engineering 总表</h1>
+          <h1>{english ? "Engineering OKRs" : "Engineering 总表"}</h1>
           <QuarterPicker current={selected} choices={choices} english={english} />
-          <span className={selected === activePeriod ? s.phase : s.archived}>{quarterStatus(selected, english)}</span>
-          <span className={s.archived}><LockKeyhole size={14} />{english ? "Read-only snapshot" : "只读快照"}</span>
-          <a className={s.source} href={snapshot.source} target="_blank" rel="noopener noreferrer">
-            {english ? "Open master document" : "查看 Master 原表"}<ExternalLink size={14} />
-          </a>
+          <span className={s.archived}><LockKeyhole size={14} />{quarterStatus(selected, english)} · {english ? "Read only" : "只读"}</span>
         </div>
-        {history}
+        <HistoryBrowser key={selected} period={selected} teams={snapshot.teams} selected={q.group ?? q.scope} lang={lang} past={past}/>
       </div>
     </AppShell>;
   }
@@ -93,7 +95,7 @@ export default async function EngineeringPage({ searchParams }: Props) {
   </AppShell>;
   const {data, initialPerson, initialMonth} = await previewSession();
   return <AppShell active="engineering">
-    <EngineeringBoard data={{...data,...englishCopy(english)}} choices={choices} personAtStart={initialPerson}
+    <EngineeringBoard data={{...data,teams:[],...englishCopy(english)}} choices={choices} personAtStart={initialPerson}
       startMonth={q.month ? validMonth(q.month) : initialMonth} startMonthly={q.tab==="monthly" || !!q.edit}
       startEdit={q.edit} startDetail={q.detail} english={english} startRevision={q.revision==="1"} />
   </AppShell>;

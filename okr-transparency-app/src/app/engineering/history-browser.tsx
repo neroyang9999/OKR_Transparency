@@ -6,34 +6,35 @@ import { useSearchParams } from "next/navigation";
 import { ExternalLink, Search } from "lucide-react";
 import type { Lang } from "@/lib/i18n";
 import type { ArchiveTeam } from "@/lib/engineering/archive";
-import { matchingTeam, type reportSummary } from "@/lib/engineering/past-progress";
-import { quarterHref } from "./model";
+import { archiveRows, matchingTeam, numbered, type PastQuarter } from "@/lib/engineering/past-progress";
+import { PastBoard } from "./past-board";
+import { activePeriod, quarterHref } from "./model";
 import { Wording } from "./wording";
 
-function numbered(text: string, fallback: string) {
-  // Preserve the original numbering, including skipped KRs and completion prefixes.
-  const match = text.match(/^(\[[^\]]+\])?\s*\(?(KR|O)\s*(\d+)\)?\s*[:：·]?\s*/i);
-  return match ? { label: match[2] + match[3], body: (match[1] ? match[1] + " " : "") + text.slice(match[0].length) }
-    : { label: fallback, body: text };
-}
-
-export function HistoryBrowser({ period, teams, selected, lang, results }: {
+export function HistoryBrowser({ period, teams, selected, lang, past }: {
   period: string; teams: ArchiveTeam[]; selected?: string; lang: Lang;
-  results?: Record<string, ReturnType<typeof reportSummary>> | null;
+  past?: PastQuarter | null;
 }) {
   const [query, setQuery] = useState("");
   const params = useSearchParams();
-  const group = matchingTeam(teams.map(t => t.name), params.get("group") ?? params.get("scope") ?? (params.has("tab") ? undefined : selected));
-  const month = params.get("month");
+  const group = matchingTeam(teams.map(t => t.name), params.get("group") ?? params.get("scope") ?? selected);
+  const archived = period !== activePeriod;
   const zh = lang === "zh";
   const term = query.trim().toLowerCase();
   const matches = (text: string) => text.toLowerCase().includes(term);
-  const filtered = teams.map(team => matches(team.name) ? team : {
-    ...team,
-    objectives: team.objectives.filter(o => matches(o.title) || matches(o.summary ?? "") || o.results.some(r => matches(Object.values(r).join(" "))))
+  const filtered = teams.map(team => {
+    if (matches(team.name)) return team;
+    const report = past?.teams.find(t => t.name === team.name);
+    const groups = report && archiveRows(team, report);
+    return { ...team, objectives: team.objectives.filter((o, index) =>
+      matches(o.title) || matches(o.summary ?? "") || o.results.some(r => matches(Object.values(r).join(" "))) ||
+      groups?.[index].rows.some(({item, owner, final}) => item && matches([
+        item.title, past?.english?.[item.title], owner, final?.note, final?.analysis, final?.actual
+      ].join(" ")))
+    ) };
   }).filter(t => t.objectives.length || matches(t.name));
   const current = filtered.find(t => t.name === group) ?? filtered[0];
-  const result = current && results?.[current.name];
+  const master = teams.find(team => team.name === current?.name);
   const hasMetrics = current?.objectives.some(o => o.results.some(r => r.owner));
   const count = (team: ArchiveTeam) => team.objectives.reduce((n, o) => n + o.results.length, 0);
 
@@ -49,7 +50,7 @@ export function HistoryBrowser({ period, teams, selected, lang, results }: {
         <nav aria-label={zh ? "历史团队" : "Teams"} className="flex gap-1 overflow-x-auto md:flex-col">
           {filtered.map(team => (
             <Link key={team.name} prefetch={false} onNavigate={() => window.scrollTo(0, 0)}
-              href={quarterHref(period, !zh, team.name) + (results && month ? "&month=" + encodeURIComponent(month) : "")}
+              href={quarterHref(period, !zh, team.name)}
               aria-current={current === team ? "page" : undefined}
               className="flex shrink-0 items-center justify-between gap-3 rounded-md px-3 py-2.5 text-sm text-slate-700 hover:bg-slate-50 aria-[current=page]:bg-blue-50 aria-[current=page]:font-semibold aria-[current=page]:text-blue-700">
               {team.name}
@@ -58,7 +59,8 @@ export function HistoryBrowser({ period, teams, selected, lang, results }: {
           ))}
         </nav>
       </aside>
-      <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-800">
+      {archived && current && master ? <PastBoard key={master.name} team={master} visible={current.objectives} data={past} english={!zh}/>
+        : <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-800">
         {!current ? <p className="p-6 text-sm text-slate-500">{zh ? "本季度没有匹配的团队或目标" : "No matches this quarter"}</p> : <>
           <div className="flex flex-wrap items-center gap-3 px-5 py-4">
             <h2 className="text-xl font-semibold">{current.name}</h2>
@@ -66,11 +68,6 @@ export function HistoryBrowser({ period, teams, selected, lang, results }: {
               {term && (zh ? "匹配目标 · " : "Matches · ")}
               {current.objectives.length} {zh ? "个目标" : "objectives"} · {count(current)} KR
             </span>
-            {result && <Link prefetch={false} className="inline-flex items-center gap-1 text-sm text-blue-700 hover:underline"
-              href={quarterHref(period, !zh, current.name) + "&tab=monthly&scope=" + encodeURIComponent(current.name)}>
-              {result.reference ? (zh ? "季末周报均值" : "Weekly average") : (zh ? "季末月报均值" : "Final month average")} {result.mean === null ? (zh ? "暂无记录" : "No data") : Number(result.mean.toFixed(1)) + "%"}
-              {result.reference && (zh ? "（参考）" : " (reference)")} →
-            </Link>}
             {current.source && <a className="ml-auto inline-flex items-center gap-1 text-sm text-blue-700" href={current.source} target="_blank" rel="noopener noreferrer">
               {zh ? "团队原文" : "Team document"}<ExternalLink size={14} />
             </a>}
@@ -92,12 +89,11 @@ export function HistoryBrowser({ period, teams, selected, lang, results }: {
               <ul className="mx-5 divide-y divide-slate-100">
                 {o.results.map((r, j) => {
                   const row = numbered(r.text, "KR" + (j + 1));
-                  const review = result?.reviews.find(issue => title.label === "O" + issue.o && row.label === "KR" + issue.kr);
+
                   return <li key={j} className="flex items-baseline gap-3 py-3 text-sm leading-6">
                     <span className="w-9 shrink-0 text-xs text-slate-500">{row.label}</span>
                     <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                       <Wording original={row.body} translation={r.summary} english={!zh}/>
-                      {review && <p className="mt-1 text-[13px] text-amber-800">{review[lang]}</p>}
                       {r.owner && <p className="mt-1 flex flex-wrap gap-x-5 text-[13px] text-slate-500 xl:hidden">
                         <span>{zh ? "负责人" : "Owner"} {r.owner}</span>
                         {r.completion && <span>{zh ? "完成度" : "Completion"} {r.completion}</span>}
@@ -118,7 +114,7 @@ export function HistoryBrowser({ period, teams, selected, lang, results }: {
             </div>;
           })}
         </>}
-      </section>
+      </section>}
     </div>
   );
 }

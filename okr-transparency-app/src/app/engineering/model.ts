@@ -61,9 +61,6 @@ export const validMonth = (value: string | undefined) => value === "1" || value 
 export function currentEntry(entries: Plan["entries"], id: string) {
   return entries[monthKey(id, 3)] ?? entries[monthKey(id, 2)] ?? entries[monthKey(id, 1)];
 }
-export function teamHref(team: string) {
-  return "/?" + new URLSearchParams({ team, period }).toString();
-}
 export function teamObjectiveId(teamIndex: number, index: number) {
   return "Q1-G" + (teamIndex+1) + "-O" + (index+1);
 }
