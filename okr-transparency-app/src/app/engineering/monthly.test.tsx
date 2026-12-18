@@ -20,6 +20,18 @@ const props = {
 };
 
 describe("monthly check-in", () => {
+  it("keeps a single Q4 summary, two boards and short notes, without repeating the footer", () => {
+    const groups = [...q4.groups, {id:"O2",cn:"B",en:"B",rows:[]},
+      {id:"O3",cn:"C",en:"C",rows:[{...kr,id:"third"}]}];
+    const html = renderToStaticMarkup(<Monthly {...props} groups={groups} month={11} english={false} mine={false} editing={null}/>);
+    expect(html).toContain("整体完成度");
+    expect(html).toContain("查看计算口径");
+    expect(html).toContain("Testing");
+    expect(html).toContain("EOL 软件与应用");
+    expect(html).toContain("DeteX 与新技术");
+    expect(html).not.toMatch(/持平与回退|点击 KR 查看完整记录|公司月报 · 只读/);
+  });
+
   it.each([true,false])("renders both note languages without changing source or scores (English %s)", english => {
     const noteLocalized = { zh:"完成检索验证", en:"Search verified" };
     const note = english ? noteLocalized.zh : noteLocalized.en;

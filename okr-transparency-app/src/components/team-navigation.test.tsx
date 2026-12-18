@@ -91,10 +91,17 @@ describe("team navigation", () => {
     }
   });
 
-  it.each(["2026-q4", "2026-q2"])("isolates the %s engineering master from team data", period => {
+  it.each(["2026-q4", "2027-q1", "2026-q2"])("isolates the %s engineering master from team data", period => {
     visit("/engineering", "period=" + period + "&team=QA&lang=en");
     const html = renderToStaticMarkup(<AppShell active="engineering">Test</AppShell>);
     for (const path of ["/", "/map", "/search"]) expect(html).toContain(`href="${path}?lang=en"`);
+  });
+
+  it("keeps the default team link free of Master, preview and editor parameters", () => {
+    visit("/engineering", "tab=monthly&month=11&edit=a&group=Application");
+    const html = renderToStaticMarkup(<AppShell active="engineering">Test</AppShell>);
+    expect(html).toContain('href="/">');
+    expect(html).not.toContain("master=");
   });
 
   it.each(["/search", "/engineering?period=2026-q4&edit=KR1&lang=en"])("guards %s only for changed forms", href => {

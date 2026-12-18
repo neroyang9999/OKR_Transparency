@@ -1,3 +1,5 @@
+import type { ArchiveTeam } from "./archive";
+
 export type ReportEntry = {
   target: string;
   targetTranslation?: string;
@@ -5,6 +7,7 @@ export type ReportEntry = {
   analysis: string;
   score: number | null;
   raw?: string;
+  reportedScore?: number;
   title?: string;
   change?: string;
   note: string;
@@ -43,14 +46,6 @@ export function matchingTeam(names: string[], requested?: string | null) {
   if (!requested || names.includes(requested)) return requested || undefined;
   const group = aliases.find(group => group.includes(requested));
   return names.find(name => group?.includes(name));
-}
-
-export function selectHistoryTeam(query: URLSearchParams, group: string, monthly: boolean) {
-  query.set("tab", monthly ? "monthly" : "plan");
-  if (group) query.set("group", group);
-  else query.delete("group");
-  if (group && monthly) query.set("scope", group);
-  else query.delete("scope");
 }
 
 // Omitted Master-only goals are outside the published denominator. Incomplete
@@ -97,18 +92,43 @@ export function comparableChange(items: PastKr[], index: number) {
   };
 }
 
-export function splitObjectives(teams: PastTeam[]) {
-  const groups = teams.flatMap(team => team.objectives.map((objective, index) => ({
-    team, objective, number: index + 1, items: team.items.filter(kr => kr.o === index + 1)
-  })));
-  // Keep every objective with its KRs, splitting only between objectives.
-  const weight = (group: typeof groups[number]) => group.items.length + 0.7;
-  const half = groups.reduce((sum, group) => sum + weight(group), 0) / 2;
-  let left = 0, cut = 1, best = Infinity;
-  for (let index = 0; index < groups.length - 1; index++) {
-    left += weight(groups[index]);
-    const difference = Math.abs(half - left);
-    if (difference < best) { cut = index + 1; best = difference; }
+// Number against the unfiltered Master. Some archive sections omit the KR prefix.
+export function numbered(text: string, fallback: string) {
+  const match = text.match(/^(\[[^\]]+\])?\s*\(?(KR|O)\s*(\d+)\)?\s*[:：·]?\s*/i);
+  const label = match ? match[2].toUpperCase() + match[3] : fallback;
+  const goal = (match ? text.slice(match[0].length) : text).trim();
+  return { label, goal, body: (match?.[1] ? match[1] + " " : "") + goal };
+}
+
+export function archiveRows(team: ArchiveTeam, report?: PastTeam) {
+  return team.objectives.map((source, index) => {
+    const objective = numbered(source.title, "O" + (index + 1));
+    const rows = source.results.map((result, i) => {
+      const kr = numbered(result.text, "KR" + (i + 1));
+      const id = objective.label + "-" + kr.label;
+      // Do not attach someone else's score after renumbering or a target change.
+      const matches = report?.items.filter(item =>
+        "O" + item.o === objective.label && "KR" + item.kr === kr.label && item.goal.trim() === kr.goal
+      );
+      const item = matches?.length === 1 ? matches[0] : undefined;
+      const final = item?.omitted ? undefined : item?.entries[2];
+      const score = final?.score ?? null;
+      const status: "reference" | "owner" | "score" | "basis" | "missing" | "reported" = final?.conflict ? "reference" : final?.review?.kind ?? (score == null ? "missing" : "reported");
+      return { id, kr, result, item, final, score, status, owner: result.owner || item?.owner };
+    });
+    return { source, objective, rows };
+  });
+}
+
+export type ArchiveRow = ReturnType<typeof archiveRows>[number]["rows"][number];
+
+// Only show an average when every KR has an undisputed closing score.
+export function closingMean(rows: ArchiveRow[]) {
+  if (!rows.length) return null;
+  let sum = 0;
+  for (const row of rows) {
+    if (row.score == null || (row.status !== "reported" && row.status !== "owner")) return null;
+    sum += row.score;
   }
-  return [groups.slice(0, cut), groups.slice(cut)].filter(column => column.length);
+  return sum / rows.length;
 }

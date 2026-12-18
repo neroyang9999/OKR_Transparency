@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { meanOf, monthRow, quarterTime, summarize } from "./monthly-model";
+import { meanOf, monthRow, quarterTime, reviewRows, summarize } from "./monthly-model";
 import type { Kr, Q4Plan } from "./model";
 
 const kr: Kr = {id:"a", owner:"A", title:"New", short:"New", goal:"New", original:"New"};
@@ -13,6 +13,20 @@ const plan: Q4Plan = {
 const b = {...kr,id:"b"};
 
 describe("Q4 reporting", () => {
+  it("keeps review, elapsed-time comparisons and missing submissions separate", () => {
+    const result = monthRow(b,2,11,plan.entries,plan);
+    const flat = {...result, change:0, current:{...entry(25),flag:true}};
+    const flagged = {...result, change:30, current:{...entry(80),flag:true}};
+    const behind = {...result, change:3, current:entry(3)};
+    const changed = monthRow(kr,1,11,plan.entries,plan);
+    const blank = monthRow(b,2,12,plan.entries,plan);
+    const rows = [result, flat, flagged, behind, changed, blank, {...blank,handedOff:true}];
+    const filtered = reviewRows(rows,66);
+    expect(filtered.watch).toEqual([result,flat,flagged]);
+    expect(filtered.below).toEqual([flat,behind,changed]);
+    expect(filtered.due).toEqual([blank]);
+  });
+
   it("keeps the original October target and no September baseline", () => {
     expect(monthRow(kr,1,10,plan.entries,plan)).toMatchObject({kr:{title:"Original"}, prior:undefined, change:null});
   });

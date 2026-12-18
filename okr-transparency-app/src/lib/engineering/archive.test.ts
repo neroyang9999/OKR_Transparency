@@ -19,10 +19,10 @@ describe("Engineering quarter picker", () => {
     expect(quarterStatus("2026-q4", true, true)).toBe("In progress");
   });
 
-  it("carries the selected group only between quarters with that team", () => {
+  it("carries the selected group between matching archives but never into a standalone Engineering board", () => {
     expect(quarterChoices(archive, true, "System & Infra").map(item => item.href)).toEqual([
       "/engineering?period=2027-q1&lang=en",
-      "/engineering?period=2026-q4&group=System+%26+Infra&lang=en",
+      "/engineering?period=2026-q4&lang=en",
       "/engineering?period=2026-q3&group=System+%26+Infra&lang=en",
       "/engineering?period=2026-q2&lang=en"
     ]);
@@ -115,14 +115,30 @@ describe.skipIf(!existsSync(".local-preview/history-progress.json"))("local hist
     expect(comparableChange(all,2).count).toBe(listed.length - 1);
   });
 
-  it("keeps weekly references separate from missing closing reports", async () => {
-    const {all} = await quarter("2026-q3");
-    const references = all.filter(item => item.entries[2]?.conflict).length;
-    expect(references).toBeGreaterThan(0);
-    expect(reportSummary(all,2)).toMatchObject({mean:null,reference:false,references});
-    const count = all.filter(({entries:[,prior,final]}) => prior?.score != null && final?.score != null &&
-      !final.conflict && !final.change).length;
-    expect(comparableChange(all,2)).toEqual({count,delta:null});
+  it("shows only the three primary teams in the two historical quarters", async () => {
+    const archive = await readArchive();
+    for (const id of ["2026-q2","2026-q3"]) {
+      const q = archive.find(item => item.period === id)!;
+      expect(q.teams.map(t => t.name)).toEqual(id === "2026-q2"
+        ? ["Software","Hardware Engineering","Advanced Technologies"]
+        : ["Software","Hardware","Advanced Technology"]);
+      expect(q.source).toBeFalsy();
+      expect(q.teams.some(t => t.source)).toBe(false);
+    }
+    expect(archive.find(q => q.period === "2026-q4")!.teams).toHaveLength(12);
+  });
+
+  it("only displays the disputed Q3 Hardware monthly scores inside details", async () => {
+    const {data,all} = await quarter("2026-q3");
+    const hardware = data.teams.find(t => t.name === "Hardware")!;
+    expect(hardware.sources[2]).toBe(data.conflictSource);
+    expect(hardware.items).toHaveLength(9);
+    for (const item of hardware.items) {
+      expect(item.entries[2]?.conflict).toBeUndefined();
+      expect(item.entries[2]?.reportedScore).toBeTypeOf("number");
+      expect(item.entries[2]?.score).toBeNull();
+    }
+    expect(reportSummary(all,2)).toMatchObject({mean:null,references:0});
   });
 
   it("has an English heading for each Chinese archive heading and each monthly card", async () => {

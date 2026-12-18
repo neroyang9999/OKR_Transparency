@@ -4,6 +4,12 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
+## v0.9.2 - 2026-12-18
+
+- Unify Engineering quarterly tables and show the latest submitted progress per KR.
+- Keep native team editing and monthly meetings. Consolidate historical goals and results with details on demand.
+- Limit selected archives to primary teams and exclude weekly estimates from closing scores.
+
 ## v0.9.1 - 2026-12-17
 
 - Show historical Engineering objectives, key results and criteria in the selected language with expandable originals.

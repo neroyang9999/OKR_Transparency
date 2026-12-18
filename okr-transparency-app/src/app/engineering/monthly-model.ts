@@ -25,6 +25,14 @@ export function monthRow(kr: Kr, number: number, month: number, entries: Record<
   };
 }
 
+export function reviewRows(rows: Row[], elapsed: number) {
+  return {
+    watch: rows.filter(row => row.current?.flag || (row.change !== null && row.change <= 0)),
+    below: rows.filter(row => row.current && row.exception?.kind !== "移交" && row.current.score < elapsed),
+    due: rows.filter(row => !row.current && !row.handedOff)
+  };
+}
+
 export function meanOf(rows: Row[], field: "current" | "prior" = "current") {
   const values = rows.flatMap(row => !row.handedOff && row[field] ? [row[field].score] : []);
   return values.length ? values.reduce((sum, n) => sum + n, 0) / values.length : null;

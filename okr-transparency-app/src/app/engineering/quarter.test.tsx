@@ -2,6 +2,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { Quarter } from "./quarter";
 import { EngineeringBoard } from "./board";
+import { Q4Board } from "./q4-board";
+import type { Q4Plan } from "./model";
 import { EngineeringActions } from "./my-actions";
 import { englishQ1 } from "./q4-english";
 
@@ -15,6 +17,40 @@ const data = {
   entries: { "1-1@2": { score: 50, note: "已验证", flag: true } },
   translations: { 书目: "Catalog", 图书馆: "Library", 完成索引: "Complete the index", 复核: "Review", 已验证: "Verified" }
 };
+
+describe("Engineering quarterly tables", () => {
+  const nov = {score:65, note:"Reviewed three samples", flag:false};
+  const q4: Q4Plan = {
+    groups:data.groups, references:{"1-1":{date:"12/13", note:"Draft estimate", source:"example"}},
+    changes:{}, reports:{}, actuals:{},
+    entries:{"1-1@11":nov,"1-2@11":{...nov,score:55,note:"Reviewed four samples"}}
+  };
+  const render = (plan: Q4Plan) => renderToStaticMarkup(<Q4Board data={plan} choices={[]} production
+    initialPerson="" english source="example" />);
+  it("renders confirmed monthly updates without the team browser or references", () => {
+    const html = render(q4);
+    expect(html).toContain("Latest progress");
+    expect(html).toContain("Nov");
+    expect(html).toContain("Reviewed three samples");
+    expect(html).toContain("60%");
+    expect(html).not.toMatch(/<aside|Draft estimate|<form/);
+  });
+  it("dates individual reports without averaging scores from different months", () => {
+    const html = render({...q4,entries:{...q4.entries,"1-1@12":{score:0,note:"No accepted samples",flag:false}}});
+    expect(html).toContain("No accepted samples");
+    expect(html).toContain("Reviewed four samples");
+    expect(html).toContain("<small>Dec</small>");
+    expect(html).toContain("<small>Nov</small>");
+    expect(html).not.toMatch(/Reviewed three samples|Average completion/);
+  });
+  it("keeps the Q1 planning table free of simulated progress", () => {
+    const html = renderToStaticMarkup(<EngineeringBoard data={data} choices={[]} personAtStart="Test" startMonth={2}
+      startMonthly={false} english startRevision={false}/>);
+    expect(html).toContain("Baseline and milestones");
+    expect(html).toContain("Revision history");
+    expect(html).not.toMatch(/Simulate|Present|Latest progress|Monthly progress|<aside/);
+  });
+});
 
 describe("Q1 localization", () => {
   it("shows the translated criteria and note without repeating source text", () => {

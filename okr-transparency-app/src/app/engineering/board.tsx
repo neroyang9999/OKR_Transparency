@@ -3,12 +3,12 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ChevronDown, Ellipsis, FilePenLine, History, ListCollapse, ListFilter, Presentation, UserRound, X } from "lucide-react";
-import { period, monthKey, monthLabel, quarterLabel, quarterStatus, teamHref, type Entry, type Plan } from "./model";
+import { ChevronDown, FilePenLine, History, Presentation, X } from "lucide-react";
+import { period, monthKey, monthLabel, quarterLabel, quarterStatus, type Entry, type Plan } from "./model";
 import { Monthly } from "./monthly";
 import { confirmLeave, guardNavigation, useMonthEntries } from "./month-editor";
 import { englishQ1 } from "./q4-english";
-import { Quarter, visibleGroups } from "./quarter";
+import { QuarterPlan } from "./quarter";
 import { QuarterPicker, type QuarterChoice } from "./quarter-picker";
 import s from "./board.module.css";
 
@@ -61,22 +61,14 @@ export function EngineeringBoard({data:initial,choices,personAtStart,startMonth,
   const [person,setPerson]=useState(personAtStart);
   const [editing,setEditing]=useState<string|null>(editable?.id??null);
   const [mine,setMine]=useState(!!editable);
-  const [owner,setOwner]=useState("");
-  const [filter,setFilter]=useState("");
-  const [collapsed,setCollapsed]=useState<string[]>([]);
   const [revision,setRevision]=useState(!production && startRevision);
   const [panel,setPanel]=useState<string|null>(startDetail??null);
   const [message,setMessage]=useState(!production&&startEdit&&!editable?(english?"The selected owner cannot update this KR":"当前模拟身份不能填报这条 KR"):"");
-  const group=filter?data.groups.find(g=>g.id===filter):undefined;
-  const filtered=visibleGroups(data.groups,owner,filter);
-  const folded=filtered.length>0 && filtered.every(g=>collapsed.includes(g.id));
-  const pending=all.filter(k=>k.owner==="待确认").length;
   const myKrs=all.filter(k=>k.owner===person);
   const detail=all.find(kr=>kr.id===panel);
   const parent=data.groups.find(g=>g.rows.some(kr=>kr.id===panel));
   const [goBack]=useState(!!startEdit);
   const detailId=detail?.id;
-  const more=english?"More":"更多";
   const history=english?"Revision history":"修订记录";
   const added=data.changes.filter(change=>!change.before).length;
   const revised=data.changes.length-added;
@@ -153,7 +145,6 @@ export function EngineeringBoard({data:initial,choices,personAtStart,startMonth,
     setMonthly(true);setMine(false);setMeeting(!meeting);
     window.scrollTo(0,0);
   }
-  function resetFilters(){setOwner("");setFilter("");setCollapsed([]);}
   const months=<div className={s.months} aria-label={english?"Choose month":"选择月份"}>{[1,2,3].map(i=>
     <button key={i} onClick={()=>chooseMonth(i)} aria-pressed={month===i}>{monthLabel(i,english)}</button>)}</div>;
   const status=quarterStatus(period,english,revision);
@@ -163,31 +154,27 @@ export function EngineeringBoard({data:initial,choices,personAtStart,startMonth,
       {meeting?<><span className={s.subtitle}>2027 Q1　{simulated}</span><div className={s.right}>{months}
         <button className={s.outline} onClick={toggleMeeting}>{english?"Exit":"退出会议"}</button></div></>:<>
         <QuarterPicker current={period} choices={choices} english={english} revision={revision} />
-        {production?<><span className={s.phase} data-revision={false}>{status}</span>
-          <div className={s.right}>
-            <button className={s.primary} onClick={()=>setPanel("history")}><History size={16}/>{history}</button>
-          </div></>:<>
+        {production ? <span className={s.phase} data-revision={false}>{status}</span> :
         <label title={english?"Local preview stage":"切换本地预览状态"} className={s.phase} data-revision={revision}>{status}<ChevronDown size={14}/>
           <select aria-label={english?"Preview stage":"切换预览状态"} value={revision?"revision":"planning"} onChange={e=>setRevision(e.target.value==="revision")}>
             <option value="planning">{quarterStatus(period,english)}</option>
             <option value="revision">{quarterStatus(period,english,true)}</option>
           </select>
-        </label>
-        {revision&&<button className={s.changeLink} onClick={()=>setPanel("history")}>{english?"Changes":"查看变更"} {data.changes.length}</button>}
+        </label>}
         <div className={s.right}>
-          <button className={s.outline} onClick={fill}><FilePenLine size={17}/>{english?"Simulate update":"模拟填报"}</button>
-          <button className={s.primary} onClick={toggleMeeting}><Presentation size={18}/>{english?"Present":"会议模式"}</button>
-          <button className={s.outline} aria-label={more} title={history} onClick={()=>setPanel("more")}><Ellipsis size={18}/></button>
+          {monthly ? <>
+            <button className={s.outline} onClick={fill}><FilePenLine size={17}/>{english?"Simulate update":"模拟填报"}</button>
+            <button className={s.primary} onClick={toggleMeeting}><Presentation size={18}/>{english?"Present":"会议模式"}</button>
+          </> : <button className={s.primary} onClick={()=>setPanel("history")}><History size={16}/>{history}</button>}
         </div>
-        </>}
       </>}
     </div>
-    {!meeting&&<div className={s.toolbar} data-report={monthly}>
-      {production?<span className={s.planLabel}>{english?"Quarterly plan":"季度计划"}</span>:<div className={s.tabs}>
+    {monthly&&!meeting&&<div className={s.toolbar} data-report={true}>
+      <div className={s.tabs}>
         <button aria-pressed={!monthly} onClick={()=>chooseView(false)}>{english?"Quarterly plan":"季度计划"}</button>
         <button aria-pressed={monthly} onClick={()=>{if(!monthly)chooseView(true)}}>{english?"Monthly progress":"月度进展"}</button>
-      </div>}
-      {monthly?<>{months}<span className={s.subtitle}>{simulated}</span>
+      </div>
+      {months}<span className={s.subtitle}>{simulated}</span>
         <div className={s.filters}>
           <button aria-pressed={!mine} onClick={()=>chooseView(true)}>{english?"All KRs":"全部 KR"}</button>
           <button aria-pressed={mine} onClick={()=>chooseView(true,true)}>{english?"My KRs":"我的 KR"} {myKrs.length}</button>
@@ -197,35 +184,12 @@ export function EngineeringBoard({data:initial,choices,personAtStart,startMonth,
             </select>
           </label>
           {goBack&&<Link href={english?"/my?lang=en":"/my"} prefetch={false} onNavigate={checkLink}>{english?"My actions":"返回我的行动"}</Link>}
-        </div></>:<>
-        <span className={s.stats}>{filtered.length} {english?"objectives":"个目标"}　·　{filtered.flatMap(g=>g.rows).length} {english?"KRs":"条 KR"}</span>
-        {pending>0&&<button className={s.pending} aria-pressed={filter==="pending"} onClick={()=>{resetFilters();if(filter!=="pending")setFilter("pending");}}>{pending} {english?"unassigned":"项负责人待确认"}</button>}
-        <div className={s.filters}>
-          <label><UserRound size={16}/>{ownerLabel(owner)||(english?"All owners":"全部负责人")}<ChevronDown size={14}/>
-            <select aria-label={english?"Filter by owner":"按负责人筛选"} value={owner} onChange={e=>{setOwner(e.target.value);setCollapsed([]);setFilter("");}}>
-              <option value="">{english?"All owners":"全部负责人"}</option>{["待确认",...people].map(p=><option key={p} value={p}>{ownerLabel(p)}</option>)}
-            </select>
-          </label>
-          <label><ListFilter size={16}/>{group?.id||(filter==="dates"?(english?"Milestones":"有里程碑"):filter==="pending"?(english?"Unassigned":"待确认"):(english?"Filter":"筛选"))}
-            <select value={filter} aria-label={english?"Filter key results":"筛选关键结果"} onChange={e=>{setFilter(e.target.value);setCollapsed([]);if(e.target.value==="pending")setOwner("");}}>
-              <option value="">{english?"All":"全部"}</option><option value="pending">{english?"Unassigned":"负责人待确认"}</option><option value="dates">{english?"Dated milestones":"有日期里程碑"}</option>
-              {data.groups.map(g=><option key={g.id} value={g.id}>{g.id} {g.cn}</option>)}
-            </select>
-          </label>
-          <button onClick={()=>setCollapsed(folded?[]:filtered.map(g=>g.id))}><ListCollapse size={16}/>{folded?(english?"Expand all":"全部展开"):(english?"Collapse all":"全部折叠")}</button>
         </div>
-      </>}
     </div>}
     {monthly?<Monthly english={english} rawEntries={rawEntries} stale={stale} groups={data.groups} entries={entries} month={month} person={person} mine={mine} meeting={meeting}
       editing={editing} onEdit={beginEdit} onDetail={setPanel} onSave={save}/>:
-      <Quarter groups={data.groups} changes={data.changes} english={english} owner={owner} filter={filter} revision={revision}
-        collapsed={collapsed} onToggle={id=>setCollapsed(ids=>ids.includes(id)?ids.filter(i=>i!==id):[...ids,id])}
-        onDetail={setPanel} onReset={resetFilters}/>}
+      <QuarterPlan groups={data.groups} english={english} changes={data.changes} revision={revision} onDetail={setPanel}/>}
     {message&&<div role="status" className={s.toast}>{message}</div>}
-    {!production&&panel==="more"&&<Overlay title={more} close={()=>setPanel(null)}>
-      <button className={s.option} onClick={()=>setPanel("history")}><History size={16}/>{history}</button>
-      <p>{english?"Targets come from the 2027 Q1 Engineering master. Simulated owners and updates stay on this device.":"季度目标取自 2027 Q1 工程总表。模拟身份与月度填报仅在本机生效，不会写入共享文档或正式站。"}</p>
-    </Overlay>}
     {panel==="history"&&<Overlay side title={history} close={()=>setPanel(null)}>
       <p>{quarterLabel(period)}　·　{english?added+" added, "+revised+" revised":added+" 条新增，"+revised+" 条修改"}</p>
       <p className={s.subtitle}>{english?"Only changes to KR content are shown.":"仅展示两个版本之间的 KR 内容变化。"}</p>
@@ -240,11 +204,11 @@ export function EngineeringBoard({data:initial,choices,personAtStart,startMonth,
         </article>
       })}
     </Overlay>}
-    {detail&&parent&&<Overlay title={detail.title} close={()=>setPanel(null)}>
+    {detail&&parent&&<Overlay title={detail.title} close={()=>setPanel(null)} side>
       <p className={s.subtitle}>2027 Q1　/　{parent.id} · KR{detail.id.split("-")[1]}　　{english?"Owner":"负责人"}　{ownerLabel(detail.owner)}</p>
       <p>{detail.goal}</p>
       <h3>{english?"Original OKR":"OKR 原文"}</h3><p className={s.original}>{detail.original}</p>
-      {!production&&<><h3>{english?"Monthly history":"月度记录"} <span>{simulated}</span></h3>
+      {!production&&monthly&&<><h3>{english?"Monthly history":"月度记录"} <span>{simulated}</span></h3>
       {[1,2,3].map(m=>{
         const v=entries[monthKey(detail.id,m)];
         return <div key={m} className={s.record} data-selected={monthly&&month===m}>
@@ -255,7 +219,6 @@ export function EngineeringBoard({data:initial,choices,personAtStart,startMonth,
       <div className={s.links}>
         <Link prefetch={false} onNavigate={checkLink} href={"/okr/ENG-"+detail.id+"?period="+period+lang}>{english?"Full details":"打开完整页"}</Link>
         <Link prefetch={false} onNavigate={checkLink} href={"/map?period="+period+lang}>{english?"Alignment":"对齐视图"}</Link>
-        {data.teams.map(({team})=><Link key={team} prefetch={false} onNavigate={checkLink} href={teamHref(team)+lang}>{english?"Team example":"团队示例"} · {team} ↗</Link>)}
       </div>
       {detail.owner!=="待确认"&&<button className={s.primary} onClick={()=>{
         if(editing===detail.id){setPanel(null);return;}

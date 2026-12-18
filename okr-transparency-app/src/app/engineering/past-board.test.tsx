@@ -1,62 +1,76 @@
 import { existsSync } from "node:fs";
+import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { quarterChoices, readArchive, readPastProgress, type ArchiveTeam } from "../../lib/engineering/archive";
-import { comparableChange, reportSummary, type PastQuarter } from "../../lib/engineering/past-progress";
+import { readArchive, readPastProgress, type ArchiveTeam } from "../../lib/engineering/archive";
+import { archiveRows, type PastQuarter } from "../../lib/engineering/past-progress";
 import { HistoryBrowser } from "./history-browser";
 import { wording } from "./wording";
-import { PastBoard } from "./past-board";
 
 const route = vi.hoisted(() => ({ query: new URLSearchParams() }));
 vi.mock("next/navigation", () => ({useSearchParams: () => route.query}));
-vi.mock("./board", () => ({Overlay: () => null}));
+vi.mock("./board", () => ({Overlay: ({children}: {children: ReactNode}) => <aside>{children}</aside>}));
 vi.mock("@/lib/engineering/past-progress", () => import("../../lib/engineering/past-progress"));
 vi.mock("../../lib/engineering/preview", () => ({previewEnabled: () => true, previewDir:".local-preview"}));
 
-function board(period: string, query: string, data: PastQuarter, teams: ArchiveTeam[], source: string) {
+function board(period: string, query: string, data: PastQuarter | null, teams: ArchiveTeam[]) {
   route.query = new URLSearchParams(query);
-  const english = route.query.get("lang") === "en";
-  const results = Object.fromEntries(data.teams.map(t => [t.name, reportSummary(t.items,2)]));
   return renderToStaticMarkup(
-    <PastBoard period={period} data={data} choices={quarterChoices([{period,source,teams}],english)} source={source} english={english}>
-      <HistoryBrowser period={period} teams={teams} results={results} lang={english ? "en" : "zh"}/>
-    </PastBoard>
+    <HistoryBrowser period={period} teams={teams} past={data} lang={route.query.get("lang")==="en" ? "en" : "zh"}/>
   );
 }
 
-it.each(["zh","en"])("keeps the missing-report notice off the 3D Team plan header in %s", lang => {
-  const teams = [{name:"3D Team", objectives:[{title:"O1: Example",results:[]}]}];
-  const render = (tab:string) => board("2026-q3",`group=3D+Team&tab=${tab}&lang=${lang}`, {start:7, teams:[]},teams,"source");
-  const plan = render("plan");
-  expect(plan).toMatch(/<h2[^>]*>3D Team<\/h2>/);
-  expect(plan).not.toMatch(/无独立月报|没有独立月报|separate report|text-amber-800/i);
-  expect(render("monthly")).toContain(lang === "zh" ? "3D Team 在本季度没有独立月报" : "3D Team has no separate report");
+const teams: ArchiveTeam[] = [
+  {name:"Example",objectives:[{title:"O1: Improve search",summary:"改进搜索",results:[
+    {text:"KR1: Find 3 items",summary:"找到 3 项"},
+    {text:"KR3: 准确率 ≥ 90%",summary:"Accuracy ≥ 90%"},
+    {text:"KR4: Pending translation"}
+  ]}]},
+  {name:"Other",objectives:[{title:"O1: Training",results:[{text:"KR1: Read 5 books"}]}]}
+];
+const entry = (score: number, note: string) => ({score,note,actual:"",analysis:"Reported",target:"Find 3 items"});
+const example: PastQuarter = { start:4,teams:[{name:"Example",label:"Example",sources:[],objectives:[],items:[
+  {o:1,kr:1,goal:"Find 3 items",title:"检索",owner:"Sample",entries:[entry(30,"四月记录"),entry(45,"五月记录"),entry(0,"六月记录")]},
+  {o:1,kr:3,goal:"准确率 ≥ 90%",title:"准确率",entries:[null,entry(70,"历史值"),null]}
+]}],english:{"检索":"Search","准确率":"Accuracy"} };
+
+it("uses a single archive view for old monthly and meeting links, including when no report exists", () => {
+  for (const query of ["", "tab=monthly&month=5&meeting=1","tab=plan"]) {
+    const html = board("2026-q2",query,example,teams);
+    expect(html).toContain("最终完成度");
+    expect(html).toContain("实际成果");
+    expect(html).toContain("六月记录");
+    expect(html).toContain("0%");
+    expect(html).not.toMatch(/四月记录|历史值|70%|会议模式|月度进展|月度记录|季末均值|tab=monthly/);
+  }
+  const other = board("2026-q2","tab=monthly&scope=Other",null,teams);
+  expect(other).toContain("Read 5 books");
+  expect(other).not.toMatch(/独立月报|月报仅覆盖|月度进展|0%|六月记录/);
 });
 
-it.each(["zh","en"])("renders bilingual Master rows with a compact original in %s", lang => {
-  const teams = [{ name: "Test", objectives: [
-    { title: "O1: Improve search", summary: "改进搜索", results: [
-      { text: "[75%]KR2: Find 3 items", summary: "[75%] 找到 3 项" },
-      { text: "KR3: 准确率 ≥ 90%", summary: "Accuracy ≥ 90%" },
-      { text: "KR4: Pending translation" }
-    ] }
-  ] }];
-  const html = board("2026-q2", "tab=plan&lang=" + lang, {start:4,teams:[]}, teams, "source");
+it("keeps all records and wording inside KR details, without filling a missing final result", () => {
+  const html = board("2026-q2","detail=O1-KR1",example,teams);
+  expect(html).toContain("月度记录");
+  expect(html).toContain("四月记录");
+  expect(html).toContain("五月记录");
+  expect(html).toContain("查看原文");
+  expect(html).toContain("Find 3 items");
+  expect(html).not.toContain("历史值");
+  const en = board("2026-q2","detail=O1-KR3&lang=en",example,teams);
+  expect(en).toContain("Monthly records");
+  expect(en).toContain("70%");
+  expect(en).toContain("No record");
+  expect(en).toContain("Accuracy ≥ 90%");
+  expect(en).toContain("View original");
+});
+
+it.each(["zh","en"])("keeps the active Q4 plan's bilingual rows and source wording in %s", lang => {
+  const html = board("2026-q4","group=Example&lang="+lang,null,teams);
+  expect(html).toContain("KR3");
   expect(html).toContain("Pending translation");
-  expect(html).toContain("KR2");
-  expect(html).toContain("KR4");
-  if (lang === "zh") {
-    expect(html).toMatch(/<summary[^>]*>改进搜索/);
-    expect(html).toMatch(/<summary[^>]*>\[75%\] 找到 3 项/);
-    expect(html).toContain("查看原文");
-    expect(html).toContain("[75%] Find 3 items");
-    expect(html).not.toContain("Accuracy ≥ 90%");
-  } else {
-    expect(html).toMatch(/<summary[^>]*>Accuracy ≥ 90%/);
-    expect(html).toContain("View original");
-    expect(html).toContain("准确率 ≥ 90%");
-    expect(html).not.toContain("改进搜索");
-  }
+  expect(html).toContain(lang === "zh" ? "找到 3 项" : "Accuracy ≥ 90%");
+  expect(html).toContain(lang === "zh" ? "查看原文" : "View original");
+  expect(html).not.toMatch(/最终完成度|月度记录/);
 });
 
 it.skipIf(!existsSync(".local-preview/history-translations.json"))("covers both languages for every archived objective, result and nonempty criterion", async () => {
@@ -80,42 +94,41 @@ it.skipIf(!existsSync(".local-preview/history-translations.json"))("covers both 
 });
 
 describe.skipIf(!existsSync(".local-preview/history-progress.json"))("archived engineering boards", () => {
-  async function snapshot(period: string) {
-    const {teams,source} = (await readArchive()).find(q => q.period === period)!;
-    const data = (await readPastProgress(period,teams))!;
-    return {data, render: (query:string) => board(period,query,data,teams,source)};
-  }
-
-  it("shows source scores without drawing a disputed gain", async () => {
-    const {data,render} = await snapshot("2026-q2");
-    const team = data.teams.find(t => t.items.some(item => item.entries[2]?.review?.kind === "basis"))!;
-    const [,prior,final] = team.items.find(item => item.entries[2]?.review?.kind === "basis")!.entries;
-    const html = render("tab=monthly&group=" + encodeURIComponent(team.name));
-    expect(html).toContain("评分口径待核");
-    for (const entry of [prior!,final!]) expect(html).toContain(entry.score + "%");
-    expect(html).toContain(`可比 ${comparableChange(team.items,2).count}/${reportSummary(team.items,2).listed}`);
-    expect(html).not.toContain("+" + (final!.score! - prior!.score!));
-    const other = data.teams.find(t => t !== team)!;
-    expect(html.includes(other.objectives[0].title)).toBe(false);
-  });
-
-  it.each(["2026-q1","2025-q4"])("follows the scope back to the correct review notes in %s", async period => {
-    const {data,render} = await snapshot(period);
-    const team = data.teams.find(t => reportSummary(t.items,2).reviews.length)!;
-    const html = render("scope=" + encodeURIComponent(team.name) + "&tab=plan");
-    for (const issue of reportSummary(team.items,2).reviews) expect(html.includes(issue.zh)).toBe(true);
-  });
-
-  it("renders all twelve English reports with English headings and progress", async () => {
-    for (const period of ["2025-q4","2026-q1","2026-q2","2026-q3"]) {
-      const {render} = await snapshot(period);
-      const start = Number(period.at(-1)) * 3 - 2;
-      for (const month of [start,start+1,start+2]) {
-        const html = render("tab=monthly&lang=en&month=" + month);
-        expect(html).toContain("Monthly progress");
-        expect(html).toContain("Actual · ");
-        expect(html.replace(/<[^>]*>/g, "")).not.toMatch(/\p{Script=Han}/u);
+  it("links every available record to the matching Master row and keeps all source flags", async () => {
+    const counts = {rows:0, matched:0, months:0, reference:0, missing:0, score:0, basis:0, owner:0, reported:0};
+    for (const master of await readArchive()) {
+      if (master.period === "2026-q4") continue;
+      const data = (await readPastProgress(master.period, master.teams))!;
+      for (const team of master.teams) {
+        const report = data.teams.find(t => t.name === team.name);
+        const rows = archiveRows(team,report).flatMap(o=>o.rows);
+        expect(rows.filter(r=>r.item)).toHaveLength(report?.items.length ?? 0);
+        counts.rows += rows.length;
+        for (const row of rows) {
+          if (row.item) counts.matched++;
+          counts.months += row.item?.entries.filter(Boolean).length ?? 0;
+          counts[row.status]++;
+        }
+        for (const lang of ["zh","en"]) {
+          const query = new URLSearchParams({scope:team.name,lang,tab:"monthly",meeting:"1"});
+          const html = board(master.period,query.toString(),data,master.teams);
+          expect(html).not.toMatch(/月度进展|会议模式|Monthly progress|Exit meeting|月度记录|Monthly records/);
+          expect(html.match(/aria-haspopup="dialog"/g)?.length).toBe(rows.length);
+          for (const row of rows) {
+            expect(html).not.toMatch(/周报参考|Weekly reference|团队原文|Team document/);
+            if (!row.item?.entries.some(Boolean)) continue;
+            query.set("detail",row.id);
+            const detail = board(master.period,query.toString(),data,master.teams);
+            expect(detail).toContain(lang === "zh" ? "月度记录" : "Monthly records");
+            expect(detail.match(/<section[^>]*data-selected=/g)?.length).toBe(3);
+            expect(detail).not.toMatch(/周报参考|Weekly reference|周报原文|Weekly report|团队原文|Team document/);
+            if (row.final?.reportedScore != null) expect(detail).toContain(lang === "zh" ? "月报分数待核" : "Unverified monthly score");
+            const issue = row.final?.review;
+            if (issue) expect(detail.includes(issue[lang === "zh" ? "zh" : "en"])).toBe(true);
+          }
+        }
       }
     }
+    expect(counts).toEqual({rows:105, matched:105, months:305, reference:0, missing:17, score:1, basis:1, owner:2, reported:84});
   });
 });

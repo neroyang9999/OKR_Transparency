@@ -93,6 +93,7 @@ export function FeedbackWidget() {
       <button
         type="button"
         onClick={() => setOpen(true)}
+          data-feedback-trigger
         className="fixed bottom-5 right-5 z-40 inline-flex h-11 items-center gap-2 rounded-full bg-slate-950 px-4 text-sm font-medium text-white shadow-lg transition hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
       >
         <MessageSquareText className="h-4 w-4" />
