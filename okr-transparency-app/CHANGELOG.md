@@ -4,6 +4,10 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
+## v0.10.1 - 2026-12-20
+
+- Update Next.js, Auth.js, image processing and CSS dependencies for security advisories. Use the same patched gaxios version for the Google API client and authentication library.
+
 ## v0.10.0 - 2026-12-20
 
 - Preserve historical objective scores on text edits. Require an explicit choice for conflicting draft progress and reject outdated editors.
