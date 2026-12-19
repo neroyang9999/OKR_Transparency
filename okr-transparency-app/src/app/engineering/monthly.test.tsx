@@ -20,15 +20,20 @@ const props = {
 };
 
 describe("monthly check-in", () => {
-  it("keeps a single Q4 summary, two boards and short notes, without repeating the footer", () => {
+  it("shows owners and monthly notes in one table, retaining both boards for meetings", () => {
     const groups = [...q4.groups, {id:"O2",cn:"B",en:"B",rows:[]},
       {id:"O3",cn:"C",en:"C",rows:[{...kr,id:"third"}]}];
     const html = renderToStaticMarkup(<Monthly {...props} groups={groups} month={11} english={false} mine={false} editing={null}/>);
     expect(html).toContain("整体完成度");
     expect(html).toContain("查看计算口径");
     expect(html).toContain("Testing");
-    expect(html).toContain("EOL 软件与应用");
-    expect(html).toContain("DeteX 与新技术");
+    expect(html).toContain("负责人");
+    expect(html).toContain("Owner B");
+    expect(html).toContain("本月进展");
+    expect(html).not.toContain("EOL 软件与应用");
+    const meeting = renderToStaticMarkup(<Monthly {...props} groups={groups} month={11} english={false} mine={false} meeting editing={null}/>);
+    expect(meeting).toContain("EOL 软件与应用");
+    expect(meeting).toContain("DeteX 与新技术");
     expect(html).not.toMatch(/持平与回退|点击 KR 查看完整记录|公司月报 · 只读/);
   });
 

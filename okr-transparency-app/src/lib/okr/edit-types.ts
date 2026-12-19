@@ -10,6 +10,9 @@ export type EditableKr = {
   target: string;
   actual: string;
   progress: number | null;
+  progressBasis?: { value: number | null };
+  weightEdited?: boolean;
+  progressEdit?: { from: number | null };
   confidence: ConfidenceLevel;
   weight: number;
   risks: string;
@@ -44,6 +47,7 @@ export type OkrDraft = {
   objectives: EditableObjective[];
   /** Explicitly removed objective and KR ids, retained across saves until publication. */
   removedIds?: string[];
+  removalRevisions?: Record<string, string>;
 };
 
 export function draftIds(draft: OkrDraft) {
@@ -115,7 +119,7 @@ export function recordsToDraft(records: OkrRecord[], team: string, periodId: str
           actual: kr.actual,
           progress: kr.score === null ? null : toPercent(kr.score),
           confidence: kr.confidence,
-          weight: distributeWeight(children.length, krIndex),
+          weight: kr.kr_weight ?? distributeWeight(children.length, krIndex),
           risks: kr.risks,
           risksLocalized: kr.localized?.risks,
           decisionsNeeded: kr.decisions_needed,
@@ -152,6 +156,7 @@ export function filterDraftByOwner(
   const owner = fallbackOwner.trim() || ownerAliases[0] || draft.team;
   return normalizeDraft({
     ...draft,
+    removalRevisions: {},
     removedIds: [],
     objectives: draft.objectives.filter((objective) => {
       // A team is identified by scope, not by the name of its current lead.
@@ -221,13 +226,74 @@ export function mergeDraftByOwner(
   };
 }
 
-export function draftToRecords(draft: OkrDraft, teamOwner = draft.team, forceOwner = true): OkrRecord[] {
+/** Only the progress input can change an existing KR's check-in fields in the goal editor.
+ * Reconcile against the exact snapshot being displayed or committed, including after a retry. */
+export function reconcileDraftProgress(draft: OkrDraft, records: OkrRecord[]) {
+  const byId = new Map(records.filter(row => row.team === draft.team && row.kr).map(row => [row.okr_id, row]));
+  const differences: Record<string, number | null> = {};
+  const conflicts: string[] = [];
+  const unresolved: string[] = [];
+  const objectives = draft.objectives.map(objective => {
+    const keyResults = objective.keyResults.map(kr => {
+      const live = byId.get(kr.id);
+      // Never copy check-in data across owner scopes, even if a malformed draft reuses an ID.
+      if (!live || (live.objective_scope ?? "team") !== (objective.objectiveScope ?? "team") ||
+          (live.objective_scope === "member" && normalizeEmail(live.owner_email) !== normalizeEmail(objective.ownerEmail))) {
+        const fresh = {...kr};
+        delete fresh.progressEdit;
+        return fresh;
+      }
+      const current = live.score === null ? null : Number((live.score * 100).toFixed(8));
+      const changed = kr.progressEdit && kr.progressEdit.from !== kr.progress && current !== kr.progress;
+      const conflict = changed && kr.progressEdit?.from !== current;
+      if (conflict) conflicts.push(kr.id);
+      const needsChoice = conflict || (objective.status === "draft" && !kr.progressBasis && !kr.progressEdit && kr.progress !== current);
+      if (needsChoice) unresolved.push(kr.id);
+      const progress = changed && !conflict ? kr.progress : current;
+      if (progress !== kr.progress) differences[kr.id] = kr.progress;
+      const result = {
+        ...kr, progress, actual: live.actual, confidence: live.confidence,
+        risks: live.risks, risksLocalized: live.localized?.risks,
+        decisionsNeeded: live.decisions_needed, decisionsNeededLocalized: live.localized?.decisionsNeeded
+      };
+      if (!changed || conflict) delete result.progressEdit;
+      if (needsChoice) delete result.progressBasis;
+      else result.progressBasis = { value: current };
+      return result;
+    });
+    const updated = { ...objective, keyResults };
+    return { ...updated, progress: objectiveProgressForPublish(updated, records) };
+  });
+  return {draft:{...draft, objectives}, differences, conflicts, unresolved};
+}
+
+export function changeKrProgress(kr: EditableKr, progress: number | null): EditableKr {
+  const from = kr.progressEdit ? kr.progressEdit.from : kr.progress;
+  const next = {...kr, progress, progressBasis: {value: from}};
+  if (from === progress) delete next.progressEdit;
+  else next.progressEdit = {from};
+  return next;
+}
+
+// Legacy scores may have been calculated with weights absent from the snapshot.
+export function objectiveProgressForPublish(objective: EditableObjective, records: OkrRecord[]) {
+  const parent = records.find(row => !row.kr && row.okr_id === objective.id && row.team === objective.team);
+  const children = records.filter(row => row.kr && row.parent_id === objective.id && row.team === objective.team);
+  if (parent && children.length === objective.keyResults.length && objective.keyResults.every(kr => {
+    const row = children.find(child => child.okr_id === kr.id);
+    if (!row || kr.weightEdited || (row.kr_weight != null && row.kr_weight !== kr.weight)) return false;
+    return kr.progress === (row.score === null ? null : Number((row.score * 100).toFixed(8)));
+  })) return parent.score === null ? null : Number((parent.score * 100).toFixed(8));
+  return calculateObjectiveProgress(objective.keyResults);
+}
+
+export function draftToRecords(draft: OkrDraft, teamOwner = draft.team, forceOwner = true, published: OkrRecord[] = []): OkrRecord[] {
   const today = new Date().toISOString().slice(0, 10);
   const records: OkrRecord[] = [];
   const normalizedDraft = normalizeDraft(draft, teamOwner, forceOwner);
 
   normalizedDraft.objectives.forEach((objective) => {
-    const objectiveProgress = calculateObjectiveProgress(objective.keyResults);
+    const objectiveProgress = objectiveProgressForPublish(objective, published);
     records.push({
       okr_id: objective.id,
       parent_id: "",
@@ -270,6 +336,7 @@ export function draftToRecords(draft: OkrDraft, teamOwner = draft.team, forceOwn
         baseline: kr.baseline,
         target: kr.target,
         actual: kr.actual,
+        kr_weight: kr.weight,
         score: kr.progress === null ? null : kr.progress / 100,
         confidence: kr.confidence,
         dependencies: "",
@@ -425,7 +492,34 @@ function calculateProgress(records: OkrRecord[]) {
   return Math.round((scores.reduce((sum, score) => sum + score, 0) / scores.length) * 100);
 }
 
-export function calculateObjectiveProgress(keyResults: EditableKr[]) {
+export function refreshObjectiveAfterCheckIn(records: OkrRecord[], previous: OkrRecord) {
+  const parentIndex = records.findIndex(row => row.okr_id === previous.parent_id && row.team === previous.team && !row.kr);
+  const parent = records[parentIndex];
+  if (!parent) return;
+  const children = records.filter(row => row.parent_id === parent.okr_id && row.team === parent.team && row.kr);
+  const changed = children.find(row => row.okr_id === previous.okr_id);
+  if (!changed) return;
+
+  const updated = { ...parent };
+  // Legacy multi-KR snapshots lack weights. Never infer them from an unpublished draft.
+  if (changed.score !== previous.score && (children.length === 1 || children.every(row => row.kr_weight !== undefined))) {
+    const progress = calculateObjectiveProgress(children.map(row => ({
+      progress: row.score === null ? null : row.score * 100,
+      weight: row.kr_weight ?? 100
+    })));
+    updated.score = progress === null ? null : progress / 100;
+  }
+  const oldRisks = collectText(children.map(row => row === changed ? previous.risks : row.risks));
+  if (changed.risks !== previous.risks && parent.risks === oldRisks) {
+    updated.risks = collectText(children.map(row => row.risks));
+    if (parent.localized?.risks) {
+      updated.localized = { ...parent.localized, risks: collectLocalizedText(children.map(row => row.localized?.risks)) };
+    }
+  }
+  records[parentIndex] = updated;
+}
+
+export function calculateObjectiveProgress(keyResults: Pick<EditableKr, "progress" | "weight">[]) {
   const scored = keyResults.filter((kr) => kr.progress !== null);
   if (scored.length === 0) return null;
   return normalizePercent(Math.round(scored.reduce((sum, kr) => sum + ((kr.progress ?? 0) * kr.weight) / 100, 0)), 0);

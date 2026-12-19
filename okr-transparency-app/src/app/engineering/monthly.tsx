@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Check, ChevronRight, CircleHelp, Flag, ListFilter, PencilLine, X } from "lucide-react";
+import { CalendarDays, ChartNoAxesColumn, Check, ChevronRight, CircleHelp, Flag, ListFilter, PencilLine, TrendingUp, TriangleAlert, X } from "lucide-react";
 import { monthKey, monthLabel, type Entry, type Group, type Q4Plan, type GoalChange } from "./model";
+import { MemberName } from "../../components/member-name";
 import { useUnsavedWarning } from "./month-editor";
 import { monthRow, meanOf, quarterTime, reviewRows, summarize, type Row } from "./monthly-model";
 import s from "./monthly.module.css";
@@ -181,6 +182,7 @@ export function Monthly({ q4, production = false, english, rawEntries, stale, pl
   const changed = visible.filter(row => row.exception);
   const count = (n: number) => n + (english ? "" : " 项");
   const total = (n: number) => comparable.length ? count(n) : "—";
+  const table = !!q4 && !meeting;
   const first = month === (q4 ? 10 : 1);
   const t = (zh: string, en: string) => english ? en : zh;
   const filters = reviewRows(eligible, elapsed);
@@ -197,10 +199,11 @@ export function Monthly({ q4, production = false, english, rawEntries, stale, pl
 
   function metric(key: Filter, title: string, value: string, caption: string) {
     const available = filters[key].length > 0;
+    const Icon = key === "below" ? CalendarDays : key === "due" ? PencilLine : TriangleAlert;
     const selected = key === filter && available;
     return <button type="button" className={s.metric} aria-pressed={selected} disabled={!!editing || !available}
       onClick={() => setFilter(selected ? null : key)}>
-      <span>{title}{available && (selected ? <X size={14}/> : <ListFilter size={14}/>)}</span>
+      <span>{table && <Icon size={16} aria-hidden/>}{title}{available && (selected ? <X size={14}/> : <ListFilter size={14}/>)}</span>
       <strong>{value}</strong>
       <small>{selected ? t("取消筛选","Clear filter") : caption}</small>
     </button>;
@@ -217,12 +220,12 @@ export function Monthly({ q4, production = false, english, rawEntries, stale, pl
     const showDue = !published && filters.due.length > 0;
     return <section className={s.metrics} aria-label={t("本月摘要","Monthly summary")}>
       <div className={s.metric}>
-        <span>{mine ? t("我的均值","My average") : published ? t("整体完成度","Completion") : t("已填均值","Filed average")}</span>
+        <span>{table && <ChartNoAxesColumn size={16} aria-hidden/>}{mine ? t("我的均值","My average") : published ? t("整体完成度","Completion") : t("已填均值","Filed average")}</span>
         <strong>{current == null ? pending : pct(current)}</strong>
         <small>{published ? t("共 " + eligible.length + " 项 KR",eligible.length + " KRs") : t("已填 ","Filed ") + filed}</small>
       </div>
       {!first && <div className={s.metric}>
-        <span>{t("较上月","Monthly change")}
+        <span>{table && <TrendingUp size={16} aria-hidden/>}{t("较上月","Monthly change")}
           <button type="button" className={s.explain} aria-label={t("查看计算口径","Calculation details")}>
             <CircleHelp size={14}/>
             <span role="tooltip">
@@ -256,8 +259,11 @@ export function Monthly({ q4, production = false, english, rawEntries, stale, pl
           <button className={s.name} title={owner + " · " + kr.goal} onClick={() => onDetail(kr.id)}>
             <span>KR{row.number}</span>{kr.title}{value?.flag && <Flag size={13} aria-label={discuss} />}
           </button>
-          <ProgressTrack current={value?.score} prior={prior?.score} changed={!!row.exception} elapsed={elapsed} />
+          {table ? <span className={s.person}><MemberName href={kr.ownerHref}>{owner}</MemberName></span> : <ProgressTrack current={value?.score} prior={prior?.score} changed={!!row.exception} elapsed={elapsed} />}
           {!first && <span>{pct(row.exception ? null : prior?.score)}</span>}
+          {table && <span className={s.bar} aria-hidden>
+            {value && <i style={{ width: pct(Math.min(value.score, 100)) }}/>}
+          </span>}
           {editable ? (
             <button className={s.edit} onClick={() => onEdit(active ? null : kr.id)} aria-expanded={active}
               aria-label={english ? "Update " + kr.short + " for " + label : "更新" + kr.short + "的" + month + "月进展"} title={english ? "Update " + label : "更新 " + month + " 月进展"}>
@@ -275,7 +281,7 @@ export function Monthly({ q4, production = false, english, rawEntries, stale, pl
             {value.note || <span className={s.missing}>{english ? "No note" : "未填写进展说明"}</span>}
           </button>}
           {!active && !value && q4 && <button className={s.note} onClick={() => onDetail(kr.id)} title={row.reference?.note || kr.goal}>
-            <span className={s.owner}>{owner}</span>
+            {!table && <span className={s.owner}>{owner}</span>}
             {row.handedOff ? <span className={s.changed}>{english ? "Transferred to SA · Replacement pending · No update due" : "已移交 SA · 替代目标待确认，无需填报"}</span>
               : row.reference ? <><span className={s.reference}>{english ? "Source" : "参考"}</span>{row.reference.note}</>
               : <span className={s.missing}>{english ? "No verified December progress yet" : "暂无可核实的 12 月进展"}</span>}
@@ -291,18 +297,24 @@ export function Monthly({ q4, production = false, english, rawEntries, stale, pl
     const reported = rows.filter(row => row.current).length;
     return (
       <section className={s.board}>
-        <div className={s.boardTitle}><h2>{title}</h2><span>{reported < rows.length ? (english ? "Filed " : "已填 ") + reported + "/" + rows.length : rows.length + (english ? " KRs" : " 项 KR")} · {english ? "Avg" : "平均"} <b>{pct(meanOf(rows))}</b></span></div>
-        <div className={s.columns}>
+        {!table && <div className={s.boardTitle}><h2>{title}</h2><span>{reported < rows.length ? (english ? "Filed " : "已填 ") + reported + "/" + rows.length : rows.length + (english ? " KRs" : " 项 KR")} · {english ? "Avg" : "平均"} <b>{pct(meanOf(rows))}</b></span></div>}
+        {table ? <div className={s.columns}>
+          <span>{t("关键结果","Key result")}</span><span>{t("负责人","Owner")}</span>
+          {!first && <span>{previousLabel}</span>}
+          <span className={s.current}>{label} {t("完成度","completion")}</span>
+          {!first && <span>{t("变化 (pp)","Δ (pp)")}</span>}
+          <span>{t("本月进展","Monthly update")}</span>
+        </div> : <div className={s.columns}>
           <span>{english ? "Key results and progress" : "关键结果与本月进展"}</span>
           {q4 ? <span className={s.keys}>
             {!first && <><i className={s.past}/>{t("上月","Prior")}</>}
             <i className={s.rise}/>{first ? t("完成度","Progress") : t("本月新增","Gain")}
           </span> : <span>{english ? "Progress" : first ? "完成度" : "进度对比"}</span>}
           {!first && <span>{previousLabel}</span>}<span>{label}</span>{!first && <span>{english ? "Δ (pp)" : "变化 (pp)"}</span>}
-        </div>
+        </div>}
         {parts.filter(part => part.rows.length).map(({ group, rows: items }) => (
           <div className={s.group} key={group.id}>
-            <h3 title={group.en}><span>{group.id}</span>{group.cn}<b>{pct(meanOf(items))}</b></h3>
+            <h3 title={group.en}><span className={table ? "okr-code" : undefined}>{group.id}</span>{group.cn}<b>{pct(meanOf(items))}</b></h3>
             {items.map(renderRow)}
           </div>
         ))}
@@ -312,7 +324,7 @@ export function Monthly({ q4, production = false, english, rawEntries, stale, pl
   }
 
   return (
-    <div className={[s.report, q4 && s.q4, meeting && s.meeting, first && s.first, mine && s.mine].filter(Boolean).join(" ")}>
+    <div className={[s.report, table && s.table, q4 && s.q4, meeting && s.meeting, first && s.first, mine && s.mine].filter(Boolean).join(" ")}>
       {stale && <div role="alert" className={s.error}>{english ? "Refresh failed. Showing the last available data." : "刷新失败，当前显示上次读取的数据。"}</div>}
       {planTeam && planTeam !== "Engineering" && <p className={s.scope}>{english
         ? "Monthly reports and meetings cover all Engineering teams. The " + planTeam + " filter is off."
@@ -349,8 +361,8 @@ export function Monthly({ q4, production = false, english, rawEntries, stale, pl
         {filter === "watch" ? t("需关注","For review") : filter === "below" ? t("低于季度时间进度，仅供对照","Below elapsed time · for reference") : t("待填报","Due")} · {count(matched.length)}
         <button type="button" disabled={!!editing} onClick={() => setFilter(null)}>{t("清除筛选","Clear filter")} <X size={13}/></button>
       </div>}
-      <div className={s.boards} data-single={single}>
-        {mine ? board(person + (english ? " · My KRs" : " · 我的 KR"), filtered) : <>
+      <div className={s.boards} data-single={table || single}>
+        {table ? board("", filtered) : mine ? board(person + (english ? " · My KRs" : " · 我的 KR"), filtered) : <>
           {hasRows(left) && board(q4 ? (english ? "EOL software & applications" : "EOL 软件与应用") : (english ? "Quality & DeteX" : "产品质量与 DeteX"), left)}
           {hasRows(right) && board(q4 ? (english ? "DeteX & new technology" : "DeteX 与新技术") : (english ? "EOL margin, technology & IP" : "EOL 毛利、新技术与知识产权"), right)}
         </>}

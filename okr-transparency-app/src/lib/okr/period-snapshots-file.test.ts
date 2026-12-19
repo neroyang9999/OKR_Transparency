@@ -3,6 +3,7 @@ import path from "path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readAdminConfig } from "../admin/config";
 import { publishDraft, readDraft, updatePublishedRecordProgress, writeOwnerScopedDraft } from "./drafts";
+import { writeSnapshotVersion } from "./snapshot-versions";
 import { readOkrSnapshotState } from "./store";
 import type { OkrRecord } from "./types";
 
@@ -110,6 +111,28 @@ describe("the local period snapshot file under concurrent requests", () => {
     disk.files.set(periodFile,"{}");
     await expect(publishDraft("Software","2026-q4","Owner",scope)).rejects.toThrow(/Invalid period/);
     expect(disk.files.get(periodFile)).toBe("{}");
+  });
+
+  it("leaves the team and pending draft intact when the recovery point fails", async () => {
+    const draft = await readDraft("Software","2026-q4");
+    draft.objectives[0].title = "New title";
+    await writeOwnerScopedDraft(draft,scope);
+    const before = JSON.parse(disk.files.get(periodFile)!);
+    vi.mocked(writeSnapshotVersion).mockRejectedValueOnce(new Error("versions unavailable"));
+    await expect(publishDraft("Software","2026-q4","Owner",scope)).rejects.toThrow("versions unavailable");
+    expect(JSON.parse(disk.files.get(periodFile)!)).toEqual(before);
+    expect((await readDraft("Software","2026-q4")).objectives[0].status).toBe("draft");
+  });
+
+  it("restores the local snapshot when the weekly note cannot be written", async () => {
+    const before = JSON.parse(disk.files.get(periodFile)!);
+    const note = {team:"Software",periodId:"2026-q4",objectiveId:"SW-KR1",weekStart:"2026-11-02",summary:"done",
+      updatedAt:"2026-11-04",updatedBy:"Owner",status:"Green" as const,actual:"",progress:90,risks:"",nextSteps:"",evidenceUrl:""};
+    const write = vi.mocked(fs.writeFile).getMockImplementation()!;
+    vi.mocked(fs.writeFile).mockImplementationOnce(write).mockRejectedValueOnce(new Error("disk full"));
+    await expect(updatePublishedRecordProgress({periodId:note.periodId, team:note.team, recordId:note.objectiveId,
+      progress:90,actor:"Owner",note})).rejects.toThrow("disk full");
+    expect(JSON.parse(disk.files.get(periodFile)!)).toEqual(before);
   });
 
   it("keeps every check-in and stays valid JSON", async () => {

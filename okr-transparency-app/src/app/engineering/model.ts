@@ -6,6 +6,7 @@ export type Kr = {
   title: string;
   short: string;
   owner: string;
+  ownerHref?: string;
   goal: string;
   original: string;
   note?: string;

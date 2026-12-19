@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { AlertTriangle, CalendarDays, Check, ChevronDown, FileText, Save, X } from "lucide-react";
 import Link from "next/link";
 import type { Lang } from "@/lib/i18n";
@@ -19,6 +20,7 @@ type ProgressNoteCardProps = {
   fullHistoryHref: string;
   lang: Lang;
   currentActual?: string;
+  currentRisks?: string;
   currentProgress?: number | null;
   currentEvidenceUrl?: string;
   syncPublishedState?: boolean;
@@ -38,11 +40,13 @@ export function ProgressNoteCard({
   fullHistoryHref,
   lang,
   currentActual = "",
+  currentRisks = "",
   currentProgress = null,
   currentEvidenceUrl = "",
   syncPublishedState = false,
   readOnlyNote
 }: ProgressNoteCardProps) {
+  const router = useRouter();
   const copy = lang === "en" ? en : zh;
   const [open, setOpen] = useState(false);
   const [notes, setNotes] = useState(() => sortNotes(progressNotes));
@@ -50,24 +54,28 @@ export function ProgressNoteCard({
   const currentNote = notes.find((note) => note.weekStart === currentWeekStart);
   const latestNote = notes[0];
   const recentNotes = notes.slice(0, recentHistoryLimit);
+  // The published KR can be newer than this week's note.
+  const [published, setPublished] = useState({
+    actual: currentActual, progress: currentProgress, status: defaultStatus, risks: currentRisks
+  });
   const [draftSummary, setDraftSummary] = useState(currentNote?.summary ?? "");
-  const [draftStatus, setDraftStatus] = useState<ConfidenceLevel>(currentNote?.status ?? defaultStatus);
-  const [draftRisks, setDraftRisks] = useState(currentNote?.risks ?? "");
+  const [draftStatus, setDraftStatus] = useState<ConfidenceLevel>(syncPublishedState ? published.status : currentNote?.status ?? defaultStatus);
+  const [draftRisks, setDraftRisks] = useState(syncPublishedState ? published.risks : currentNote?.risks ?? currentRisks);
   const [draftNextSteps, setDraftNextSteps] = useState(currentNote?.nextSteps ?? "");
-  const [draftActual, setDraftActual] = useState(currentNote?.actual ?? currentActual);
-  const [draftProgress, setDraftProgress] = useState<number | null>(currentNote?.progress ?? currentProgress);
+  const [draftActual, setDraftActual] = useState(syncPublishedState ? published.actual : currentNote?.actual ?? currentActual);
+  const [draftProgress, setDraftProgress] = useState<number | null>(syncPublishedState ? published.progress : currentNote?.progress ?? currentProgress);
   const [draftEvidenceUrl, setDraftEvidenceUrl] = useState(currentNote?.evidenceUrl ?? currentEvidenceUrl);
-  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error" | "conflict">("idle");
   const displayNote = latestNote?.summary || fallbackNote;
 
   function resetDraft() {
     const nextCurrentNote = notes.find((note) => note.weekStart === currentWeekStart);
     setDraftSummary(nextCurrentNote?.summary ?? "");
-    setDraftStatus(nextCurrentNote?.status ?? defaultStatus);
-    setDraftRisks(nextCurrentNote?.risks ?? "");
+    setDraftStatus(syncPublishedState ? published.status : nextCurrentNote?.status ?? defaultStatus);
+    setDraftRisks(syncPublishedState ? published.risks : nextCurrentNote?.risks ?? currentRisks);
     setDraftNextSteps(nextCurrentNote?.nextSteps ?? "");
-    setDraftActual(nextCurrentNote?.actual ?? currentActual);
-    setDraftProgress(nextCurrentNote?.progress ?? currentProgress);
+    setDraftActual(syncPublishedState ? published.actual : nextCurrentNote?.actual ?? currentActual);
+    setDraftProgress(syncPublishedState ? published.progress : nextCurrentNote?.progress ?? currentProgress);
     setDraftEvidenceUrl(nextCurrentNote?.evidenceUrl ?? currentEvidenceUrl);
     setSaveState("idle");
   }
@@ -78,6 +86,8 @@ export function ProgressNoteCard({
       return;
     }
 
+    const clearRisks = syncPublishedState && !!published.risks.trim() && !draftRisks.trim();
+    if (clearRisks && !window.confirm(copy.confirmClear)) return;
     setSaveState("saving");
     const response = await fetch("/api/progress-notes", {
       method: "PUT",
@@ -89,16 +99,21 @@ export function ProgressNoteCard({
         periodId,
         objectiveId,
         weekStart: currentWeekStart,
+        previousNoteAt: currentNote?.updatedAt ?? null,
         summary: draftSummary,
         status: draftStatus,
         risks: draftRisks,
         nextSteps: draftNextSteps,
-        ...(syncPublishedState ? { actual: draftActual, progress: draftProgress, evidenceUrl: draftEvidenceUrl } : {})
+        ...(syncPublishedState ? {
+          actual: draftActual, progress: draftProgress, evidenceUrl: draftEvidenceUrl,
+          previous: {actual:published.actual, progress:published.progress, status:published.status},
+          previousRisks: published.risks, clearRisks
+        } : {})
       })
-    });
+    }).catch(() => null);
 
-    if (!response.ok) {
-      setSaveState("error");
+    if (!response?.ok) {
+      setSaveState(response?.status === 409 ? "conflict" : "error");
       return;
     }
 
@@ -107,6 +122,11 @@ export function ProgressNoteCard({
       body.note,
       ...current.filter((note) => note.weekStart !== body.note.weekStart)
     ]));
+    if (syncPublishedState) {
+      const {actual, progress, status, risks} = body.note;
+      setPublished({actual, progress, status, risks});
+      router.refresh();
+    }
     setSaveState("saved");
     setOpen(false);
   }
@@ -271,12 +291,13 @@ export function ProgressNoteCard({
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
             <div className={cn(
               "text-xs",
-              saveState === "error" ? "text-rose-600" : "text-slate-400"
+              saveState === "error" || saveState === "conflict" ? "text-rose-600" : "text-slate-400"
             )}>
               {saveState === "idle" && `${copy.currentWeek}: ${currentWeekStart}`}
               {saveState === "saving" && copy.saving}
               {saveState === "saved" && copy.saved}
               {saveState === "error" && copy.saveError}
+              {saveState === "conflict" && copy.conflict}
             </div>
             <div className="flex items-center gap-2">
               <button
@@ -402,7 +423,9 @@ const zh = {
   cancel: "取消",
   saving: "保存中...",
   saved: "已保存",
-  saveError: "请填写本周进展；Yellow/Red 还需要风险或下一步。",
+  confirmClear: "确认清空这条 KR 当前的风险说明？",
+  conflict: "进度或风险已更新，请复制填写内容后刷新核对。",
+  saveError: "未能确认保存结果，请刷新核对。需关注或有风险时请填写风险或下一步。",
   defaultLead: "Lead"
 };
 
@@ -426,6 +449,8 @@ const en: typeof zh = {
   cancel: "Cancel",
   saving: "Saving...",
   saved: "Saved",
-  saveError: "Add a weekly update; Yellow/Red also requires a risk or next step.",
+  confirmClear: "Clear the current risk on this KR?",
+  conflict: "This KR changed. Copy your edits and reload before saving.",
+  saveError: "Save not confirmed. Refresh to verify. Yellow/Red also requires a risk or next step.",
   defaultLead: "Lead"
 };

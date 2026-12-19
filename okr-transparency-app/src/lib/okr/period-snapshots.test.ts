@@ -2,10 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readAdminConfig } from "../admin/config";
 import { writeAppLog } from "../app-log";
 import { documentIdFromParts } from "../storage/document-ids";
-import { readFirestoreDocument, readFirestoreDocumentWithMetadata, writeFirestoreDocument } from "../storage/firestore";
-import { publishDraft, readDraft, readPeriodRecords, updatePublishedRecordProgress, writeOwnerScopedDraft } from "./drafts";
-import { recordsToDraft, filterDraftByOwner } from "./edit-types";
-import { writeSnapshotVersion } from "./snapshot-versions";
+import { commitFirestoreDocuments, readFirestoreDocument, readFirestoreDocumentWithMetadata, writeFirestoreDocument } from "../storage/firestore";
+import { rollbackRevision, rollbackTeamVersion, publishDraft, readDraft, readStoredDraft, readPeriodRecords, updatePublishedRecordProgress, writeOwnerScopedDraft } from "./drafts";
+import { reconcileDraftProgress, changeKrProgress, draftToRecords, recordsToDraft, filterDraftByOwner } from "./edit-types";
+import { readSnapshotVersion, writeSnapshotVersion } from "./snapshot-versions";
 import { readOkrSnapshotState, SnapshotConflictError, writeOkrSnapshot } from "./store";
 import type { OkrRecord } from "./types";
 
@@ -27,6 +27,7 @@ const firestore = vi.hoisted(() => {
 vi.mock("../storage/mode", () => ({ isFirestoreStorageEnabled: () => true }));
 vi.mock("../storage/firestore", () => ({
   FirestorePreconditionError: firestore.PreconditionError,
+  commitFirestoreDocuments:vi.fn(),
   readFirestoreDocument: vi.fn(),
   readFirestoreDocumentWithMetadata: vi.fn(),
   writeFirestoreDocument: vi.fn(),
@@ -98,7 +99,16 @@ const q3Records = [
   record("HW-KR1", "HW-O1", "Build the board", "Hardware")
 ];
 
+async function applyBatch(writes: Parameters<typeof commitFirestoreDocuments>[0]) {
+  for (const {path,currentDocument} of writes) {
+    const previous = firestore.docs.get(path);
+    if (currentDocument?.exists === false && previous) throw new firestore.PreconditionError();
+    if (currentDocument?.updateTime && currentDocument.updateTime !== previous?.updateTime) throw new firestore.PreconditionError();
+  }
+  writes.forEach(write => firestore.put(write.path,write.value));
+}
 beforeEach(() => {
+  vi.mocked(commitFirestoreDocuments).mockImplementation(applyBatch);
   vi.clearAllMocks();
   firestore.docs.clear();
   vi.mocked(readAdminConfig).mockResolvedValue(configWithDefault("2026-q3") as never);
@@ -119,6 +129,17 @@ beforeEach(() => {
   vi.mocked(writeOkrSnapshot).mockResolvedValue(undefined as never);
   vi.mocked(writeSnapshotVersion).mockResolvedValue({} as never);
   firestore.put(periodPath("2026-q3"), { periodId: "2026-q3", updatedAt: "2026-09-30T00:00:00.000Z", records: q3Records });
+});
+
+it("reads pending drafts without reloading config or seeding every missing team from the same snapshot", async () => {
+  const config = configWithDefault("2026-q3");
+  firestore.put(draftPath("2026-q3", "Software"), recordsToDraft(q3Records, "Software", "2026-q3"));
+  const drafts = await Promise.all(config.teams.map(team => readStoredDraft(team.name, "2026-q3", config as never)));
+  expect(drafts[0]?.team).toBe("Software");
+  expect(drafts[1]).toBeNull();
+  expect(readFirestoreDocument).toHaveBeenCalledTimes(2);
+  expect(readAdminConfig).not.toHaveBeenCalled();
+  expect(readFirestoreDocumentWithMetadata).not.toHaveBeenCalled();
 });
 
 describe("scoped drafts retain every unremoved objective and KR", () => {
@@ -199,6 +220,85 @@ describe("scoped drafts retain every unremoved objective and KR", () => {
     expect(rows.filter(r=>r.okr_id.startsWith("D"))).toHaveLength(4);
   });
 
+  it("refuses deleting a KR after a new check-in, even after reopening", async () => {
+    seed();
+    const draft = await visible();
+    draft.removedIds = [draft.objectives[0].keyResults.pop()!.id];
+    draft.objectives[0].keyResults.forEach(kr => kr.weight = 50);
+    await writeOwnerScopedDraft(draft,scope);
+    await updatePublishedRecordProgress({team, periodId:period, recordId:"A-KR3",progress:90,actor:"Owner"});
+    await writeOwnerScopedDraft(await visible(),scope);
+    await expect(publishDraft(team,period,scope.owner,scope)).rejects.toThrow(/删除/);
+    expect(storedPeriod(period)!.records.find(row => row.okr_id === "A-KR3")?.score).toBe(.9);
+  });
+
+  it("aborts the snapshot, draft and restore point together if a publish fails", async () => {
+    seed();
+    const edited = await visible();
+    edited.objectives[0].title = "Proposed";
+    await writeOwnerScopedDraft(edited,scope);
+    const before = structuredClone(firestore.docs);
+    vi.mocked(commitFirestoreDocuments).mockRejectedValueOnce(new Error("version unavailable"));
+    await expect(publishDraft(team,period,scope.owner,scope)).rejects.toThrow("version unavailable");
+    expect(firestore.docs).toEqual(before);
+    const [batch] = vi.mocked(commitFirestoreDocuments).mock.calls[0];
+    expect(batch.map(w => w.path.split("/")[0])).toEqual(["okrPeriodSnapshots","okrSnapshotVersions","okrDrafts"]);
+    expect(batch[2].currentDocument?.updateTime).toBeTruthy();
+  });
+
+  it("restores only team goals, refreshes the editor and saves an undo point", async () => {
+    seed();
+    const original = await readPeriodRecords(period) ?? [];
+    const revision = rollbackRevision(original.filter(row => row.team === team && row.objective_scope === "team"));
+    const records = original.map(r => r.okr_id === "D-KR1" ? {...r,score:0.05} : {...r, objective:"Restored"});
+    vi.mocked(readSnapshotVersion).mockResolvedValue({id:"version",team,periodId:period,actor:"Tester",createdAt:"",records});
+    await expect(rollbackTeamVersion("version","stale","Admin")).rejects.toThrow(/预览/);
+    await rollbackTeamVersion("version",revision,"Admin");
+    expect(storedPeriod(period)!.records.find(r => r.okr_id === "D-KR1")?.score).toBe(.4);
+    expect((await visible()).objectives[0].title).toBe("Restored");
+    expect([...firestore.docs.keys()].filter(p => p.startsWith("okrSnapshotVersions/"))).toHaveLength(1);
+    await publishDraft(team,period,scope.owner,scope);
+    expect(storedPeriod(period)!.records.find(r => r.okr_id === "A")?.objective).toBe("Restored");
+  });
+
+  it("refuses rollback over an unpublished team draft", async () => {
+    seed();
+    const before = await readPeriodRecords(period) ?? [];
+    const revision = rollbackRevision(before.filter(r => r.team === team && r.objective_scope === "team"));
+    vi.mocked(readSnapshotVersion).mockResolvedValue({id:"version",team,periodId:period,actor:"Tester",createdAt:"",records:before});
+    await writeOwnerScopedDraft(await visible(),scope);
+    await expect(rollbackTeamVersion("version",revision,"Admin")).rejects.toThrow(/草稿/);
+    expect(commitFirestoreDocuments).not.toHaveBeenCalled();
+  });
+
+  it("does not remove a new external alignment added after the draft was saved", async () => {
+    seed();
+    const draft = await visible();
+    draft.removedIds = [draft.objectives[0].keyResults.pop()!.id];
+    draft.objectives[0].keyResults.forEach(kr => kr.weight = 50);
+    await writeOwnerScopedDraft(draft,scope);
+    const records = storedPeriod(period)!.records.map(row => row.okr_id === "HW" ? {...row, aligned_to_id:"A-KR3"} : row);
+    firestore.put(periodPath(period), {periodId:period,records,authoritative:true});
+    const result = await publishDraft(team,period,scope.owner,scope);
+    expect(result.errors.join()).toContain("Hardware");
+    expect(commitFirestoreDocuments).not.toHaveBeenCalled();
+    expect(storedPeriod(period)!.records).toEqual(records);
+  });
+
+  it("rejects a concurrent draft change in the publication batch without altering the period", async () => {
+    seed();
+    const before = structuredClone(storedPeriod(period));
+    vi.mocked(commitFirestoreDocuments).mockImplementationOnce(async writes => {
+      const path = draftPath(period,team);
+      firestore.put(path, { ...await readDraft(team,period), updatedAt:"2027-01-01" });
+      await applyBatch(writes);
+    });
+    await expect(publishDraft(team,period,scope.owner,scope)).rejects.toThrow(/Draft changed/);
+    expect(storedPeriod(period)).toEqual(before);
+    expect((await readDraft(team,period)).updatedAt).toBe("2027-01-01");
+    expect([...firestore.docs.keys()].some(path => path.startsWith("okrSnapshotVersions/"))).toBe(false);
+  });
+
   it("rejects a stale editor after a newer save", async () => {
     seed();
     const stale = await visible();
@@ -234,6 +334,195 @@ describe("scoped drafts retain every unremoved objective and KR", () => {
   });
 });
 
+describe("publication after weekly check-ins", () => {
+  const periodId = "2026-q3";
+  const team = "Software";
+  const scope = { owner: "Owner", aliases: ["Owner"], objectiveScope: "team" as const };
+  const checkIn = {team, periodId, recordId: "SW-KR1", progress: 97, actual: "new", confidence: "Yellow" as const, risks: "live", actor: "Owner"};
+  function seed() {
+    const records = q3Records.map(row => row.kr ? {...row, score:0.88, actual:"old", risks:"old", localized:{risks:{en:"stale"}}} : row);
+    firestore.put(periodPath(periodId), {periodId, records, authoritative:true});
+    const draft = recordsToDraft(records, team, periodId);
+    firestore.put(draftPath(periodId, team),draft);
+    return draft;
+  }
+  const live = () => storedPeriod(periodId)!.records.find(r => r.okr_id === checkIn.recordId)!;
+
+  it("preserves a legacy 58% aggregate on a title-only republish with 53% implied by draft weights", async () => {
+    const draft = seed();
+    const root = draft.objectives[0];
+    const template = root.keyResults[0];
+    root.keyResults = [50,78.8,30].map((progress, i) => ({
+      ...template, id:"SW-KR" + (i + 1), weight:[33.3,33.3,33.4][i], progress
+    }));
+    const records = draftToRecords(draft);
+    records[0].score = 0.58;
+    for (const row of records) delete row.kr_weight;
+    firestore.put(periodPath(periodId), { periodId, records, authoritative:true });
+    root.title = "Renamed";
+    firestore.put(draftPath(periodId, team),draft);
+    await publishDraft(team,periodId,scope.owner,scope);
+    expect(storedPeriod(periodId)!.records[0].score).toBe(0.58);
+    const again = await readDraft(team,periodId);
+    again.objectives[0].keyResults[0] = changeKrProgress(again.objectives[0].keyResults[0],100);
+    await writeOwnerScopedDraft(again, scope);
+    await publishDraft(team,periodId,scope.owner,scope);
+    expect(storedPeriod(periodId)!.records[0].score).toBe(0.70);
+  });
+
+  it("keeps legacy pending edits until the owner explicitly resolves them", async () => {
+    const draft = seed();
+    draft.objectives[0].status = "draft";
+    draft.objectives[0].keyResults[0].progress = 100;
+    firestore.put(draftPath(periodId, team), draft);
+    const opened = reconcileDraftProgress(draft, storedPeriod(periodId)!.records);
+    expect(opened.unresolved).toEqual(["SW-KR1"]);
+    await expect(writeOwnerScopedDraft(opened.draft,scope)).rejects.toThrow(/进度/);
+    await expect(publishDraft(team,periodId,scope.owner,scope)).rejects.toThrow(/进度/);
+    expect((await readDraft(team,periodId)).objectives[0].keyResults[0].progress).toBe(100);
+    const kr = opened.draft.objectives[0].keyResults[0];
+    opened.draft.objectives[0].keyResults[0] = changeKrProgress(kr,100);
+    await writeOwnerScopedDraft(opened.draft,scope);
+    await publishDraft(team,periodId,scope.owner,scope);
+    expect(live().score).toBe(1);
+  });
+
+  it("supports accepting the published value for a zero or blank legacy draft", async () => {
+    const draft = seed();
+    draft.objectives[0].status = "draft";
+    draft.objectives[0].keyResults[0].progress = 0;
+    firestore.put(draftPath(periodId, team),draft);
+    const editor = reconcileDraftProgress(draft, storedPeriod(periodId)!.records);
+    expect(editor.differences["SW-KR1"]).toBe(0);
+    const kr = editor.draft.objectives[0].keyResults[0];
+    editor.draft.objectives[0].keyResults[0] = changeKrProgress(kr, kr.progress);
+    await writeOwnerScopedDraft(editor.draft,scope);
+    await publishDraft(team,periodId,scope.owner,scope);
+    expect(live().score).toBe(.88);
+  });
+
+  it("updates single-KR progress and derived risk immediately, including explicit clears", async () => {
+    const records = q3Records.map(row => ({ ...row, risks: "old" }));
+    firestore.put(periodPath(periodId), { periodId, records, authoritative: true });
+    await updatePublishedRecordProgress(checkIn);
+    const parent = () => storedPeriod(periodId)!.records.find(row => row.okr_id === "SW-O1");
+    expect(parent()).toMatchObject({ score: 0.97, risks: "live" });
+    await updatePublishedRecordProgress({ ...checkIn, risks: "", progress: null });
+    expect(parent()).toMatchObject({ score: null, risks: "" });
+  });
+
+  it("uses published KR weights without borrowing unpublished draft edits", async () => {
+    const draft = seed();
+    const [first] = draft.objectives[0].keyResults;
+    first.weight = 80;
+    draft.objectives[0].keyResults.push({ ...first, id: "SW-KR2", weight: 20, progress: 50 });
+    const records = draftToRecords(draft);
+    firestore.put(periodPath(periodId), { periodId, records, authoritative: true });
+    await updatePublishedRecordProgress({ ...checkIn, progress: 100 });
+    const updated = storedPeriod(periodId)!.records;
+    expect(updated.find(row => row.okr_id === "SW-O1")?.score).toBe(0.9);
+    expect(recordsToDraft(updated, team, periodId).objectives[0].keyResults.map(kr => kr.weight)).toEqual([80, 20]);
+  });
+
+  it("does not invent weights or overwrite independent risks on legacy objectives", async () => {
+    const records = [...q3Records, record("SW-KR2", "SW-O1", "Other")];
+    records[0] = { ...records[0], risks: "independent" };
+    firestore.put(periodPath(periodId), { periodId, records, authoritative: true });
+    await updatePublishedRecordProgress(checkIn);
+    expect(storedPeriod(periodId)!.records[0]).toMatchObject({ score: 0.4, risks: "independent" });
+  });
+
+  it("remembers the original progress until the user reverts the change", () => {
+    const kr = seed().objectives[0].keyResults[0];
+    const edited = changeKrProgress(changeKrProgress(kr, null), 0);
+    expect(edited.progressEdit).toEqual({ from: 88 });
+    expect(changeKrProgress(edited, 88).progressEdit).toBeUndefined();
+  });
+
+  it("commits the note and snapshot together or neither when the batch fails", async () => {
+    seed();
+    const note = {team, periodId, objectiveId:"SW-KR1", weekStart:"2026-09-21", updatedAt:"2026-09-25", updatedBy:"Owner",
+      summary:"Weekly", status:"Yellow" as const, risks:"live", nextSteps:"", actual:"new", progress:97,evidenceUrl:""};
+    vi.mocked(commitFirestoreDocuments).mockRejectedValueOnce(new Error("unavailable"));
+    await expect(updatePublishedRecordProgress({...checkIn,note})).rejects.toThrow("unavailable");
+    expect(commitFirestoreDocuments).toHaveBeenCalledWith([
+      expect.objectContaining({path:periodPath(periodId), currentDocument:{updateTime:expect.any(String)}}),
+      expect.objectContaining({path:expect.stringMatching(/^okrSnapshotVersions\//),currentDocument:{exists:false}}),
+      expect.objectContaining({path:expect.stringMatching(/^okrProgressNotes\//), value:note})
+    ]);
+    expect(live().score).toBe(0.88);
+    expect(writeFirestoreDocument).not.toHaveBeenCalled();
+    expect(writeSnapshotVersion).not.toHaveBeenCalled();
+  });
+
+  it("detects competing same-week summaries and leaves the previous note and score intact", async () => {
+    seed();
+    const note = {team, periodId, objectiveId:"SW-KR1", weekStart:"2026-09-21", updatedAt:"2026-09-25T00:00:00.000Z", updatedBy:"Owner",
+      summary:"Original", status:"Yellow" as const, risks:"live", nextSteps:"", actual:"new", progress:97,evidenceUrl:""};
+    await updatePublishedRecordProgress({...checkIn,note,previousNoteAt:null});
+    await expect(updatePublishedRecordProgress({...checkIn, note:{...note,summary:"Lost change"}, previousNoteAt:null})).rejects.toBeInstanceOf(SnapshotConflictError);
+    expect(commitFirestoreDocuments).toHaveBeenCalledTimes(1);
+    const stored = [...firestore.docs].find(([key])=>key.startsWith("okrProgressNotes/"));
+    expect(stored?.[1].value).toMatchObject({summary:"Original"});
+    await updatePublishedRecordProgress({...checkIn,note:{...note,summary:"Reviewed"},previousNoteAt:note.updatedAt});
+    expect(vi.mocked(commitFirestoreDocuments).mock.calls[1][0][2].currentDocument?.updateTime).toBeTruthy();
+  });
+
+  it("rejects an outdated weekly form rather than overwriting new progress", async () => {
+    seed();
+    const expected = live();
+    await updatePublishedRecordProgress(checkIn);
+    await expect(updatePublishedRecordProgress({...checkIn,expected,risks:"",progress:10})).rejects.toBeInstanceOf(SnapshotConflictError);
+    expect(live()).toMatchObject({score:0.97,risks:"live"});
+  });
+
+  it("retains weekly fields when an already open editor changes only the title", async () => {
+    const draft = seed();
+    await updatePublishedRecordProgress(checkIn);
+    draft.objectives[0].title = "Renamed";
+    await writeOwnerScopedDraft(draft, scope);
+    await publishDraft(team,periodId,scope.owner,scope);
+    expect(live()).toMatchObject({objective:"Renamed",score:0.97, actual:"new",confidence:"Yellow",risks:"live"});
+    expect(live().localized?.risks).toBeFalsy();
+    expect(storedPeriod(periodId)!.records.find(r => r.okr_id === "SW-O1")).toMatchObject({score:0.97,risks:"live"});
+    expect((await readDraft(team,periodId)).objectives[0].keyResults[0]).toMatchObject({progress:97,actual:"new",risks:"live"});
+  });
+
+  it("honours a deliberate zero, consumes its edit marker and keeps a later check-in", async () => {
+    const draft = seed();
+    Object.assign(draft.objectives[0].keyResults[0], {progress:0,progressEdit:{from:88}});
+    await writeOwnerScopedDraft(draft,scope);
+    await publishDraft(team,periodId,scope.owner,scope);
+    expect(live().score).toBe(0);
+    expect((await readDraft(team, periodId)).objectives[0].keyResults[0].progressEdit).toBeFalsy();
+    await updatePublishedRecordProgress(checkIn);
+    await publishDraft(team,periodId,scope.owner,scope);
+    expect(live().score).toBe(0.97);
+  });
+
+  it("rejects a competing progress edit and leaves both versions intact", async () => {
+    const draft = seed();
+    Object.assign(draft.objectives[0].keyResults[0], {progress:90,progressEdit:{from:88}});
+    await writeOwnerScopedDraft(draft,scope);
+    await updatePublishedRecordProgress(checkIn);
+    await expect(publishDraft(team,periodId,scope.owner,scope)).rejects.toThrow(/进度/);
+    expect(live().score).toBe(0.97);
+    expect((await readDraft(team,periodId)).objectives[0].keyResults[0].progress).toBe(90);
+  });
+
+  it("rebuilds the merge on a snapshot retry, including explicitly cleared values", async () => {
+    seed();
+    vi.mocked(commitFirestoreDocuments).mockImplementationOnce(async () => {
+      const records = storedPeriod(periodId)!.records.map(row => row.okr_id === checkIn.recordId
+        ? {...row, score:null, actual:"", risks:"",localized:undefined} : row);
+      firestore.put(periodPath(periodId), {periodId, records, authoritative:true});
+      throw new firestore.PreconditionError();
+    });
+    await publishDraft(team,periodId,scope.owner,scope);
+    expect(live()).toMatchObject({score:null, actual:"",risks:""});
+  });
+});
+
 describe("periods are isolated from each other", () => {
   it("starts a new period's draft blank even once it is the default", async () => {
     vi.mocked(readAdminConfig).mockResolvedValue(configWithDefault("2026-q4") as never);
@@ -254,7 +543,7 @@ describe("periods are isolated from each other", () => {
     expect(result.errors).toEqual([]);
     expect(storedPeriod("2026-q4")?.records.map((item) => item.okr_id).sort()).toEqual(["SW-Q4-KR1", "SW-Q4-O1"]);
     expect(storedPeriod("2026-q3")?.records).toHaveLength(q3Records.length);
-    expect(vi.mocked(writeFirestoreDocument).mock.calls.find(([path]) => path === periodPath("2026-q4"))?.[2]).toEqual({ exists: false });
+    expect(vi.mocked(commitFirestoreDocuments).mock.calls[0][0][0].currentDocument).toEqual({ exists: false });
   });
 
   it("keeps updating a period's progress after another period becomes the default", async () => {
@@ -331,6 +620,7 @@ describe("the current snapshot mirror", () => {
 
   it("does not fail a change that already landed when the mirror write fails", async () => {
     vi.mocked(writeOkrSnapshot).mockRejectedValue(new Error("Firestore write failed: 503"));
+    vi.mocked(writeAppLog).mockRejectedValueOnce(new Error("logger unavailable"));
 
     await expect(updatePublishedRecordProgress(input)).resolves.toBeUndefined();
 
@@ -341,19 +631,19 @@ describe("the current snapshot mirror", () => {
 
 describe("progress updates under period snapshot contention", () => {
   const input = { periodId: "2026-q3", team: "Software", recordId: "SW-KR1", progress: 60, actor: "Reviewer" };
-  const periodWrites = () => vi.mocked(writeFirestoreDocument).mock.calls.filter(([path]) => path === periodPath("2026-q3"));
+  const periodWrites = () => vi.mocked(commitFirestoreDocuments).mock.calls.map(([writes]) => writes[0]);
 
   function loseRaces(count: number) {
     let lost = 0;
-    vi.mocked(writeFirestoreDocument).mockImplementation(async (path: string, value: Record<string, unknown>) => {
+    vi.mocked(commitFirestoreDocuments).mockImplementation(async writes => {
+      const path = writes[0].path;
       if (path === periodPath("2026-q3") && lost < count) {
         lost += 1;
         // Another writer lands first, moving the document's update time on.
         firestore.put(path, firestore.docs.get(path)?.value);
         throw new firestore.PreconditionError();
       }
-      firestore.put(path, value);
-      return "" as never;
+      await applyBatch(writes);
     });
   }
 
@@ -362,11 +652,11 @@ describe("progress updates under period snapshot contention", () => {
 
     await expect(updatePublishedRecordProgress(input)).resolves.toBeUndefined();
 
-    const [lost, landed] = periodWrites().map(([, , options]) => options);
+    const [lost, landed] = periodWrites().map(write => write.currentDocument);
     expect(periodWrites()).toHaveLength(2);
     expect(landed).toEqual({ updateTime: expect.any(String) });
     expect(landed).not.toEqual(lost);
-    expect(writeSnapshotVersion).toHaveBeenCalledTimes(1);
+    expect([...firestore.docs.keys()].filter(path => path.startsWith("okrSnapshotVersions/"))).toHaveLength(1);
   });
 
   it("gives up after the retry budget so a permanently contended period still surfaces", async () => {
@@ -378,18 +668,18 @@ describe("progress updates under period snapshot contention", () => {
     expect(writeSnapshotVersion).not.toHaveBeenCalled();
   });
 
-  it("records the restore point only after the period write lands", async () => {
+  it("atomically records a single restore point in the winning attempt", async () => {
     loseRaces(1);
 
     await updatePublishedRecordProgress(input);
 
-    const versionCall = vi.mocked(writeSnapshotVersion).mock.invocationCallOrder[0];
-    const landedWrite = vi.mocked(writeFirestoreDocument).mock.invocationCallOrder[1];
-    expect(versionCall).toBeGreaterThan(landedWrite);
+    const [versions] = [...firestore.docs].filter(([path]) => path.startsWith("okrSnapshotVersions/"));
+    expect(versions[1].value).toMatchObject({team: "Software",records: [expect.anything(),expect.objectContaining({score:0.4})]});
+    expect(writeSnapshotVersion).not.toHaveBeenCalled();
   });
 
   it("does not retry errors that are not write conflicts", async () => {
-    vi.mocked(writeFirestoreDocument).mockRejectedValue(new Error("Firestore write failed: 503"));
+    vi.mocked(commitFirestoreDocuments).mockRejectedValueOnce(new Error("Firestore write failed: 503"));
 
     await expect(updatePublishedRecordProgress(input)).rejects.toThrow("503");
 

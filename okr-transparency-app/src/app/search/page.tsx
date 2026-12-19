@@ -5,6 +5,7 @@ import { getPageAccess } from "@/lib/admin/page-access";
 import { loadPersonNames } from "@/lib/admin/person-names";
 import { readPeriodSnapshot } from "@/lib/okr/drafts";
 import { toOkrTreeResponse } from "@/lib/okr/store";
+import { memberLinks } from "../../lib/okr/member-links";
 import { searchOkrs } from "@/lib/okr/search";
 import { confidenceLevels, okrTypes, type ConfidenceLevel, type OkrType } from "@/lib/okr/types";
 import { normalizeLang, t } from "@/lib/i18n";
@@ -31,6 +32,7 @@ export default async function SearchPage({
   const [snapshot, names] = await Promise.all([readPeriodSnapshot(selectedPeriod), loadPersonNames(pageAccess.adminConfig)]);
   const data = toOkrTreeResponse(snapshot);
   const lang = normalizeLang(params.lang);
+  const memberHref = memberLinks(pageAccess.adminConfig, selectedPeriod, lang);
   const results = searchOkrs(data.records, {
     q: params.q ?? "",
     team: params.team ?? "",
@@ -83,7 +85,7 @@ export default async function SearchPage({
 
       <div className="mb-3 text-sm text-muted-foreground">{results.length} {t(lang, "results")}</div>
       <div className="grid gap-3 xl:grid-cols-2">
-        {results.map((record) => <OkrRecordCard key={record.okr_id} record={record} owner={names.record(record)} period={selectedPeriod} lang={lang} />)}
+        {results.map((record) => <OkrRecordCard key={record.okr_id} record={record} owner={names.record(record)} ownerHref={memberHref(record)} period={selectedPeriod} lang={lang} />)}
       </div>
     </AppShell>
   );

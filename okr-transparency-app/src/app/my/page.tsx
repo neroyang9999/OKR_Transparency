@@ -1,27 +1,35 @@
 import Link from "next/link";
-import { AlertTriangle, ArrowRight, BriefcaseBusiness, CalendarClock, CheckCircle2, ClipboardCheck, GitBranch, PenLine, Target } from "lucide-react";
+import { Fragment } from "react";
+import { ArrowDownUp, ArrowRight, ArrowUpRight, ChartNoAxesColumn, ChevronDown, GitBranch, PenLine } from "lucide-react";
+import s from "./actions.module.css";
+import { MemberRoster } from "./member-roster";
+import { previewObjectives } from "@/lib/okr/member-preview";
+import { teamColor, teamInitials } from "@/lib/team-colors";
 import { AppShell } from "@/components/app-shell";
 import { engineeringLive, englishCopy, previewEnabled } from "@/lib/engineering/preview";
 import { previewSession } from "@/lib/engineering/session";
+import { activePeriod, quarterLabel } from "../engineering/model";
 import { EngineeringActions } from "../engineering/my-actions";
 import { LoginPanel } from "@/components/login-panel";
-import { ConfidenceBadge } from "@/components/okr-status";
 import { Badge } from "@/components/ui/badge";
-import { buildActionCenter, type ActionCenterData, type ActionCenterKr, type AlignmentUpdate, type PendingReview } from "@/lib/action-center";
+import { loadPersonNames } from "@/lib/admin/person-names";
+import { buildActionCenter, teamPublications, type ActionCenterData, type ActionCenterKr, type AlignmentUpdate } from "@/lib/action-center";
 import { canPromptForMyKrs } from "@/lib/action-center-entry";
 import { getPageAccess } from "@/lib/admin/page-access";
 import { getTeamEditPolicy } from "@/lib/admin/permissions";
 import { hrefWithLang, normalizeLang, translateText, type Lang } from "@/lib/i18n";
-import { readDraft, readPeriodRecords } from "@/lib/okr/drafts";
+import { readStoredDraft, readPeriodRecords } from "@/lib/okr/drafts";
 import { isMemberScopedRecord } from "@/lib/okr/owner-scope";
-import { readProgressNotes } from "@/lib/okr/progress-notes";
+import { readProgressNotesInPeriod, type ProgressNote } from "@/lib/okr/progress-notes";
 import { allowsOkrEdits, allowsProgressUpdates, isOpenPeriod, periodsForViewer, periodStageLabel, sortNewestFirst } from "@/lib/period-stages";
-import { okrDetailHref, type Period } from "@/lib/periods";
+import { okrDetailHref, periodHref, type Period } from "@/lib/periods";
 
 /** One open period's slice of the action center. */
 type PeriodSection = {
   period: Period;
   data: ActionCenterData;
+  publications: ReturnType<typeof teamPublications>;
+  progressNotes: ProgressNote[];
   priorityKrs: ActionCenterKr[];
   updateDueIds: Set<string>;
   attentionIds: Set<string>;
@@ -32,7 +40,7 @@ type PeriodSection = {
 export default async function MyActionsPage({
   searchParams
 }: {
-  searchParams: Promise<{ lang?: string; view?: string }>;
+  searchParams: Promise<{ lang?: string; view?: string; filter?: string; sort?: string }>;
 }) {
   const [query, pageAccess] = await Promise.all([searchParams, getPageAccess()]);
   const lang = normalizeLang(query.lang ?? pageAccess.adminConfig.settings.defaultLanguage);
@@ -57,18 +65,23 @@ export default async function MyActionsPage({
   const reviewTeams = adminConfig.teams.filter((team) =>
     team.enabled && getTeamEditPolicy(adminConfig, team.name, access).canPublish
   );
+  const showTeams = reviewTeams.length > 0 && query.filter === "teams";
+  const names = showTeams ? await loadPersonNames(adminConfig) : null;
   // Member editors exclude team objectives, even for the same owner.
   const editorMember = (item: ActionCenterKr) =>
     !isMemberScopedRecord(item.record) && reviewTeams.some(team => team.name === item.record.team)
       ? undefined : access.email;
   const canPromptForKrs = canPromptForMyKrs(adminConfig, access);
-  const progressNotes = adminConfig.settings.allowProgressNotes ? await readProgressNotes() : [];
+  const draftTeams = adminConfig.teams.filter(team =>
+    team.enabled && getTeamEditPolicy(adminConfig, team.name, access).canEdit);
   const sections: PeriodSection[] = await Promise.all(periods.map(async (period) => {
     const okrOpen = allowsOkrEdits(period.status);
-    const [records, drafts] = await Promise.all([
-      readPeriodRecords(period.id),
-      okrOpen ? Promise.all(reviewTeams.map((team) => readDraft(team.name, period.id))) : Promise.resolve([])
+    const [records, saved, progressNotes] = await Promise.all([
+      readPeriodRecords(period.id, adminConfig),
+      okrOpen ? Promise.all(draftTeams.map(team => readStoredDraft(team.name, period.id, adminConfig))) : [],
+      adminConfig.settings.allowProgressNotes ? readProgressNotesInPeriod(period.id, { config: adminConfig }) : []
     ]);
+    const drafts = saved.flatMap(draft => draft ? [draft] : []);
     const data = buildActionCenter({
       config: adminConfig,
       access,
@@ -84,155 +97,257 @@ export default async function MyActionsPage({
     return {
       period,
       data,
+      progressNotes,
+      publications: showTeams ? teamPublications(adminConfig, access, records ?? [], drafts) : [],
       attentionIds,
       updateDueIds,
       priorityKrs: data.ownedKrs.filter((item) => updateDueIds.has(item.record.okr_id) || attentionIds.has(item.record.okr_id)),
-      needsOkrs: okrOpen && canPromptForKrs && data.ownedKrs.length === 0
+      needsOkrs: okrOpen && canPromptForKrs && data.ownedKrs.length === 0 && !data.pendingReviews.some(item => item.ownerEmail)
     };
   }));
 
   const copy = copies[lang];
   const total = (count: (section: PeriodSection) => number) => sections.reduce((sum, section) => sum + count(section), 0);
-  const actionCount = total((section) => section.priorityKrs.length + section.data.pendingReviews.length + (section.needsOkrs ? 1 : 0));
-  const updateDueCount = total((section) => section.data.updateDueKrs.length);
-  const attentionCount = total((section) => section.data.attentionKrs.length);
+  const followUpCount = total(section => section.priorityKrs.length);
+  const ownedCount = total(section => section.data.ownedKrs.length);
   const reviewCount = total((section) => section.data.pendingReviews.length);
   const fillCount = total((section) => section.needsOkrs ? 1 : 0);
   const alignmentUpdates = sections.flatMap((section) => section.data.alignmentUpdates.map((item) => ({ item, period: section.period })));
-  const hasMappedKrs = sections.some((section) => section.data.ownedKrs.length > 0);
+  const english = lang === "en";
+  const colors = new Map(adminConfig.teams.map(team => [team.name, teamColor(team.color)]));
+  const name = access.displayName || access.email;
   const multiplePeriods = sections.length > 1;
+  // A KR can need both an update and a decision. Only count it once in the inbox.
+  const filters = [
+    { id: "followup", label: copy.followUp, count: followUpCount },
+    { id: "review", label: copy.review, count: reviewCount },
+    ...(fillCount ? [{ id: "fill", label: copy.fillBadge, count: fillCount }] : []),
+    ...(ownedCount > followUpCount ? [{ id: "owned", label: copy.myKrs, count: ownedCount }] : []),
+    ...(reviewTeams.length ? [{ id: "teams", label: english ? "Team publishing" : "团队发布情况", count: null }] : [])
+  ];
+  const active = filters.find(filter => filter.id === query.filter) ?? filters[0];
+  const owned = active.id === "owned";
+  const recent = query.sort === "recent";
+  const viewHref = (filter: string, byDate: boolean) => {
+    const params = new URLSearchParams();
+    if (filter !== "followup") params.set("filter", filter);
+    if (byDate) params.set("sort", "recent");
+    return hrefWithLang(`/my?${params}`, lang);
+  };
 
   return (
     <AppShell active="myActions">
-      <section className="overflow-hidden rounded-xl border border-blue-100 bg-gradient-to-br from-white via-white to-blue-50 shadow-subtle">
-        <div className="px-5 py-5 md:px-6">
-        <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-          <div>
-            <div className="flex items-center gap-2 text-sm font-medium text-blue-700">
-              <BriefcaseBusiness className="h-4 w-4" />
-              {copy.eyebrow}
-            </div>
-            <h1 className="mt-2 text-2xl font-semibold text-slate-950">{copy.title}</h1>
-            <p className="mt-2 max-w-3xl text-sm leading-6 text-muted-foreground">{copy.subtitle}</p>
+      <div className={s.desk}>
+        <header className={s.header}>
+          <span className={s.avatar} aria-hidden>{teamInitials(name)}</span>
+          <div className={s.profile}>
+            <h1>{english ? "My actions" : "我的行动"}</h1>
+            <p>{[name, ...access.teams].join(" · ")}</p>
           </div>
-          <div className="flex flex-wrap gap-2">
-            {sections.map(({ period }) => <Badge key={period.id} tone="blue">{periodBadge(period, multiplePeriods, lang)}</Badge>)}
-            {engineeringLive() && (
-              <Link prefetch={false} href={hrefWithLang("/engineering?period=2026-q4&tab=monthly&month=12", lang)}
-                className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-white px-3 py-1.5 text-sm font-medium text-blue-700 hover:bg-blue-50">
-                {lang === "zh" ? "12 月工程进展" : "December progress"}<ArrowRight size={15} />
+          <div className={s.links}>
+            {sections.map(({period}) => <span key={period.id}>
+              {period.shortLabel}
+              <span className={`okr-stage ${period.status === "active" ? "okr-active" : ""}`}>{periodStageLabel(period.status, lang)}</span>
+            </span>)}
+            {(engineeringLive() || previewEnabled()) && (
+              <Link href={hrefWithLang(`/engineering?period=${activePeriod}&tab=monthly&month=12`, lang)}>
+                {english ? "Engineering report" : "工程月报"} · {quarterLabel(activePeriod)}<ArrowUpRight size={15}/>
               </Link>
             )}
-            {previewEnabled() && (
-              <>
-                <Link prefetch={false} href={hrefWithLang("/engineering?period=2026-q4&tab=monthly&month=12", lang)}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-white px-3 py-1.5 text-sm font-medium text-blue-700 hover:bg-blue-50">
-                  {lang === "zh" ? "12 月工程填报" : "December check-in"}<ArrowRight size={15} />
-                </Link>
-                <Link prefetch={false} href={hrefWithLang("/my?view=engineering", lang)}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-white px-3 py-1.5 text-sm font-medium text-blue-700 hover:bg-blue-50">
-                  {lang === "zh" ? "2027 Q1 模拟填报" : "2027 Q1 rehearsal"}<ArrowRight size={15} />
-                </Link>
-              </>
-            )}
           </div>
-        </div>
-
-        <div className="mt-5 flex flex-col gap-4 rounded-lg border border-slate-200/80 bg-white/90 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex min-w-0 items-start gap-3">
-            <div className={`mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-full ${actionCount > 0 ? "bg-amber-50 text-amber-700" : "bg-emerald-50 text-emerald-700"}`}>
-              {actionCount > 0 ? <CalendarClock className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}
-            </div>
-            <div>
-              <div className="font-semibold text-slate-950">
-                {actionCount > 0 ? copy.actionHeadline(actionCount) : copy.clearHeadline}
-              </div>
-              <p className="mt-1 text-sm leading-5 text-muted-foreground">
-                {actionCount > 0
-                  ? copy.actionSummary(updateDueCount, attentionCount, reviewCount, fillCount)
-                  : hasMappedKrs ? copy.clearSummary : copy.noOwnedSummary}
-              </p>
-            </div>
-          </div>
-          {actionCount > 0 && (
-            <a href="#todo" className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-md bg-slate-950 px-4 text-sm font-medium text-white hover:bg-slate-800">
-              {copy.viewTodo}<ArrowRight className="h-4 w-4" />
-            </a>
-          )}
-        </div>
-        </div>
-      </section>
-
-      <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <SummaryTile icon={CalendarClock} label={copy.stale} value={updateDueCount} tone={updateDueCount > 0 ? "amber" : "slate"} />
-        <SummaryTile icon={AlertTriangle} label={copy.attention} value={attentionCount} tone={attentionCount > 0 ? "rose" : "slate"} />
-        <SummaryTile icon={GitBranch} label={copy.alignedWithMe} value={alignmentUpdates.length} />
-        <SummaryTile icon={ClipboardCheck} label={copy.review} value={reviewCount} tone={reviewCount > 0 ? "blue" : "slate"} />
-      </div>
-
-      <div className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1.3fr)_minmax(320px,0.7fr)]">
-        <section id="todo" className="scroll-mt-24 rounded-lg border border-border bg-white shadow-subtle">
-          <SectionHeader title={copy.todo} description={copy.todoDescription} count={actionCount} />
-          {actionCount === 0 ? <EmptyState text={copy.noTodo} /> : (
-            <div className="divide-y divide-border">
-              {sections.map((section) => {
-                const itemCount = section.priorityKrs.length + section.data.pendingReviews.length + (section.needsOkrs ? 1 : 0);
-                if (itemCount === 0) return null;
-                return (
-                  <div key={section.period.id} className="divide-y divide-border">
-                    {multiplePeriods && <PeriodGroupHeader period={section.period} lang={lang} />}
-                    {section.needsOkrs && <FillOkrsRow period={section.period} lang={lang} />}
-                    {section.priorityKrs.map((item) => (
-                      <KrActionRow
-                        key={item.record.okr_id}
-                        item={item}
-                        accessEmail={editorMember(item)}
-                        period={section.period}
-                        lang={lang}
-                        emphasizeUpdate={section.updateDueIds.has(item.record.okr_id)}
-                        showUpdateDue={section.updateDueIds.has(item.record.okr_id)}
-                        showContext={section.attentionIds.has(item.record.okr_id)}
-                      />
-                    ))}
-                    {section.data.pendingReviews.map((review) => (
-                      <ReviewActionRow key={review.team} review={review} periodId={section.period.id} lang={lang} />
-                    ))}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-
-        <section className="rounded-lg border border-border bg-white shadow-subtle">
-          <SectionHeader title={copy.alignmentUpdates} description={copy.alignmentDescription} count={alignmentUpdates.length} />
-          {alignmentUpdates.length === 0 ? <EmptyState text={copy.noAlignment} /> : (
-            <div className="divide-y divide-border">
-              {alignmentUpdates.map(({ item, period }) => (
-                <AlignmentRow key={`${period.id}:${item.source.okr_id}`} item={item} period={period} showPeriod={multiplePeriods} lang={lang} />
+        </header>
+        <details className={s.more}>
+          <summary>{english ? "Overview & alignment" : "概览与对齐"}<ChevronDown size={15}/></summary>
+          <aside className={s.sidebar}>
+            {sections.map(({period, data}) => <QuarterOverview key={period.id} period={period} items={data.ownedKrs} lang={lang}/>)}
+            <section className={s.panel}>
+              <h2><GitBranch size={18}/>{copy.alignmentUpdates}<small>{alignmentUpdates.length}</small></h2>
+              {alignmentUpdates.length === 0 ? <EmptyState text={copy.noAlignment} /> : (
+                <div className="divide-y divide-border">
+                  {alignmentUpdates.map(({ item, period }) => (
+                    <AlignmentRow key={`${period.id}:${item.source.okr_id}`} item={item} period={period} color={colors.get(item.source.team)} showPeriod={multiplePeriods} lang={lang}/>
+                  ))}
+                </div>
+              )}
+              {sections.map(({period}) => (
+                <Link key={period.id} className={s.map} href={hrefWithLang("/map?period=" + encodeURIComponent(period.id), lang)}>
+                  {multiplePeriods && period.shortLabel + " · "}{english ? "Open alignment map" : "查看完整对齐视图"}<ArrowRight size={15}/>
+                </Link>
               ))}
-            </div>
-          )}
+            </section>
+          </aside>
+          {previewEnabled() && <Link className={s.map} href={hrefWithLang("/my?view=engineering", lang)}>
+            {english ? "Q1 preview" : "Q1 模拟填报"}<ArrowUpRight size={14}/>
+          </Link>}
+        </details>
+
+        <section className={s.panel} aria-label={english ? "Tasks" : "我的待办"}>
+          <div className={s.toolbar}>
+            <nav className={s.filters} aria-label={english ? "Filter tasks" : "筛选待办"}>
+              {filters.map(({id, label, count}) => (
+                <Link key={id} href={viewHref(id, recent)} prefetch={false} scroll={false}
+                  title={id === "followup" ? (english ? "KRs needing an update, risk follow-up or decision" : "需要更新进展、跟进风险或做决策的 KR") : undefined}
+                  aria-current={active.id === id ? "page" : undefined}>
+                  {label} {count !== null && <span>{count}</span>}
+                </Link>
+              ))}
+            </nav>
+            {!showTeams && <Link className={s.sort} href={viewHref(active.id, !recent)} scroll={false}
+              title={recent ? (english ? "Sort by priority" : "按优先级排序") : (english ? "Sort by last activity" : "按最近活动排序")}>
+              <ArrowDownUp size={15}/>{recent ? copy.lastActivity : english ? "Priority" : "按优先级"}
+            </Link>}
+          </div>
+          {!showTeams && !active.count && <EmptyState text={owned ? copy.noOwnedKrs : active.id === "review" ? copy.noDrafts : copy.noTodo} />}
+          {sections.map(section => {
+            if (showTeams && names) return (
+              <TeamPublicationList key={section.period.id} period={section.period} teams={section.publications}
+                names={names} colors={colors} lang={lang} notes={section.progressNotes}/>
+            );
+            const { period, data, updateDueIds, attentionIds } = section;
+            const tasks = (owned ? data.ownedKrs : active.id === "followup" ? section.priorityKrs : [])
+              .map(item => ({
+                key: "kr-" + item.record.okr_id,
+                date: item.lastActivityAt,
+                priority: attentionIds.has(item.record.okr_id),
+                content: <KrActionRow item={item} period={period} lang={lang} accessEmail={editorMember(item)} recent={recent}
+                  color={colors.get(item.record.team)} checkIn={adminConfig.settings.allowProgressNotes}
+                  showUpdateDue={updateDueIds.has(item.record.okr_id)} showContext={attentionIds.has(item.record.okr_id)}/>
+              }));
+            if (section.needsOkrs && active.id === "fill") tasks.unshift({
+              key: "fill", date: "", priority: false,
+              content: <article className={s.row}>
+                <span className={s.avatar}><PenLine size={18}/></span>
+                <div><h3>{copy.fillTitle(period.shortLabel)}</h3><p>{copy.fillDescription}</p></div>
+                <Link className={s.action} href={hrefWithLang(`/my/setup?period=${encodeURIComponent(period.id)}`, lang)}>{copy.fillAction}</Link>
+              </article>
+            });
+            if (active.id === "review") for (const review of data.pendingReviews) tasks.push({
+              key: JSON.stringify(["review", review.team, review.ownerEmail]), date: review.updatedAt, priority: false,
+              content: <article className={s.row}>
+                <TeamMark name={review.team} color={colors.get(review.team)}/>
+                <div>
+                  <h3>{review.team} · {review.ownerEmail ? (english ? "My OKRs" : "我的个人 OKR") : (english ? "Team OKRs" : "团队 OKR")}<Badge tone="blue">{copy.reviewBadge}</Badge></h3>
+                  <p>{copy.draftObjectives(review.draftObjectiveCount)} · {formatDate(review.updatedAt, lang)}</p>
+                </div>
+                <Link className={s.action} href={periodHref(period.id, review.team, lang, 'edit', review.ownerEmail)}>{copy.reviewAction}</Link>
+              </article>
+            });
+            if (!tasks.length) return null;
+            tasks.sort((a, b) => recent ? b.date.localeCompare(a.date) : Number(b.priority) - Number(a.priority));
+            return <section key={period.id}>
+              {multiplePeriods && <PeriodGroupHeader period={period} lang={lang} />}
+              {tasks.map(task => <Fragment key={task.key}>{task.content}</Fragment>)}
+            </section>;
+          })}
         </section>
       </div>
-
-      <section className="mt-5 rounded-lg border border-border bg-white shadow-subtle">
-        <SectionHeader title={copy.myKrs} description={copy.myKrsDescription} count={total((section) => section.data.ownedKrs.length)} />
-        {!hasMappedKrs ? <EmptyState text={copy.noOwnedKrs} /> : (
-          <div className="divide-y divide-border">
-            {sections.filter((section) => section.data.ownedKrs.length > 0).map((section) => (
-              <div key={section.period.id} className="divide-y divide-border">
-                {multiplePeriods && <PeriodGroupHeader period={section.period} lang={lang} />}
-                {section.data.ownedKrs.map((item) => (
-                  <KrActionRow key={item.record.okr_id} item={item} accessEmail={editorMember(item)} period={section.period} lang={lang} showUpdateDue={section.updateDueIds.has(item.record.okr_id)} />
-                ))}
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
     </AppShell>
   );
+}
+
+function PublicationBadge({ published, hasDraft, english }: {
+  published: boolean; hasDraft: boolean; english: boolean;
+}) {
+  const label = published ? (english ? "Published" : "已发布")
+    : hasDraft ? (english ? "Draft only" : "待发布") : (english ? "Not published" : "未发布");
+  return <span className={s.publicationStatus}>
+    <Badge tone={published ? "green" : hasDraft ? "yellow" : "gray"}>{label}</Badge>
+    {published && hasDraft && <span>{english ? "Draft also saved" : "另有草稿"}</span>}
+  </span>;
+}
+
+function TeamPublicationList({ teams, period, lang, colors, names, notes }: {
+  notes: ProgressNote[];
+  teams: ReturnType<typeof teamPublications>;
+  period: Period;
+  lang: Lang;
+  colors: Map<string, string>;
+  names: Awaited<ReturnType<typeof loadPersonNames>>;
+}) {
+  const english = lang === "en";
+  return <section className={s.publications}>
+    <h2>{period.shortLabel} <small>{english ? "Team OKRs published" : "团队 OKR 已发布"} {teams.filter(team => team.published).length} / {teams.length}</small></h2>
+    <p className="px-5 pb-3 text-xs leading-5 text-slate-500">{english
+      ? "Published personal OKRs / current active members with complete profiles, including leads. Counted once per team, even for past quarters. Drafts alone do not count."
+      : "成员发布率按当前名单统计，含负责人，仅计已启用且资料完整的成员。每人每团队计一次，仅有个人草稿不算已发布。历史季度也使用当前名单。"}</p>
+    {teams.map(({team, published, hasDraft, members, publishedCount, unmatched}) => (
+      <details key={team} open>
+        <summary>
+          <TeamMark name={team} color={colors.get(team)}/>
+          <strong>{team}</strong>
+          <PublicationBadge published={published} hasDraft={hasDraft} english={english}/>
+          <span className={s.memberCount}>{english ? "Members published" : "成员已发布"} <b>{publishedCount} / {members.length}</b></span>
+          <ChevronDown size={16} aria-hidden/>
+        </summary>
+        <div className={s.roster}>
+          <div className={s.rosterHeading}>
+            <span>{english ? "Individual OKRs · Current team roster, including leads" : "个人 OKR · 当前团队成员（含负责人）"}</span>
+            <Link href={hrefWithLang(`/?team=${encodeURIComponent(team)}&period=${encodeURIComponent(period.id)}`, lang)}>
+              {english ? "View team" : "查看团队目标"}<ArrowUpRight size={14}/>
+            </Link>
+          </div>
+          {!members.length && <EmptyState text={english ? "No members assigned." : "暂无团队成员"}/>}
+          <MemberRoster team={team} period={period.shortLabel} english={english}
+            members={members.map(({user, published, hasDraft, personal}) => ({
+              name: names.user(user)[lang], email: user.email, hasDraft,
+              href: periodHref(period.id, team, lang, hasDraft ? "edit" : undefined, user.email),
+              badge: <PublicationBadge published={published} hasDraft={hasDraft} english={english}/>,
+              objectives: previewObjectives(personal, notes, period.id, lang)
+            }))}/>
+        </div>
+        {unmatched.length > 0 && <div className={s.roster}>
+          <div className={s.rosterHeading}>
+            {english ? "Published personal objectives outside the current roster" : "未匹配当前成员的已发布个人目标"} · {unmatched.length}
+            <span>{english ? "Excluded from member counts" : "不计入成员发布率"}</span>
+          </div>
+          {unmatched.map(row => (
+            <Link key={row.okr_id} prefetch={false} href={okrDetailHref(row.okr_id, period.id, lang)}
+              className="flex items-center gap-3 border-t border-slate-100 px-4 py-3 text-sm hover:bg-slate-50">
+              <span className="text-slate-500">{row.owner || (english ? "Unknown" : "归属待核对")}</span>
+              <span className="flex-1 text-blue-700">{translateText(row.objective, lang, row.localized?.objective)}</span>
+              <ArrowRight size={14}/>
+            </Link>
+          ))}
+        </div>}
+      </details>
+    ))}
+  </section>;
+}
+
+function TeamMark({name, color}: {name: string; color?: string}) {
+  return <span className={s.avatar} aria-hidden style={{backgroundColor:color}}>{teamInitials(name)}</span>;
+}
+
+function QuarterOverview({period, items, lang}: {period:Period; items:ActionCenterKr[]; lang:Lang}) {
+  const english = lang === "en";
+  const filled = items.filter(item => item.record.score !== null).length;
+  const coverage = items.length ? Math.round(100 * filled / items.length) : 0;
+  const states = [
+    {value:"Green", label:english ? "On track" : "正常"},
+    {value:"Yellow", label:english ? "Watch" : "需关注"},
+    {value:"Red", label:english ? "At risk" : "有风险"}
+  ];
+  return <section className={s.panel}>
+    <h2><ChartNoAxesColumn size={18}/>{english ? "Quarter overview" : "季度概览"}<span>{period.shortLabel}</span></h2>
+    {items.length === 0 ? <EmptyState text={copies[lang].noOwnedKrs}/> : (
+      <div className={s.overview}>
+        <div>{english ? "KRs with a score" : "KR 填报覆盖率"}</div>
+        <div className={s.coverage}>
+          <strong>{coverage}%</strong>
+          <span>{english ? "Scored" : "已填进度"} {filled} / {items.length}</span>
+        </div>
+        <div className={s.track} aria-hidden><span style={{width:coverage+"%"}}/></div>
+        <dl>
+          {states.map(({value, label}) => (
+            <div key={value} data-state={value}>
+              <dt className="okr-stage">{label}</dt>
+              <dd>{items.filter(item => item.record.confidence === value).length}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    )}
+  </section>;
 }
 
 function periodBadge(period: Period, withStage: boolean, lang: Lang) {
@@ -250,75 +365,7 @@ function PeriodGroupHeader({ period, lang }: { period: Period; lang: Lang }) {
   );
 }
 
-function FillOkrsRow({ period, lang }: { period: Period; lang: Lang }) {
-  const copy = copies[lang];
-  return (
-    <div className="flex items-center justify-between gap-4 px-5 py-4">
-      <div className="min-w-0">
-        <div className="flex items-center gap-2">
-          <Badge tone="yellow">{copy.fillBadge}</Badge>
-          <div className="truncate text-sm font-semibold text-slate-950">{copy.fillTitle(period.shortLabel)}</div>
-        </div>
-        <div className="mt-1.5 text-xs text-muted-foreground">{copy.fillDescription}</div>
-      </div>
-      <Link
-        href={hrefWithLang(`/my/setup?period=${encodeURIComponent(period.id)}`, lang)}
-        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md bg-slate-950 px-3 text-sm font-medium text-white hover:bg-slate-800"
-      >
-        <PenLine className="h-4 w-4" />{copy.fillAction}
-      </Link>
-    </div>
-  );
-}
-
-function SummaryTile({ icon: Icon, label, value, tone = "blue" }: { icon: typeof Target; label: string; value: number; tone?: "blue" | "amber" | "rose" | "slate" }) {
-  const toneClass = {
-    blue: "bg-blue-50 text-blue-700",
-    amber: "bg-amber-50 text-amber-700",
-    rose: "bg-rose-50 text-rose-700",
-    slate: "bg-slate-100 text-slate-600"
-  }[tone];
-  return (
-    <div className="flex items-center gap-3 rounded-lg border border-border bg-white px-4 py-4 shadow-subtle">
-      <div className={`grid h-10 w-10 place-items-center rounded-md ${toneClass}`}><Icon className="h-5 w-5" /></div>
-      <div><div className="text-2xl font-semibold text-slate-950">{value}</div><div className="text-xs text-muted-foreground">{label}</div></div>
-    </div>
-  );
-}
-
-function SectionHeader({ title, description, count }: { title: string; description: string; count: number }) {
-  return (
-    <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
-      <div><h2 className="font-semibold text-slate-950">{title}</h2><p className="mt-1 text-sm text-muted-foreground">{description}</p></div>
-      <Badge>{count}</Badge>
-    </div>
-  );
-}
-
-function ReviewActionRow({ review, periodId, lang }: { review: PendingReview; periodId: string; lang: Lang }) {
-  const copy = copies[lang];
-  return (
-    <div className="flex items-center justify-between gap-4 px-5 py-4">
-      <div className="min-w-0">
-        <div className="flex items-center gap-2">
-          <Badge tone="blue">{copy.reviewBadge}</Badge>
-          <div className="truncate text-sm font-semibold text-slate-950">{review.team}</div>
-        </div>
-        <div className="mt-1.5 text-xs text-muted-foreground">
-          {copy.draftObjectives(review.draftObjectiveCount)} · {formatDate(review.updatedAt, lang)}
-        </div>
-      </div>
-      <Link
-        href={teamEditHref(review.team, periodId, lang)}
-        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-border px-3 text-sm font-medium text-slate-700 hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
-      >
-        {copy.reviewAction}<ArrowRight className="h-4 w-4" />
-      </Link>
-    </div>
-  );
-}
-
-function AlignmentRow({ item, period, showPeriod, lang }: { item: AlignmentUpdate; period: Period; showPeriod: boolean; lang: Lang }) {
+function AlignmentRow({ item, period, showPeriod, lang, color }: { color?: string; item: AlignmentUpdate; period: Period; showPeriod: boolean; lang: Lang }) {
   const copy = copies[lang];
   const sourceTitle = translateText(item.source.objective, lang, item.source.localized?.objective);
   const targetTitle = item.target.kr
@@ -328,7 +375,7 @@ function AlignmentRow({ item, period, showPeriod, lang }: { item: AlignmentUpdat
     <article className="px-5 py-4">
       <div className="flex items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <Badge tone="blue">{item.source.team}</Badge>
+          <TeamMark name={item.source.team} color={color}/><strong className="text-sm">{item.source.team}</strong>
           {showPeriod && <Badge tone="gray">{period.shortLabel}</Badge>}
         </div>
         <span className="shrink-0 text-xs text-muted-foreground">{item.lastActivityAt ? formatDate(item.lastActivityAt, lang) : ""}</span>
@@ -345,74 +392,76 @@ function AlignmentRow({ item, period, showPeriod, lang }: { item: AlignmentUpdat
   );
 }
 
-function KrActionRow({ item, accessEmail, period, lang, emphasizeUpdate = false, showContext = false, showUpdateDue = false }: {
+function KrActionRow({ item, accessEmail, period, lang, color, showContext, showUpdateDue, checkIn, recent }: {
   item: ActionCenterKr;
   accessEmail?: string;
   period: Period;
   lang: Lang;
-  emphasizeUpdate?: boolean;
-  showContext?: boolean;
-  showUpdateDue?: boolean;
+  color?: string;
+  showContext: boolean;
+  showUpdateDue: boolean;
+  checkIn: boolean;
+  recent: boolean;
 }) {
   const copy = copies[lang];
-  const record = item.record;
-  const action = krAction(record.team, record.okr_id, period, accessEmail, lang);
+  const { record } = item;
+  const english = lang === "en";
+  const action = krAction(record.team, record.okr_id, period, accessEmail, lang, checkIn);
+  const href = okrDetailHref(record.okr_id, period.id, lang);
+  const red = record.confidence === "Red";
+  const watch = showContext || record.confidence === "Yellow";
+  const value = record.score === null ? null : Math.round(record.score * 100);
+  const decision = showContext && !!record.decisions_needed;
+  const lastActivity = item.lastActivityAt ? copy.lastActivity + " " + formatDate(item.lastActivityAt, lang) : copy.neverUpdated;
+  const stale = showUpdateDue && checkIn && item.isStale && item.lastActivityAt;
+  const status = red ? (english ? "At risk" : "有风险") : decision ? copy.decisionLabel
+    : watch ? (english ? "Watch" : "需关注") : null;
   return (
-    <article className="px-5 py-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <Badge tone="gray">{record.team}</Badge>
-        <ConfidenceBadge value={record.confidence} />
-        {showUpdateDue && <Badge tone="yellow">{copy.overdue}</Badge>}
+    <article className={s.row}>
+      <TeamMark name={record.team} color={color}/>
+      <div>
+        <h3>
+          <Link href={href}>{translateText(record.kr, lang, record.localized?.kr)}</Link>
+          {status && <Badge tone={red ? "red" : decision ? "blue" : "yellow"}>{status}</Badge>}
+        </h3>
+        <p>{record.team} {record.objective && <> / {translateText(record.objective, lang, record.localized?.objective)}</>}</p>
+        {showContext && record.risks && <p className={s.reason}>{copy.riskLabel} · {translateText(record.risks, lang, record.localized?.risks)}</p>}
+        {showContext && record.decisions_needed && <p className={s.reason}>{copy.decisionLabel} · {translateText(record.decisions_needed, lang, record.localized?.decisionsNeeded)}</p>}
       </div>
-      <Link href={okrDetailHref(record.okr_id, period.id, lang)} className="mt-2 block text-sm font-semibold leading-6 text-slate-950 hover:text-blue-700">
-        {translateText(record.kr, lang, record.localized?.kr)}
+      <div className={s.meta}>
+        <div className={s.progress}>
+          {value === null ? (english ? "Not set" : "未填进度") : <>
+            <span className={s.track} aria-hidden><span style={{width:Math.max(0, Math.min(100,value))+"%"}}/></span>
+            <strong>{value}%</strong>
+          </>}
+        </div>
+        <span title={lastActivity}>
+          {stale && !recent ? (english ? "No update in 7+ days" : "超过 7 天未更新") : lastActivity}
+        </span>
+      </div>
+      <Link className={s.action} data-urgent={red || !!record.decisions_needed} href={action?.href ?? href}>
+        {action?.label ?? (english ? "Details" : "查看详情")}
       </Link>
-      <div className="mt-1 text-xs text-muted-foreground">
-        {copy.lastActivity}: {item.lastActivityAt ? formatDate(item.lastActivityAt, lang) : copy.neverUpdated}
-        {record.score !== null ? ` · ${Math.round(record.score * 100)}%` : ""}
-      </div>
-      {showContext && (record.risks || record.decisions_needed) && (
-        <div className="mt-3 space-y-1 rounded-md bg-slate-50 px-3 py-2 text-xs leading-5 text-slate-700">
-          {record.risks && <div><span className="font-semibold">{copy.riskLabel}：</span>{translateText(record.risks, lang, record.localized?.risks)}</div>}
-          {record.decisions_needed && <div><span className="font-semibold">{copy.decisionLabel}：</span>{translateText(record.decisions_needed, lang, record.localized?.decisionsNeeded)}</div>}
-        </div>
-      )}
-      {action && (
-        <div className="mt-3 flex items-center gap-3">
-          <Link
-            href={action.href}
-            className={emphasizeUpdate
-              ? "inline-flex h-8 items-center gap-1 rounded-md bg-blue-600 px-3 text-xs font-medium text-white hover:bg-blue-700"
-              : "inline-flex h-8 items-center gap-1 rounded-md border border-border px-3 text-xs font-medium text-slate-700 hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"}
-          >
-            {action.label}<ArrowRight className="h-3.5 w-3.5" />
-          </Link>
-        </div>
-      )}
     </article>
   );
 }
 
-/**
- * Where a KR's button leads depends on what its period takes: the editor while
- * OKRs can change, the KR's own check-in once they are frozen.
- */
-function krAction(team: string, okrId: string, period: Period, email: string | undefined, lang: Lang) {
+function krAction(team: string, okrId: string, period: Period, email: string | undefined, lang: Lang, checkIn: boolean) {
   const copy = copies[lang];
+  if (checkIn && allowsProgressUpdates(period.status)) {
+    const params = new URLSearchParams({team, period:period.id, detail:okrId});
+    if (email) params.set("member", email);
+    return { href: hrefWithLang("/?" + params.toString(), lang), label:copy.updateAction };
+  }
   if (allowsOkrEdits(period.status)) {
     const href = email ? memberEditHref(team, period.id, email, lang) : teamEditHref(team, period.id, lang);
     return { href, label: period.status === "active" ? copy.updateAction : copy.editAction };
-  }
-  if (period.status === "closing") {
-    const params = new URLSearchParams({ team, period: period.id, detail: okrId });
-    if (email) params.set("member", email);
-    return { href: hrefWithLang(`/?${params.toString()}`, lang), label: copy.updateAction };
   }
   return null;
 }
 
 function EmptyState({ text }: { text: string }) {
-  return <div className="px-5 py-10 text-center text-sm text-muted-foreground">{text}</div>;
+  return <div className="px-5 py-7 text-center text-sm text-muted-foreground">{text}</div>;
 }
 
 function memberEditHref(team: string, periodId: string, email: string, lang: Lang) {
@@ -435,39 +484,23 @@ function formatDate(value: string, lang: Lang) {
 
 const copies = {
   zh: {
-    eyebrow: "个人行动视图",
-    title: "我的行动中心",
-    subtitle: "先处理开放周期里该更新、该填写和该审核的事项，再了解哪些团队正在与你对齐。",
-    actionHeadline: (count: number) => `有 ${count} 项需要你处理`,
-    actionSummary: (stale: number, attention: number, reviews: number, toFill: number) =>
-      [toFill > 0 ? `${toFill} 个周期待填写 KR` : "", `${stale} 个 KR 待更新`, `${attention} 个风险或决策`, `${reviews} 个草稿待审核`].filter(Boolean).join(" · "),
-    clearHeadline: "暂时没有待办",
-    clearSummary: "你的更新、风险决策和审核事项都已处理。",
-    noOwnedSummary: "暂未匹配到你负责的 KR；仍会展示你权限范围内的审核事项。",
-    viewTodo: "查看待办",
     myKrs: "我的 KR",
-    myKrsDescription: "开放周期中由你负责的关键结果，作为快速参考保留在这里。",
-    stale: "待更新",
-    attention: "风险与决策",
-    alignedWithMe: "与我对齐",
-    review: "待审核",
-    todo: "优先待办",
-    todoDescription: "按周期合并更新、填写、风险决策和审核，同一个 KR 不会重复出现。",
-    noTodo: "当前没有需要你处理的事项。",
-    alignmentUpdates: "对齐动态",
-    alignmentDescription: "其他团队当前对齐到你负责或所在团队目标的 Objective。",
+    followUp: "待跟进",
+    review: "待发布",
+    noTodo: "当前没有需要跟进的 KR。",
+    noDrafts: "当前没有待发布的草稿。",
+    alignmentUpdates: "与我对齐",
     noAlignment: "当前没有其他团队对齐到你的目标。",
     alignedTo: (target: string) => `对齐到你的「${target}」`,
     viewAlignment: "查看对齐关系",
     noOwnedKrs: "开放周期中没有匹配到你负责的 KR。",
-    overdue: "超过 7 天",
     lastActivity: "最近活动",
     neverUpdated: "尚未更新",
     riskLabel: "风险",
     decisionLabel: "待决策",
     updateAction: "更新进展",
     editAction: "编辑 KR",
-    reviewBadge: "待审核",
+    reviewBadge: "待发布",
     reviewAction: "查看草稿",
     draftObjectives: (count: number) => `${count} 个草稿 Objective`,
     settingHint: "填写并发布 OKR，启动后才开始更新进展",
@@ -478,40 +511,24 @@ const copies = {
     fillAction: "去填写"
   },
   en: {
-    eyebrow: "Personal action view",
-    title: "My Action Center",
-    subtitle: "Handle updates, OKRs to write, decisions, and reviews in open periods first, then see which teams are aligned with your goals.",
-    actionHeadline: (count: number) => `${count} item${count === 1 ? "" : "s"} need your attention`,
-    actionSummary: (stale: number, attention: number, reviews: number, toFill: number) =>
-      [toFill > 0 ? `${toFill} period${toFill === 1 ? "" : "s"} need your KRs` : "", `${stale} KRs need updates`, `${attention} risks or decisions`, `${reviews} draft reviews`].filter(Boolean).join(" · "),
-    clearHeadline: "Nothing needs your attention",
-    clearSummary: "Your updates, risks, decisions, and reviews are clear for now.",
-    noOwnedSummary: "No owned KRs were matched; reviews inside your permission scope are still shown.",
-    viewTodo: "View to-do",
     myKrs: "My KRs",
-    myKrsDescription: "Key results you own in open periods, kept here as a quick reference.",
-    stale: "Update due",
-    attention: "Risks & decisions",
-    alignedWithMe: "Aligned with me",
-    review: "Review queue",
-    todo: "Priority to-do",
-    todoDescription: "Updates, OKRs to write, risks, decisions, and reviews grouped by period, without duplicate KRs.",
-    noTodo: "Nothing currently needs your attention.",
-    alignmentUpdates: "Alignment updates",
-    alignmentDescription: "Objectives from other teams currently aligned to goals you own or your team owns.",
+    followUp: "Follow-up",
+    review: "Pending publication",
+    noTodo: "No KRs need follow-up.",
+    noDrafts: "No drafts pending publication.",
+    alignmentUpdates: "Aligned with me",
     noAlignment: "No other teams are currently aligned to your goals.",
     alignedTo: (target: string) => `Aligned to your “${target}”`,
     viewAlignment: "View alignment",
     noOwnedKrs: "No owned KRs were found in open periods.",
-    overdue: "Over 7 days",
     lastActivity: "Last activity",
     neverUpdated: "Never updated",
     riskLabel: "Risk",
     decisionLabel: "Decision",
     updateAction: "Update progress",
     editAction: "Edit KRs",
-    reviewBadge: "Review",
-    reviewAction: "Review draft",
+    reviewBadge: "Pending publication",
+    reviewAction: "View draft",
     draftObjectives: (count: number) => `${count} draft Objective${count === 1 ? "" : "s"}`,
     settingHint: "Write and publish OKRs; check-ins open once the period starts",
     closingHint: "Finish check-ins and scores; OKRs are frozen",

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { MemberName } from "../../components/member-name";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronDown, FilePenLine, History, Presentation, X } from "lucide-react";
@@ -150,7 +151,7 @@ export function EngineeringBoard({data:initial,choices,personAtStart,startMonth,
   const status=quarterStatus(period,english,revision);
   return <div className={s.board} data-meeting={meeting}>
     <div className={s.hero}>
-      <h1>{meeting?(english?"Engineering progress":"工程 OKR 完成度"):(english?"Engineering OKRs":"Engineering 总表")}</h1>
+      <h1>{meeting?(english?"Engineering progress":"工程 OKR 完成度"):(english?"Engineering OKRs":"工程总表")}</h1>
       {meeting?<><span className={s.subtitle}>2027 Q1　{simulated}</span><div className={s.right}>{months}
         <button className={s.outline} onClick={toggleMeeting}>{english?"Exit":"退出会议"}</button></div></>:<>
         <QuarterPicker current={period} choices={choices} english={english} revision={revision} />
@@ -205,7 +206,7 @@ export function EngineeringBoard({data:initial,choices,personAtStart,startMonth,
       })}
     </Overlay>}
     {detail&&parent&&<Overlay title={detail.title} close={()=>setPanel(null)} side>
-      <p className={s.subtitle}>2027 Q1　/　{parent.id} · KR{detail.id.split("-")[1]}　　{english?"Owner":"负责人"}　{ownerLabel(detail.owner)}</p>
+      <p className={s.subtitle}>2027 Q1　/　{parent.id} · KR{detail.id.split("-")[1]}　　{english?"Owner":"负责人"}　<MemberName href={detail.ownerHref}>{ownerLabel(detail.owner)}</MemberName></p>
       <p>{detail.goal}</p>
       <h3>{english?"Original OKR":"OKR 原文"}</h3><p className={s.original}>{detail.original}</p>
       {!production&&monthly&&<><h3>{english?"Monthly history":"月度记录"} <span>{simulated}</span></h3>

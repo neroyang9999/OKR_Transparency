@@ -5,8 +5,9 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { CalendarDays, Check, ChevronDown, ExternalLink, Link2, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
+import { MemberName } from "./member-name";
 import { Badge } from "@/components/ui/badge";
-import { ConfidenceBadge, Score, TypeBadge } from "@/components/okr-status";
+import { ConfidenceBadge, TypeBadge } from "@/components/okr-status";
 import { t, translateText, type Lang } from "@/lib/i18n";
 import { getPopulatedOkrDetailFields } from "@/lib/okr/detail-fields";
 import { okrDetailHref } from "@/lib/periods";
@@ -18,6 +19,7 @@ import { ProgressNoteCard } from "@/components/progress-note-card";
 type OkrDetailDrawerProps = {
   records: OkrRecord[];
   ownerLabels: Record<string, string>;
+  ownerHref?: string;
   progressNotes: ProgressNote[];
   showProgressNotes: boolean;
   progressReadOnlyNote?: string;
@@ -29,6 +31,7 @@ type OkrDetailDrawerProps = {
 export function OkrDetailDrawer({
   records,
   ownerLabels,
+  ownerHref,
   progressNotes,
   showProgressNotes,
   progressReadOnlyNote,
@@ -117,8 +120,8 @@ export function OkrDetailDrawer({
           </div>
 
           <div className="mt-4 grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
-            <Metric label={t(lang, "owner")} value={ownerLabels[record.okr_id] ?? record.owner} />
-            <Metric label={t(lang, "score")} value={<Score value={record.score} />} />
+            <Metric label={t(lang, "owner")} value={<MemberName href={ownerHref}>{ownerLabels[record.okr_id] ?? record.owner}</MemberName>} />
+            <Metric label={lang === "zh" ? "完成度" : "Completion"} value={completion(record.score, lang)} />
             <Metric label={t(lang, "updated")} value={record.last_update || t(lang, "notUpdated")} />
             <Metric label="OKR ID" value={record.okr_id} />
           </div>
@@ -153,8 +156,10 @@ export function OkrDetailDrawer({
               defaultStatus={record.confidence}
               fullHistoryHref={fullHref}
               lang={lang}
+              key={record.okr_id}
+              currentRisks={record.risks}
               currentActual={record.actual}
-              currentProgress={record.score === null ? null : Math.round(record.score * 100)}
+              currentProgress={record.score === null ? null : Number((record.score * 100).toFixed(8))}
               syncPublishedState
               readOnlyNote={progressReadOnlyNote}
             />
@@ -265,6 +270,10 @@ export function OkrDetailLink({
   );
 }
 
+function completion(score: number | null, lang: Lang) {
+  return score === null ? (lang === "zh" ? "未填" : "Not set") : Math.round(score * 100) + "%";
+}
+
 function Metric({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="min-w-0 rounded-md bg-slate-50 px-3 py-2">
@@ -298,7 +307,7 @@ function RelatedRecord({ record, period, lang }: { record: OkrRecord; period: st
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone="blue">{record.kr ? "KR" : "Objective"}</Badge>
         <ConfidenceBadge value={record.confidence} />
-        <span className="text-xs text-muted-foreground">{t(lang, "score")} <Score value={record.score} /></span>
+        <span className="text-xs text-muted-foreground">{lang === "zh" ? "完成度" : "Completion"} {completion(record.score, lang)}</span>
       </div>
       <div className="mt-2 text-sm font-semibold leading-5 text-slate-900">
         {translateText(record.kr || record.objective, lang, record.kr ? record.localized?.kr : record.localized?.objective)}

@@ -1,9 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { periodsForViewer } from "../../../lib/period-stages";
 import { requireApiAccess } from "../../../lib/admin/api-access";
 import { readAdminConfig } from "../../../lib/admin/config";
 import { canEditTeamOwner, resolveRequestAccess, validateProgressPeriod } from "../../../lib/admin/permissions";
 import { readPeriodRecords, updatePublishedRecordProgress } from "../../../lib/okr/drafts";
-import { readProgressNotesForObjective, writeProgressNote } from "../../../lib/okr/progress-notes";
+import { SnapshotConflictError } from "../../../lib/okr/store";
+import { prepareProgressNote, readProgressNotesForObjective, writeProgressNote } from "../../../lib/okr/progress-notes";
 import type { ConfidenceLevel } from "../../../lib/okr/types";
 
 export async function GET(request: NextRequest) {
@@ -19,8 +21,17 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "team, period, and objective are required" }, { status: 400 });
   }
 
-  const notes = await readProgressNotesForObjective(team, periodId, objectiveId);
-  return NextResponse.json({ notes });
+  const { config, access } = authorization;
+  if (!config.settings.allowProgressNotes) {
+    return NextResponse.json({ error: "Weekly updates disabled" }, { status: 403 });
+  }
+  if (!periodsForViewer(config, access.role).some(period => period.id === periodId) ||
+      !config.teams.some(item => item.enabled && item.name === team) ||
+      !(await readPeriodRecords(periodId, config))?.some(record => record.team === team && record.okr_id === objectiveId)) {
+    return NextResponse.json({ error: "Published OKR record not found" }, { status: 404 });
+  }
+  const notes = await readProgressNotesForObjective(team, periodId, objectiveId, { config });
+  return NextResponse.json({ notes }, { headers: { "Cache-Control": "private, no-store" } });
 }
 
 export async function PUT(request: NextRequest) {
@@ -38,6 +49,10 @@ export async function PUT(request: NextRequest) {
       note?: string;
       status?: string;
       risks?: string;
+      previousNoteAt?: string | null;
+      previousRisks?: string;
+      clearRisks?: boolean;
+      previous?: {progress: number | null; actual: string; status: ConfidenceLevel};
       nextSteps?: string;
       actual?: string;
       progress?: number | null;
@@ -48,47 +63,54 @@ export async function PUT(request: NextRequest) {
     if (!body.team || !body.periodId || !body.objectiveId) {
       return NextResponse.json({ error: "team, periodId, and objectiveId are required" }, { status: 400 });
     }
+    if (!config.settings.allowProgressNotes || !config.teams.some(team => team.enabled && team.name === body.team)) {
+      return NextResponse.json({ error: "Weekly updates unavailable" }, { status: 403 });
+    }
     const period = validateProgressPeriod(config, body.periodId);
     if (!period.ok) return NextResponse.json({ error: period.error }, { status: 403 });
-    const periodRecords = await readPeriodRecords(body.periodId) ?? [];
+    const periodRecords = await readPeriodRecords(body.periodId, config) ?? [];
     const objective = periodRecords.find((record) => record.team === body.team && record.okr_id === body.objectiveId);
     if (!objective) return NextResponse.json({ error: "Published OKR record not found" }, { status: 404 });
-    if (!canEditTeamOwner(config, body.team, access, objective.owner ?? "")) {
+    if (!canEditTeamOwner(config, body.team, access, objective.owner ?? "") ||
+        (access.role === "user" && objective.objective_scope === "member" &&
+          objective.owner_email?.trim().toLowerCase() !== access.email.toLowerCase())) {
       return NextResponse.json({ error: "No progress note permission for this team" }, { status: 403 });
     }
 
-    if (objective?.kr && (body.actual !== undefined || body.progress !== undefined)) {
-      await updatePublishedRecordProgress({
-        periodId: body.periodId,
-        team: body.team,
-        recordId: body.objectiveId,
-        actual: body.actual,
-        progress: body.progress,
-        confidence: normalizeStatus(body.status),
-        risks: body.risks,
-        actor: access.displayName
-      });
+    const sync = !!objective.kr && (body.actual !== undefined || body.progress !== undefined);
+    const currentRisk = objective.risks ?? "";
+    const currentProgress = objective.score === null ? null : Number((objective.score * 100).toFixed(8));
+    if (sync && ((body.clearRisks && body.previousRisks !== currentRisk) ||
+        (body.previousRisks !== undefined && body.previousRisks !== currentRisk) ||
+        (body.previous && (body.previous.progress !== currentProgress ||
+          body.previous.actual !== objective.actual || body.previous.status !== objective.confidence)))) {
+      return NextResponse.json({error:"KR changed. Reload before saving."}, {status:409});
     }
-
-    const note = await writeProgressNote({
-      team: body.team,
-      periodId: body.periodId,
-      objectiveId: body.objectiveId,
-      weekStart: body.weekStart,
-      summary: body.summary ?? body.note ?? "",
-      status: normalizeStatus(body.status),
-      risks: body.risks,
-      nextSteps: body.nextSteps,
-      actual: body.actual,
-      progress: body.progress,
-      evidenceUrl: body.evidenceUrl,
-      updatedBy: access.displayName
-    });
+    const risks = sync && !body.risks?.trim() && body.clearRisks !== true ? currentRisk : body.risks;
+    const input = {
+      team: body.team, periodId: body.periodId, objectiveId: body.objectiveId,
+      weekStart: body.weekStart, summary: body.summary ?? body.note ?? "",
+      status: normalizeStatus(body.status) ?? (sync ? objective.confidence : undefined),
+      risks, nextSteps: body.nextSteps, actual: body.actual ?? (sync ? objective.actual : undefined),
+      progress: body.progress === undefined && sync ? currentProgress : body.progress,
+      evidenceUrl: body.evidenceUrl, updatedBy: access.displayName
+    };
+    if (sync) {
+      // Validate the entire weekly note before touching the published snapshot.
+      const note = prepareProgressNote(input);
+      await updatePublishedRecordProgress({
+        periodId: body.periodId, team: body.team, recordId: body.objectiveId,
+        actual: body.actual, progress: body.progress, confidence: note.status, risks: note.risks,
+        actor: access.displayName, expected: objective, note, previousNoteAt: body.previousNoteAt ?? null
+      });
+      return NextResponse.json({ note });
+    }
+    const note = await writeProgressNote(input, { previousNoteAt: body.previousNoteAt ?? null });
     return NextResponse.json({ note });
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Unknown progress note save error" },
-      { status: 422 }
+      { status: error instanceof SnapshotConflictError ? 409 : 422 }
     );
   }
 }

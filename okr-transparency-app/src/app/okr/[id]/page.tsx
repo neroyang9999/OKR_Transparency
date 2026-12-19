@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { MemberName } from "@/components/member-name";
+import { memberLinks } from "@/lib/okr/member-links";
 import { redirect } from "next/navigation";
 import { ArrowLeft, CalendarDays } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
@@ -62,6 +64,7 @@ export default async function OkrDetailPage({
     loadPersonNames(adminConfig)
   ]);
   const owner = names.record(record);
+  const ownerHref = memberLinks(adminConfig, period, lang)(record);
   const title = record.kr || record.objective;
   const populatedDetailFields = getPopulatedOkrDetailFields(record);
   const fromEngineering = previewEnabled() && period === "2027-q1" && record.team === "Engineering";
@@ -92,7 +95,7 @@ export default async function OkrDetailPage({
           </Link>
         </div>}
         <div className="mt-4 grid gap-3 text-sm text-slate-600 md:grid-cols-4">
-          <Field label={t(lang, "owner")} value={<span title={lang === "zh" ? owner.en : owner.zh}>{owner[lang]}</span>} />
+          <Field label={t(lang, "owner")} value={<span title={lang === "zh" ? owner.en : owner.zh}><MemberName href={ownerHref}>{owner[lang]}</MemberName></span>} />
           <Field label={fromEngineering ? "完成度（模拟）" : t(lang, "score")} value={fromEngineering
             ? (record.score === null ? "待填" : Number((record.score * 100).toFixed(1)) + "%")
             : <Score value={record.score} />} />

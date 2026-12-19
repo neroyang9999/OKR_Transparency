@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { MemberName } from "./member-name";
 import { ChevronDown, Search } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { confidenceTone } from "@/components/okr-status";
@@ -24,7 +25,7 @@ import { cn } from "@/lib/utils";
 type StatusFilter = "all" | ConfidenceLevel;
 
 /** What the band chrome renders, shared by the L1 and L2 columns. */
-type AlignmentBand = Pick<AlignmentGroup, "nodeId" | "team" | "owner" | "color" | "statusCounts" | "averageProgress">;
+type AlignmentBand = Pick<AlignmentGroup, "nodeId" | "team" | "owner" | "ownerHref" | "color" | "statusCounts" | "averageProgress">;
 
 const statusFilters: StatusFilter[] = ["all", "Red", "Yellow", "Green"];
 const dimmed = "opacity-[.14]";
@@ -764,26 +765,28 @@ function GroupBand({
 }) {
   return (
     <div className="mb-4">
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={!collapsed}
+      <div
         style={liftStyle(lift)}
         className={cn(
-          "flex w-full items-center gap-[7px] px-0.5 pb-[7px] text-left",
+          "relative flex w-full items-center gap-[7px] px-0.5 pb-[7px] text-left",
           "transition-[opacity,transform] duration-150 motion-reduce:transition-none",
           faded && dimmed
         )}
       >
-        <ChevronDown
-          className={cn("h-3.5 w-3.5 flex-none text-slate-400 transition-transform duration-[180ms]", collapsed && "-rotate-90")}
-        />
-        <span className="h-[13px] w-[3px] flex-none rounded-sm" style={{ backgroundColor: teamColor(band.color) }} />
-        <span className="flex-none text-[11.5px] font-bold text-slate-950">{band.team}</span>
-        <span className="min-w-0 truncate text-[10.5px] text-slate-400" title={band.owner}>{band.owner}</span>
+        <button type="button" onClick={onToggle} aria-expanded={!collapsed}
+          className="flex items-center gap-[7px] after:absolute after:inset-0">
+          <ChevronDown
+            className={cn("h-3.5 w-3.5 flex-none text-slate-400 transition-transform duration-[180ms]", collapsed && "-rotate-90")}
+          />
+          <span className="h-[13px] w-[3px] flex-none rounded-sm" style={{ backgroundColor: teamColor(band.color) }} />
+          <span className="flex-none text-[11.5px] font-bold text-slate-950">{band.team}</span>
+        </button>
+        <span className="relative min-w-0 truncate text-[10.5px] text-slate-400" title={band.owner}>
+          <MemberName href={band.ownerHref}>{band.owner}</MemberName>
+        </span>
         <span className="flex-1" />
         <span className="flex-none text-[10px] tabular-nums text-slate-400">{stats}</span>
-      </button>
+      </div>
 
       {collapsed ? (
         <div
@@ -864,7 +867,7 @@ function ObjectiveCard({
       data-column={column}
       onMouseEnter={() => onHover(objective.nodeId)}
       onMouseLeave={() => onHover(null)}
-      onClick={() => onPin(objective.nodeId)}
+      onClick={event => { if (!(event.target as Element).closest("a")) onPin(objective.nodeId); }}
       style={liftStyle(lift)}
       className={cn(
         "relative cursor-pointer rounded-lg border border-l-[3px] bg-white px-[11px] pb-2.5 pt-[9px] shadow-subtle",
@@ -887,13 +890,8 @@ function ObjectiveCard({
           {teamInitials(owner || objective.team)}
         </span>
         <span className="min-w-0 flex-1 truncate text-[10.5px] text-muted-foreground" title={owner}>
-          {showTeamName ? (
-            <>
-              <strong className="font-bold text-slate-600">{objective.team}</strong> · {owner}
-            </>
-          ) : (
-            owner
-          )}
+          {showTeamName && <><strong className="font-bold text-slate-600">{objective.team}</strong> · </>}
+          <MemberName href={objective.ownerHref}>{owner}</MemberName>
         </span>
         <TypeMark type={objective.type} />
       </div>
@@ -947,7 +945,7 @@ function MemberGroupCard({
       data-column="2"
       onMouseEnter={() => onHover(group.nodeId)}
       onMouseLeave={() => onHover(null)}
-      onClick={() => onPin(group.nodeId)}
+      onClick={event => { if (!(event.target as Element).closest("a")) onPin(group.nodeId); }}
       style={liftStyle(lift)}
       className={cn(
         "relative cursor-pointer overflow-hidden rounded-lg border border-l-[3px] bg-white shadow-subtle",
@@ -1054,7 +1052,7 @@ function MemberGroupCard({
             >
               <span className={cn("h-1.5 w-1.5 flex-none rounded-full", confidenceTone[member.confidence].ring)} />
               <span className="w-[74px] flex-none truncate text-[10.5px] font-semibold text-slate-600" title={ownerName(member, lang)}>
-                {ownerName(member, lang)}
+                <MemberName href={member.ownerHref}>{ownerName(member, lang)}</MemberName>
               </span>
               <span className="min-w-0 flex-1 truncate text-[11px] text-slate-700">{translate(member)}</span>
               {member.unaligned ? (

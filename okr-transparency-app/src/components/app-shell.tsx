@@ -7,7 +7,7 @@ import { signIn, signOut, useSession } from "next-auth/react";
 import { BarChart3, BriefcaseBusiness, GitBranch, Search, Table2, UserRound, Users } from "lucide-react";
 import { useAppIdentity } from "@/components/auth-provider";
 import { APP_VERSION } from "@/lib/app-version";
-import { activePeriod } from "@/app/engineering/model";
+import { activePeriod, quarterLabel } from "@/app/engineering/model";
 import { guardNavigation } from "@/app/engineering/month-editor";
 import { hrefWithLang, normalizeLang, t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -19,14 +19,12 @@ export function AppShell({
   children,
   active,
   teamScope,
-  hideNavigation = false,
-  compactOnLaptop = false
+  hideNavigation = false
 }: {
   children: React.ReactNode;
   active: string;
   teamScope?: { team?: string; period: string };
   hideNavigation?: boolean;
-  compactOnLaptop?: boolean;
 }) {
   const searchParams = useSearchParams();
   const pathname = usePathname();
@@ -40,6 +38,8 @@ export function AppShell({
   const onBoard = pathname === "/engineering";
   const boardPeriod = preview && (teamScope?.period ?? searchParams.get("period")) === "2027-q1";
   const inTeamView = pathname === "/" || pathname === "/teams";
+  const teamPeriodHint = onBoard && teamScope && teamScope.period !== (searchParams.get("period") || activePeriod)
+    ? " · " + quarterLabel(teamScope.period) : "";
   const activeNav = inTeamView || active === "teams" ? "overview" : active;
   const home = hrefWithLang(engineering ? boardHref : "/", lang);
   const report = hrefWithLang(boardHref + "&tab=monthly", lang);
@@ -47,6 +47,7 @@ export function AppShell({
 
   // Only the standalone master has a separate scope. Q1 drill-downs are team pages.
   const scope = new URLSearchParams();
+  if (onBoard && teamScope?.period) scope.set("period", teamScope.period);
   if (!onBoard) {
     const team = teamScope ? teamScope.team : searchParams.get("team");
     const period = teamScope?.period ?? searchParams.get("period");
@@ -58,7 +59,7 @@ export function AppShell({
   const navItems = [
     { href: home, id: "engineering", label: zh ? "工程总表" : "Engineering", icon: Table2 },
     { href: hrefWithLang("/my", lang), id: "myActions", label: t(lang, "myActions"), icon: BriefcaseBusiness },
-    { href: scopedHref("/"), id: "overview", label: t(lang, "teamOkrs"), icon: Users },
+    { href: scopedHref("/"), id: "overview", label: t(lang, "teamOkrs") + teamPeriodHint, icon: Users },
     { href: scopedHref("/map"), id: "okrMap", label: t(lang, "okrMap"), icon: GitBranch }
   ].filter(item => engineering || item.id !== "engineering");
 
@@ -72,11 +73,10 @@ export function AppShell({
     };
   }
 
-  const contentWidth =
-    active === "okrMap" ? "max-w-none" : active === "overview" ? "max-w-[1600px]" : "max-w-7xl";
+  const workspace = !hideNavigation && (onBoard || pathname === "/" || pathname === "/my");
 
   return (
-    <div className={styles.shell}>
+    <div className={cn(styles.shell, workspace && styles.workspace)}>
       <header className={cn(styles.header, !onBoard && "sticky top-0 z-20")}>
         <div className={styles.bar}>
           <Link href={home} prefetch={false} onNavigate={navigate(home)} className={styles.brand}>
@@ -154,9 +154,9 @@ export function AppShell({
           </Link>
         </nav>
       )}
-      <main className={onBoard
-        ? styles.board
-        : cn("mx-auto px-5 py-6 short:py-4", contentWidth, compactOnLaptop && "overview-laptop-compact")}>
+      <main className={workspace
+        ? styles.content
+        : cn("mx-auto px-5 py-6 short:py-4", active === "okrMap" ? "max-w-none" : "max-w-7xl")}>
         {children}
       </main>
     </div>

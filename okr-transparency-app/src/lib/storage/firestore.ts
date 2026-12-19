@@ -53,6 +53,25 @@ export async function writeFirestoreDocument(documentPath: string, value: Record
   return document.updateTime ?? "";
 }
 
+/** Firestore commits the whole batch or rejects it, including the snapshot precondition. */
+export async function commitFirestoreDocuments(updates: {
+  path: string;
+  value: Record<string, unknown>;
+  currentDocument?: FirestoreWriteOptions;
+}[]) {
+  const prefix = `projects/${await getProjectId()}/databases/${process.env.FIRESTORE_DATABASE_ID || "(default)"}/documents/`;
+  const writes = updates.map(({path, value, currentDocument}) => ({
+    update: {name: prefix + path, fields: encodeFirestoreFields(value)}, currentDocument
+  }));
+  const response = await firestoreFetch(":commit", {method:"POST", body: JSON.stringify({writes})});
+  if (response.status === 409 || response.status === 412) throw new FirestorePreconditionError();
+  if (response.status === 400) {
+    const body = await response.clone().json().catch(() => null);
+    if (body?.error?.status === "FAILED_PRECONDITION") throw new FirestorePreconditionError();
+  }
+  await assertOk(response, "commit");
+}
+
 export async function deleteFirestoreDocument(documentPath: string) {
   const response = await firestoreFetch(documentPath, { method: "DELETE" });
   if (response.status === 404) return false;

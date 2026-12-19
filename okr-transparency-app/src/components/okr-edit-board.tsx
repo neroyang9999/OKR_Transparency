@@ -7,7 +7,7 @@ import { ArrowDown, Check, CircleAlert, ClipboardPaste, Link2, Loader2, Lock, Pl
 import { Badge } from "@/components/ui/badge";
 import { guardNavigation, useUnsavedWarning } from "@/app/engineering/month-editor";
 import { PeriodSwitcher } from "@/components/period-switcher";
-import { applyDraftObjectiveScope, calculateObjectiveProgress, createEmptyKr, createEmptyObjective, draftIds, localizeDraftForLanguage, normalizeDraft, validateDraft, type EditableKr, type EditableObjective, type OkrDraft } from "@/lib/okr/edit-types";
+import { applyDraftObjectiveScope, objectiveProgressForPublish, recordsToDraft, changeKrProgress, createEmptyKr, createEmptyObjective, draftIds, localizeDraftForLanguage, normalizeDraft, validateDraft, type EditableKr, type EditableObjective, type OkrDraft } from "@/lib/okr/edit-types";
 import type { TeamEditPolicy } from "@/lib/admin/permissions";
 import type { ConfidenceLevel, OkrType } from "@/lib/okr/types";
 import { confidenceChoices, confidenceHelper, typeChoices, typeHelper, type FieldChoice } from "@/lib/okr/field-copy";
@@ -19,6 +19,11 @@ import { applyPastedOkrs, parsePastedOkrs, type PastedOkrApplyMode, type PastedO
 
 type OkrEditBoardProps = {
   initialDraft: OkrDraft;
+  published?: import("@/lib/okr/types").OkrRecord[];
+  unresolved?: string[];
+  revisions?: Record<string, string>;
+  pendingRemoval?: string[];
+  previousProgress?: Record<string, number | null>;
   lang: Lang;
   alignmentOptions: AlignmentOption[];
   teamOwner: string;
@@ -30,7 +35,7 @@ type OkrEditBoardProps = {
 };
 
 
-export function OkrEditBoard({ initialDraft, lang, alignmentOptions, teamOwner, displayOwner, policy, ownerEmail, title, periods }: OkrEditBoardProps) {
+export function OkrEditBoard({ initialDraft, previousProgress = {}, unresolved = [], published = [], revisions = {}, pendingRemoval = [], lang, alignmentOptions, teamOwner, displayOwner, policy, ownerEmail, title, periods }: OkrEditBoardProps) {
   const router = useRouter();
   const boardRef = useRef<HTMLDivElement>(null);
   const fixedOwner = teamOwner.trim() || initialDraft.team;
@@ -43,6 +48,26 @@ export function OkrEditBoard({ initialDraft, lang, alignmentOptions, teamOwner, 
     : { objectiveScope: "team" as const };
   const [draft, setDraft] = useState(() =>
     applyDraftObjectiveScope(normalizeDraft(localizeDraftForLanguage(initialDraft, lang), fixedOwner, ownerScoped), objectiveScope));
+  const pendingChoice = draft.objectives.some(o => o.keyResults.some(kr => unresolved.includes(kr.id) && !kr.progressBasis));
+  const needsChoiceText = lang === "zh" ? "草稿与发布进度不一致，请逐项选择。确认前已暂停自动保存。" : "Choose a progress value for each difference. Autosave is paused.";
+  const removed = new Set([...pendingRemoval, ...(draft.removedIds ?? [])]);
+  const original = recordsToDraft(published, draft.team, draft.periodId).objectives;
+  const missing = original.filter(
+    o => !draft.objectives.some(current => current.id === o.id)
+  );
+  const missingKrs = original.flatMap(o => {
+    const current = draft.objectives.find(item => item.id === o.id);
+    return !current ? [] : o.keyResults.filter(k => !current.keyResults.some(item => item.id === k.id))
+      .map(kr => ({parent: o, kr}));
+  });
+  const progressChanges = draft.objectives.flatMap(o => {
+    const old = published.find(row => row.okr_id === o.id);
+    if (!old) return [];
+    const before = old.score === null ? null : Number((old.score * 100).toFixed(8));
+    const after = objectiveProgressForPublish(o, published);
+    return before === after ? [] : [o.title + " · " + progressLabel(before) + " → " + progressLabel(after)];
+  });
+  function progressLabel(value: number | null) { return value === null ? "—" : value + "%"; }
   const revision = useRef(initialDraft.updatedAt);
   const edits = useRef(0);
   const saving = useRef(false);
@@ -64,6 +89,7 @@ export function OkrEditBoard({ initialDraft, lang, alignmentOptions, teamOwner, 
   const showAlignment = ownerScoped || draft.team !== "Software";
 
   const save = useCallback(async () => {
+    if (pendingChoice) return null;
     if (saving.current) return null;
     const generation = edits.current;
     saving.current = true;
@@ -71,7 +97,9 @@ export function OkrEditBoard({ initialDraft, lang, alignmentOptions, teamOwner, 
     try {
       const response = await fetch("/api/okrs/draft", {
         method: "PUT", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...draft, updatedAt: revision.current, ownerEmail })
+        body: JSON.stringify({ ...draft, editorVersion: 2,
+          removalRevisions: Object.fromEntries((draft.removedIds ?? []).map(id => [id, revisions[id]])),
+          updatedAt: revision.current, ownerEmail })
       });
       const body = await response.json() as { draft?: OkrDraft; error?: string; translationWarnings?: string[] };
       if (!response.ok || !body.draft) throw new Error(body.error || (lang === "en" ? "Save failed" : "保存失败"));
@@ -92,13 +120,13 @@ export function OkrEditBoard({ initialDraft, lang, alignmentOptions, teamOwner, 
     } finally {
       saving.current = false;
     }
-  }, [draft, ownerEmail, lang, copy]);
+  }, [draft, ownerEmail, lang, copy, pendingChoice, revisions]);
 
   useEffect(() => {
-    if (saveState !== "dirty" || publishConfirmOpen) return;
+    if (saveState !== "dirty" || publishConfirmOpen || pendingChoice) return;
     const timer = window.setTimeout(() => void save(), 900);
     return () => window.clearTimeout(timer);
-  }, [save, saveState, publishConfirmOpen]);
+  }, [save, saveState, publishConfirmOpen, pendingChoice]);
 
   useUnsavedWarning(saveState !== "saved", lang === "en");
 
@@ -123,6 +151,7 @@ export function OkrEditBoard({ initialDraft, lang, alignmentOptions, teamOwner, 
   }
 
   function requestPublish() {
+    if (pendingChoice) return;
     setPublishAttempted(true);
     setMessage("");
     if (validation.errors.length > 0) {
@@ -152,7 +181,11 @@ export function OkrEditBoard({ initialDraft, lang, alignmentOptions, teamOwner, 
         objective.id === objectiveId
           ? {
               ...objective,
-              keyResults: objective.keyResults.map((kr) => kr.id === krId ? { ...kr, ...patch } : kr)
+              keyResults: objective.keyResults.map(kr => {
+                if (kr.id !== krId) return kr;
+                if (patch.progress !== undefined) return changeKrProgress(kr, patch.progress);
+                return patch.weight === undefined ? {...kr, ...patch} : {...kr, ...patch, weightEdited:true};
+              })
             }
           : objective
       )
@@ -230,7 +263,7 @@ export function OkrEditBoard({ initialDraft, lang, alignmentOptions, teamOwner, 
       headers: {
         "content-type": "application/json",
       },
-      body: JSON.stringify({ team: draft.team, periodId: draft.periodId, ownerEmail, updatedAt: saveResult.updatedAt })
+      body: JSON.stringify({ editorVersion:2, team: draft.team, periodId: draft.periodId, ownerEmail, updatedAt: saveResult.updatedAt })
     }).catch(() => null);
     if (!response) {
       setSaveState("error");
@@ -247,6 +280,12 @@ export function OkrEditBoard({ initialDraft, lang, alignmentOptions, teamOwner, 
     }
 
     setSaveState("saved");
+    const auditWarning = body.warnings?.find(warning => warning.includes("audit logging"));
+    if (auditWarning) {
+      setMessage(auditWarning);
+      stopPublishing();
+      return;
+    }
     setMessage(saveResult.translationWarnings.length > 0 ? `${copy.published} · ${copy.translationFailed}` : copy.published);
     if (saveResult.translationWarnings.length > 0) {
       stopPublishing();
@@ -292,7 +331,7 @@ export function OkrEditBoard({ initialDraft, lang, alignmentOptions, teamOwner, 
           <button
             type="button"
             onClick={() => void save()}
-            disabled={publishInFlight || saveState === "saving"}
+            disabled={pendingChoice || publishInFlight || saveState === "saving"}
             className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:text-slate-400"
           >
             <Save className="h-4 w-4" />
@@ -301,7 +340,7 @@ export function OkrEditBoard({ initialDraft, lang, alignmentOptions, teamOwner, 
           <button
             type="button"
             onClick={requestPublish}
-            disabled={publishInFlight || saveState === "saving" || !canPublishDraft}
+            disabled={pendingChoice || publishInFlight || saveState === "saving" || !canPublishDraft}
             className="inline-flex h-9 items-center gap-2 rounded-md bg-blue-600 px-3 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-300"
           >
             {publishInFlight ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
@@ -310,6 +349,23 @@ export function OkrEditBoard({ initialDraft, lang, alignmentOptions, teamOwner, 
         </div>
       </div>
 
+      {pendingChoice && <p role="alert" className="mb-3 rounded-md bg-amber-50 p-3 text-sm text-amber-900">{needsChoiceText}</p>}
+      {missing.map(o => <div key={o.id} className="mb-2 flex items-center gap-3 rounded-md border bg-white p-3 text-sm">
+        <span className="flex-1">{removed.has(o.id) ? (lang === "zh" ? "待删除" : "Pending removal")
+          : (lang === "zh" ? "仅已发布，本次保留" : "Published only, retained")} · {o.title} · {o.keyResults.length} KR</span>
+        {canEditDraft && <button type="button" className="text-blue-700" onClick={() => changeDraft(current => ({
+          ...current, objectives:[...current.objectives, o]
+        }))}>{lang === "zh" ? "恢复到草稿" : "Restore to draft"}</button>}
+      </div>)}
+      {missingKrs.map(({parent,kr}) => <div key={kr.id} className="mb-2 flex items-center gap-3 rounded-md border bg-white p-3 text-sm">
+        <span className="flex-1">{removed.has(kr.id) ? (lang === "zh" ? "待删除" : "Pending removal")
+          : (lang === "zh" ? "仅已发布，本次保留" : "Published only, retained")} · {parent.title} · {kr.title} · {progressLabel(kr.progress)}</span>
+        {canEditDraft && <button type="button" className="text-blue-700" onClick={() => changeDraft(current => ({
+          ...current, objectives: current.objectives.map(o => o.id !== parent.id ? o : {
+            ...o, keyResults: redistributeWeights([...o.keyResults,kr])
+          })
+        }))}>{lang === "zh" ? "恢复 KR 并均分权重" : "Restore KR and split weights evenly"}</button>}
+      </div>)}
       {(message || (publishAttempted && validation.errors.length > 0)) && (
         <div className="mb-4 rounded-lg border border-border bg-white px-4 py-3 shadow-subtle">
           {message && <div className="text-sm font-medium text-slate-800">{message}</div>}
@@ -325,7 +381,7 @@ export function OkrEditBoard({ initialDraft, lang, alignmentOptions, teamOwner, 
 
       <div className="space-y-5">
         {draft.objectives.map((objective, objectiveIndex) => {
-          const objectiveProgress = calculateObjectiveProgress(objective.keyResults);
+          const objectiveProgress = objectiveProgressForPublish(objective, published);
           const objectiveLocked = !canEditDraft;
           const objectiveTitleKey = `${objective.id}:title`;
           const objectiveTitleError = !objective.title.trim() && (publishAttempted || touchedFields.has(objectiveTitleKey))
@@ -405,6 +461,18 @@ export function OkrEditBoard({ initialDraft, lang, alignmentOptions, teamOwner, 
                             disabled={!canEditDraft && !isEditableOwner(kr.owner, policy.editableOwnerAliases)}
                             error={!kr.title.trim() && (publishAttempted || touchedFields.has(`${kr.id}:title`)) ? copy.requiredKr : undefined}
                           />
+                          {unresolved.includes(kr.id) && !kr.progressBasis && (
+                            <div className="mt-2 flex flex-wrap gap-3 text-xs font-medium text-blue-700">
+                              <button type="button" className="rounded border px-2 py-1" disabled={!canEditDraft && !isEditableOwner(kr.owner, policy.editableOwnerAliases)}
+                                onClick={() => updateKr(objective.id,kr.id,{progress:previousProgress[kr.id]})}>
+                                {lang === "zh" ? "保留草稿" : "Keep draft"} {progressLabel(previousProgress[kr.id])}
+                              </button>
+                              <button type="button" className="rounded border px-2 py-1" disabled={!canEditDraft}
+                                onClick={() => updateKr(objective.id,kr.id,{progress:kr.progress})}>
+                                {lang === "zh" ? "使用已发布" : "Use published"} {progressLabel(kr.progress)}
+                              </button>
+                            </div>
+                          )}
                           {kr.owner !== objective.owner && <span className="text-xs text-slate-500">{copy.owner} · {ownerLabel(kr.owner)}</span>}
                         </div>
                       </div>
@@ -457,7 +525,7 @@ export function OkrEditBoard({ initialDraft, lang, alignmentOptions, teamOwner, 
                 <Lock className="h-4 w-4" />
                 {!publishAttempted && hasIncompleteTitles ? copy.completeToPublish : copy.draftOnly}
               </div>
-              <div className="text-sm font-medium text-slate-500">{saveState === "saved" ? copy.saved : copy.autoSaving}</div>
+              <div className="text-sm font-medium text-slate-500">{pendingChoice ? (lang === "zh" ? "自动保存已暂停" : "Autosave paused") : saveState === "saved" ? copy.saved : saveState === "error" ? copy.publishFailed : copy.autoSaving}</div>
             </div>
           </article>
           );
@@ -498,6 +566,9 @@ export function OkrEditBoard({ initialDraft, lang, alignmentOptions, teamOwner, 
             <p className="mt-2 text-sm leading-6 text-muted-foreground">
               {publishInFlight ? copy.publishingDescription : copy.confirmPublishDescription}
             </p>
+            {progressChanges.length > 0 && <div className="mt-3 max-h-40 overflow-auto text-sm text-blue-800">
+              {progressChanges.map((text,index) => <p key={index}>{text}</p>)}
+            </div>}
             {validation.warnings.length > 0 && (
               <div className="mt-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2">
                 <div className="text-sm font-semibold text-amber-800">{copy.warnings}</div>

@@ -8,12 +8,14 @@ import { localQ4Plan, readQ4Months } from "@/lib/engineering/month-store";
 import { engineeringLive, englishCopy, plan, previewEnabled } from "@/lib/engineering/preview";
 import { liveOwner, readLiveMonths } from "@/lib/engineering/live-months";
 import { previewSession } from "@/lib/engineering/session";
+import { memberLinks } from "@/lib/okr/member-links";
+import { periodsForViewer } from "@/lib/period-stages";
 import { normalizeLang } from "@/lib/i18n";
 import { EngineeringBoard } from "./board";
 import { Q4Board } from "./q4-board";
 import { HistoryBrowser } from "./history-browser";
 import { QuarterPicker } from "./quarter-picker";
-import { activePeriod, validMonth, period, quarterLabel, quarterStatus } from "./model";
+import { activePeriod, validMonth, period, quarterLabel, quarterStatus, type Group } from "./model";
 import s from "./board.module.css";
 
 type Props = {
@@ -23,7 +25,7 @@ type Props = {
 export async function generateMetadata({searchParams}: Props) {
   const id = (await searchParams).period || activePeriod;
   const label = /^\d{4}-q[1-4]$/.test(id) ? " · " + quarterLabel(id) : "";
-  return { title: "Engineering 总表" + label + " | Team OKR" + (previewEnabled() ? " 本地整合版" : "") };
+  return { title: "工程总表" + label + " | Team OKR" + (previewEnabled() ? " 本地整合版" : "") };
 }
 
 export default async function EngineeringPage({ searchParams }: Props) {
@@ -40,6 +42,16 @@ export default async function EngineeringPage({ searchParams }: Props) {
     .filter(({ id }) => !production || access.role === "super_admin" ||
       !adminConfig.periods.some(p => p.id === id && p.status === "planned"));
   if (!choices.some(option => option.id === selected)) notFound();
+  // The master may cover quarters that do not exist in Team OKRs.
+  const sharedPeriod = periodsForViewer(adminConfig, access.role).some(p => p.id === selected);
+  const teamScope = { period: sharedPeriod ? selected : adminConfig.defaultPeriodId };
+  function linkedGroups(groups: Group[]) {
+    if (!sharedPeriod) return groups;
+    const memberHref = memberLinks(adminConfig, selected, lang);
+    return groups.map(group => ({
+      ...group, rows: group.rows.map(kr => ({...kr, ownerHref: memberHref({owner:kr.owner})}))
+    }));
+  }
   if (selected !== period) {
     const snapshot = archive.find(item => item.period === selected);
     if (!snapshot) notFound();
@@ -52,9 +64,9 @@ export default async function EngineeringPage({ searchParams }: Props) {
         redirect("/?" + query);
       }
       const reports = localQ4Plan();
-      if (!reports) return <AppShell active="engineering">
+      if (!reports) return <AppShell active="engineering" teamScope={teamScope}>
         <div className={s.hero}>
-          <h1>{english ? "Engineering OKRs" : "Engineering 总表"}</h1>
+          <h1>{english ? "Engineering OKRs" : "工程总表"}</h1>
           <QuarterPicker current={selected} choices={choices} english={english} />
           <a className={s.source} href={snapshot.source} target="_blank" rel="noopener noreferrer">
             {english ? "Report unavailable · Open Master" : "月报暂不可用 · 查看 Master 原表"}<ExternalLink size={14}/>
@@ -71,16 +83,16 @@ export default async function EngineeringPage({ searchParams }: Props) {
         person = rows.find(kr => kr.owner === cookie || encodeURIComponent(kr.owner) === cookie)?.owner ?? rows[0].owner;
       }
       const actuals = await reportedActuals(reports.actuals, english);
-      return <AppShell active="engineering">
-        <Q4Board data={{...reports,entries,actuals,...englishCopy(english, "q4")}} production={production} initialPerson={person} english={english} choices={choices} source={snapshot.source}
+      return <AppShell active="engineering" teamScope={teamScope}>
+        <Q4Board data={{...reports,groups:linkedGroups(reports.groups),entries,actuals,...englishCopy(english, "q4")}} production={production} initialPerson={person} english={english} choices={choices} source={snapshot.source}
           master={snapshot.teams.find(team => team.name === "Engineering")}/>
       </AppShell>;
     }
     const past = await readPastProgress(selected, snapshot.teams);
-    return <AppShell active="engineering">
+    return <AppShell active="engineering" teamScope={teamScope}>
       <div className={s.board} data-meeting={false}>
         <div className={s.hero}>
-          <h1>{english ? "Engineering OKRs" : "Engineering 总表"}</h1>
+          <h1>{english ? "Engineering OKRs" : "工程总表"}</h1>
           <QuarterPicker current={selected} choices={choices} english={english} />
           <span className={s.archived}><LockKeyhole size={14} />{quarterStatus(selected, english)} · {english ? "Read only" : "只读"}</span>
         </div>
@@ -89,13 +101,16 @@ export default async function EngineeringPage({ searchParams }: Props) {
     </AppShell>;
   }
 
-  if (production) return <AppShell active="engineering">
-    <EngineeringBoard data={{...plan(),...englishCopy(english)}} choices={choices} production
-      personAtStart="" startMonth={1} startMonthly={false} english={english} startRevision={false}/>
-  </AppShell>;
+  if (production) {
+    const current = plan();
+    return <AppShell active="engineering" teamScope={teamScope}>
+      <EngineeringBoard data={{...current,groups:linkedGroups(current.groups),...englishCopy(english)}} choices={choices} production
+        personAtStart="" startMonth={1} startMonthly={false} english={english} startRevision={false}/>
+    </AppShell>;
+  }
   const {data, initialPerson, initialMonth} = await previewSession();
-  return <AppShell active="engineering">
-    <EngineeringBoard data={{...data,teams:[],...englishCopy(english)}} choices={choices} personAtStart={initialPerson}
+  return <AppShell active="engineering" teamScope={teamScope}>
+    <EngineeringBoard data={{...data,groups:linkedGroups(data.groups),teams:[],...englishCopy(english)}} choices={choices} personAtStart={initialPerson}
       startMonth={q.month ? validMonth(q.month) : initialMonth} startMonthly={q.tab==="monthly" || !!q.edit}
       startEdit={q.edit} startDetail={q.detail} english={english} startRevision={q.revision==="1"} />
   </AppShell>;

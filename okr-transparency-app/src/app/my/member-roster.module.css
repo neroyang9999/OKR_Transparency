@@ -1,0 +1,102 @@
+.member {
+  display:flex;
+  align-items:center;
+  gap:12px;
+  width:100%;
+  padding:12px 16px;
+  border-top:1px solid var(--line);
+  text-align:left;
+  color:#315dc7;
+}
+.member > span:first-child {margin-right:auto;font-weight:550}
+.member > svg {color:#8191a8;flex:none}
+.member:hover {background:#f6f9ff}
+.member[aria-expanded=true] {background:#ecf3ff;box-shadow:inset 3px 0 #4079ed}
+.drawer {
+  --line:#e2e8f0;
+  line-height:1.55;
+  overflow-wrap:anywhere;
+  position:fixed;
+  inset:0 0 0 auto;
+  margin:0;
+  width:min(620px,46vw);
+  height:100dvh;
+  max-height:none;
+  max-width:100%;
+  padding:0;
+  background:#f6f8fc;
+  color:#182941;
+  border:0;
+  border-left:1px solid #dbe3ef;
+  box-shadow:-8px 0 32px #2038521a;
+  font-size:14px;
+  overflow:hidden;
+}
+.drawer:popover-open {display:flex;flex-direction:column}
+.drawer::backdrop {background:transparent;pointer-events:none}
+.toolbar,.toolbar button,.profile,.profile a,.profile h2,.progress,.result > div:first-child {
+  display:flex;
+  align-items:center;
+  gap:8px;
+}
+.toolbar,.profile {flex:none;background:white;border-bottom:1px solid var(--line)}
+.toolbar {padding:12px 20px}
+.toolbar > span:first-child {margin-right:auto;font-size:16px;font-weight:600}
+.toolbar button {justify-content:center;width:32px;height:32px;border-radius:7px;border:1px solid #e0e6ef}
+.toolbar button:enabled:hover {color:#235bcf;background:#edf4ff}
+.toolbar button:disabled {color:#b9c2cf;cursor:default}
+.toolbar .close {margin-left:8px;border:0}
+.position,.progress {font-variant-numeric:tabular-nums}
+.position {color:#596c85;font-size:13px}
+.profile {padding:20px 24px;gap:14px}
+.profile h2 {font-size:20px;font-weight:650;line-height:1.35;flex-wrap:wrap}
+.profile p,.count {font-size:13px;color:#61728a}
+.profile p {margin-top:4px}
+.profile a {margin-left:auto;gap:3px;color:#315dc7;font-size:13px;white-space:nowrap}
+.profile a:hover {text-decoration:underline}
+.avatar,.objective h3 > span:first-child {
+  display:grid;
+  flex:none;
+  place-items:center;
+  width:32px;
+  height:32px;
+  background:#4479ed;
+  color:white;
+  font-size:14px;
+  font-weight:600;
+  border-radius:50%;
+}
+.avatar {width:46px;height:46px;font-size:17px;background:linear-gradient(130deg,#436ef0,#46badf)}
+.body {overflow-y:auto;overscroll-behavior:contain;padding:16px 20px 28px;min-height:0}
+.objective {background:white;border:1px solid #dde5f0;border-radius:10px;padding:18px;margin-top:12px}
+.objective h3 {display:grid;gap:10px;font-weight:600;grid-template-columns:auto minmax(0,1fr) auto;align-items:start;font-size:16px;line-height:1.5}
+.objective h3 > span:last-child,.result > div:first-child > span:last-child {flex:none;white-space:nowrap;margin-left:auto}
+.progress {font-size:13px;margin-top:10px}
+.progress > span {flex:1;height:6px;border-radius:4px;background:#e8eef7;overflow:hidden}
+.progress i {display:block;height:100%;background:#477afa;border-radius:inherit}
+.progress strong {min-width:40px;text-align:right;font-weight:600}
+.result {border-top:1px solid #edf1f7;margin-top:14px;padding-top:14px}
+.result > div:first-child {align-items:baseline;font-weight:500}
+.result > div:first-child > span:first-child {color:#687b96;font-size:12px;flex:none}
+.result .progress {margin:6px 0 0 31px}
+.result .progress > span {height:4px}
+.result .progress i {background:#76a4f6}
+.result p,.note {font-size:13px;color:#566a82;margin-top:8px}
+.note {margin-top:14px;background:#f5f8fe;border-radius:7px;padding:10px 12px}
+.empty {padding:52px 18px;text-align:center;color:#63738a}
+@media(max-width:900px) {
+  .drawer {width:min(100%,560px)}
+  .drawer::backdrop {background:#14294126}
+  .member {padding:10px;gap:7px}
+  .profile {padding:14px;gap:9px}
+  .profile h2 {font-size:17px}
+  .body,.objective {padding:12px}
+  .objective h3 {font-size:15px}
+  .toolbar {padding:10px 12px;gap:5px}
+  .toolbar .close {margin-left:0}
+  .avatar {width:36px;height:36px;font-size:14px}
+}
+@media(prefers-reduced-motion:no-preference) {
+  .drawer:popover-open {animation:slide .17s ease-out}
+}
+@keyframes slide {from {transform:translateX(32px);opacity:.45}}

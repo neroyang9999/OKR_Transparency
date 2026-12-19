@@ -40,7 +40,7 @@ export function validateOkrGraph(records: OkrRecord[]): OkrGraphValidation {
       errors.push(`${record.okr_id}: KR cannot define aligned_to_id`);
     }
     if (record.aligned_to_id && !byId.has(record.aligned_to_id)) {
-      errors.push(`${record.okr_id}: alignment target ${record.aligned_to_id} does not exist`);
+      errors.push(`${record.okr_id}: alignment target ${record.aligned_to_id} does not exist (请先调整 ${record.team} 的对齐关系)`);
     }
     const parent = record.parent_id ? byId.get(record.parent_id) : undefined;
     if (record.kr && parent?.kr) errors.push(`${record.okr_id}: KR parent must be an Objective`);

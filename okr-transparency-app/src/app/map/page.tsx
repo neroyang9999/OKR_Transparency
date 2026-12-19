@@ -2,7 +2,8 @@ import { AppShell } from "@/components/app-shell";
 import { LoginPanel } from "@/components/login-panel";
 import { OkrAlignmentMap } from "@/components/okr-alignment-map";
 import { loadPersonNames } from "@/lib/admin/person-names";
-import { teamOwnerDisplayNames } from "@/lib/admin/team-owners";
+import { memberLinks } from "@/lib/okr/member-links";
+import { resolveTeamOwner, teamOwnerDisplayNames } from "@/lib/admin/team-owners";
 import { getPageAccess } from "@/lib/admin/page-access";
 import { readPeriodRecords } from "@/lib/okr/drafts";
 import { hrefWithLang, normalizeLang, t, type Lang } from "@/lib/i18n";
@@ -36,8 +37,13 @@ export default async function MapPage({
   const [periodRecords, names] = await Promise.all([readPeriodRecords(selectedPeriod), loadPersonNames(pageAccess.adminConfig)]);
   const teamScope = buildMapTeamScope(teams, periodRecords ?? [], params.team);
   const teamOwners = teamOwnerDisplayNames(users, teams, user => names.user(user)[lang]);
-  // Resolve identities on the server, keeping emails and authorization aliases out of the canvas props.
-  const model = buildAlignmentMapModel(teamScope.records, teams, teamOwners, names.record);
+  const memberHref = memberLinks(pageAccess.adminConfig, selectedPeriod, lang);
+  const model = buildAlignmentMapModel(teamScope.records, teams, teamOwners, names.record, memberHref);
+  for (const band of [...model.groups, ...model.secondLevelGroups]) {
+    const team = teams.find(item => item.enabled && item.name === band.team);
+    const owner = team && resolveTeamOwner(users, team);
+    if (owner) band.ownerHref = memberHref({team: band.team, owner: owner.email});
+  }
 
   return (
     <AppShell active="okrMap" teamScope={{ team: teamScope.selectedTeam, period: selectedPeriod }}>

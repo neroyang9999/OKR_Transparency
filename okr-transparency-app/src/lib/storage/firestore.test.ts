@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { documentIdFromParts } from "./document-ids";
-import { decodeFirestoreFields, encodeFirestoreFields, listFirestoreCollection, queryFirestoreCollection } from "./firestore";
+import { commitFirestoreDocuments, FirestorePreconditionError, decodeFirestoreFields, encodeFirestoreFields, listFirestoreCollection, queryFirestoreCollection } from "./firestore";
 
 vi.mock("googleapis", () => ({
   google: {
@@ -69,6 +69,27 @@ describe("Firestore collection reads", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("sends the version-guarded snapshot and weekly note as one commit", async () => {
+    fetchMock.mockResolvedValueOnce(new Response("{}", {status:200}));
+    await commitFirestoreDocuments([
+      {path:"okrPeriodSnapshots/a",value:{records:[]},currentDocument:{updateTime:"v1"}},
+      {path:"okrProgressNotes/b",value:{risks:"keep"}}
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toMatch(/documents:commit$/);
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body).writes).toEqual([
+      {update:{name:expect.stringMatching(/documents\/okrPeriodSnapshots\/a$/), fields:encodeFirestoreFields({records:[]})},currentDocument:{updateTime:"v1"}},
+      {update:{name:expect.stringMatching(/documents\/okrProgressNotes\/b$/),fields:encodeFirestoreFields({risks:"keep"})}}
+    ]);
+  });
+
+  it("recognizes a failed atomic write precondition", async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({error:{status:"FAILED_PRECONDITION"}},{status:400}));
+    await expect(commitFirestoreDocuments([{path:"a/b",value:{}}])).rejects.toBeInstanceOf(FirestorePreconditionError);
   });
 
   it("follows nextPageToken so a collection larger than one page is read in full", async () => {
