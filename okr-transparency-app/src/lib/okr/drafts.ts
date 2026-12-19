@@ -1,21 +1,22 @@
-import { createHash } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { promises as fs } from "fs";
 import path from "path";
 import { dataDir } from "../storage/data-dir";
-import { draftToRecords, filterDraftByOwner, mergeDraftByOwner, normalizeDraft, recordsToDraft, validateDraft, type OkrDraft } from "./edit-types";
+import { draftToRecords, filterDraftByOwner, mergeDraftByOwner, normalizeDraft, reconcileDraftProgress, recordsToDraft, refreshObjectiveAfterCheckIn, validateDraft, type OkrDraft } from "./edit-types";
 import { readOkrSnapshotState, SnapshotConflictError, writeOkrSnapshot } from "./store";
 import type { OkrRecord, OkrSnapshot } from "./types";
 import { documentIdFromParts } from "../storage/document-ids";
-import { FirestorePreconditionError, listFirestoreCollection, readFirestoreDocument, readFirestoreDocumentWithMetadata, writeFirestoreDocument } from "../storage/firestore";
+import { commitFirestoreDocuments, FirestorePreconditionError, listFirestoreCollection, readFirestoreDocument, readFirestoreDocumentWithMetadata, writeFirestoreDocument } from "../storage/firestore";
 import { isFirestoreStorageEnabled } from "../storage/mode";
 import { readAdminConfig, type AdminConfig } from "../admin/config";
 import { adminTeamNameCandidates, resolveAdminTeamName } from "../admin/team-rename";
 import { validateOkrGraph, validateOkrRecordQuality } from "./graph-validation";
 import { buildPublicationCandidate } from "./publication-candidate";
-import { readSnapshotVersion, writeSnapshotVersion } from "./snapshot-versions";
+import { readSnapshotVersion, writeSnapshotVersion, type SnapshotVersion } from "./snapshot-versions";
 import { canonicalOwnerName } from "../team-names";
 import type { OkrOwnerScope } from "./owner-scope";
 import { writeAppLog } from "../app-log";
+import { prepareNoteWrite, writeProgressNote, type ProgressNote } from "./progress-notes";
 import { previewEnabled } from "../engineering/preview";
 
 const draftPath = path.join(dataDir, "okr-drafts.json");
@@ -54,8 +55,8 @@ type PeriodSnapshotState = {
   revision: string;
 };
 
-export async function readDraft(team: string, periodId: string): Promise<OkrDraft> {
-  const config = await readAdminConfig();
+// The action center only needs saved drafts. Missing teams must not re-read the period snapshot.
+export async function readStoredDraft(team: string, periodId: string, config: AdminConfig): Promise<OkrDraft | null> {
   const resolvedTeam = resolveAdminTeamName(config, team);
   const teamCandidates = adminTeamNameCandidates(config, resolvedTeam);
   if (isFirestoreStorageEnabled()) {
@@ -70,16 +71,24 @@ export async function readDraft(team: string, periodId: string): Promise<OkrDraf
     if (existing) return canonicalizeDraft(existing, resolvedTeam);
   }
 
+  return null;
+}
+
+export async function readDraft(team: string, periodId: string): Promise<OkrDraft> {
+  const config = await readAdminConfig();
+  const stored = await readStoredDraft(team, periodId, config);
+  if (stored) return stored;
+  const resolvedTeam = resolveAdminTeamName(config, team);
   // A period nobody has published into starts blank. Seeding it from another
   // period's records would carry last quarter's objectives, ids included, into
   // this quarter's draft.
-  const state = await readPeriodSnapshotState(periodId);
+  const state = await readPeriodSnapshotState(periodId, config);
   return { ...recordsToDraft(state.records ?? [], resolvedTeam, periodId), updatedAt: state.updatedAt ?? "" };
 }
 
 export class DraftConflictError extends Error {
-  constructor() {
-    super("草稿已更新，请先复制未保存的内容，再刷新核对。Draft changed. Copy your edits and reload.");
+  constructor(message = "草稿已更新，请先复制未保存的内容，再刷新核对。Draft changed. Copy your edits and reload.") {
+    super(message);
   }
 }
 
@@ -121,10 +130,54 @@ export async function writeDraft(draft: OkrDraft, teamOwner = draft.team, forceO
   return nextDraft;
 }
 
+export function recordRevision(row: OkrRecord) {
+  const sorted = JSON.stringify(row, (_, value) => value && typeof value === "object" && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).sort(([a],[b]) => a.localeCompare(b))) : value);
+  return createHash("sha256").update(sorted).digest("hex");
+}
+
+function inScope(row: OkrRecord, scope: OkrOwnerScope) {
+  return (row.objective_scope ?? "team") === scope.objectiveScope &&
+    (scope.objectiveScope === "team" || row.owner_email?.toLowerCase() === scope.ownerEmail?.toLowerCase());
+}
+
 export async function writeOwnerScopedDraft(draft: OkrDraft, ownerScope: OkrOwnerScope) {
   const current = await readDraft(draft.team, draft.periodId);
   if (draft.updatedAt !== current.updatedAt) throw new DraftConflictError();
+  const records = await readPeriodRecords(draft.periodId) ?? [];
+  const previous = filterDraftByOwner(current, ownerScope.aliases, ownerScope.owner, ownerScope);
+  const { unresolved } = reconcileDraftProgress(previous, records);
+  const incoming = new Map(draft.objectives.flatMap(o => o.keyResults.map(k => [k.id, k] as const)));
+  for (const id of unresolved) {
+    const kr = incoming.get(id);
+    const score = records.find(row => row.okr_id === id)?.score;
+    const live = score == null ? null : Number((score * 100).toFixed(8));
+    if (!kr || kr.progressBasis?.value !== live || (kr.progress !== live && kr.progressEdit?.from !== live)) {
+      throw new DraftConflictError("请先选择保留哪一版进度。Resolve progress differences before saving.");
+    }
+  }
+  for (const objective of previous.objectives) for (const old of objective.keyResults) {
+    const kr = incoming.get(old.id);
+    if (!kr) continue;
+    if (kr.weight !== old.weight || old.weightEdited) kr.weightEdited = true;
+    // Published drafts saved by an already-open editor can lag behind a check-in.
+    if (!kr.progressBasis && objective.status === "published") kr.progressBasis = {value: old.progress};
+  }
   const merged = mergeDraftByOwner(current, draft, ownerScope.owner, ownerScope.aliases, "draft", ownerScope);
+  const removed = new Set(merged.removedIds);
+  const revisions = { ...current.removalRevisions };
+  for (const row of records) {
+    if (row.team !== draft.team || !inScope(row, ownerScope) || !removed.has(row.okr_id)) continue;
+    if (!current.removedIds?.includes(row.okr_id)) {
+      const expected = draft.removalRevisions?.[row.okr_id];
+      if (expected && expected !== recordRevision(row)) throw new DraftConflictError("删除项已有新进展，请刷新核对。");
+      const reference = records.find(other => other.aligned_to_id === row.okr_id &&
+        !(other.team === draft.team && inScope(other, ownerScope) && removed.has(other.okr_id)));
+      if (reference) throw new DraftConflictError(`${reference.team} · ${reference.okr_id} 仍引用 ${row.okr_id}，请先重新对齐。Reassign the alignment before deleting.`);
+      revisions[row.okr_id] = recordRevision(row);
+    }
+  }
+  merged.removalRevisions = Object.fromEntries(Object.entries(revisions).filter(([id]) => removed.has(id)));
   return writeDraft(merged, ownerScope.owner, false, true, current.updatedAt);
 }
 
@@ -138,10 +191,6 @@ export async function publishDraft(team: string, periodId: string, teamOwner = t
   }
 
   const normalizedDraft = normalizeDraft(publishableDraft, ownerScope?.owner ?? teamOwner, false);
-  const publishedRecords = draftToRecords({
-    ...normalizedDraft,
-    objectives: normalizedDraft.objectives.map((objective) => ({ ...objective, status: "published" }))
-  }, ownerScope?.owner ?? teamOwner, false);
 
   // Every team publishes into the period's one shared snapshot document, so
   // simultaneous publishes from unrelated teams collide on its optimistic lock.
@@ -150,6 +199,17 @@ export async function publishDraft(team: string, periodId: string, teamOwner = t
   for (let attempt = 1; ; attempt += 1) {
     const currentState = await readPeriodSnapshotState(periodId);
     const currentRecords = currentState.records ?? [];
+    for (const row of currentRecords) {
+      if (row.team !== team || (ownerScope && !inScope(row, ownerScope)) || !draft.removedIds?.includes(row.okr_id)) continue;
+      if (draft.removalRevisions?.[row.okr_id] !== recordRevision(row)) {
+        throw new DraftConflictError(`${row.okr_id} 已更新，请刷新并重新确认删除。Refresh and review the deletion.`);
+      }
+    }
+    const {draft: reconciled, unresolved} = reconcileDraftProgress(normalizedDraft, currentRecords);
+    if (unresolved.length) {
+      throw new DraftConflictError("KR 进度已被更新，未发布。请重新打开草稿核对进度。Progress changed. Reopen the draft before publishing.");
+    }
+    const publishedRecords = draftToRecords(reconciled, ownerScope?.owner ?? teamOwner, false, currentRecords);
     const candidate = buildPublicationCandidate(currentRecords, publishedRecords, {
       team,
       removedIds: draft.removedIds ?? [],
@@ -169,8 +229,23 @@ export async function publishDraft(team: string, periodId: string, teamOwner = t
       };
     }
 
+    for (const objective of reconciled.objectives) {
+      for (const kr of objective.keyResults) {
+        delete kr.progressEdit;
+        delete kr.progressBasis;
+        delete kr.weightEdited;
+      }
+    }
+    const publishedDraft = ownerScope
+      ? mergeDraftByOwner(draft, reconciled, ownerScope.owner, ownerScope.aliases, "published", ownerScope)
+      : { ...draft, objectives: reconciled.objectives.map(objective => ({ ...objective, status: "published" as const })) };
+    const remaining = new Set(nextPeriodRecords.map(record => record.okr_id));
+    publishedDraft.removedIds = draft.removedIds?.filter(id => remaining.has(id)) ?? [];
+    publishedDraft.removalRevisions = Object.fromEntries(Object.entries(draft.removalRevisions ?? {}).filter(([id]) => remaining.has(id)));
     try {
-      await writePeriodRecords(periodId, nextPeriodRecords, currentState.revision);
+      await writePeriodRecords(periodId, nextPeriodRecords, currentState.revision, {
+        team, actor, before: currentRecords, draft: publishedDraft
+      });
     } catch (error) {
       if (error instanceof SnapshotConflictError && attempt < snapshotWriteAttempts) {
         await pauseBeforeRetry(attempt);
@@ -178,29 +253,7 @@ export async function publishDraft(team: string, periodId: string, teamOwner = t
       }
       throw error;
     }
-
-    // Recorded only once the snapshot write has landed, so a lost race cannot
-    // leave a restore point for a publish that never happened.
-    await writeSnapshotVersion({
-      periodId,
-      team,
-      actor,
-      records: currentRecords.filter((record) => record.team === team)
-    });
     await mirrorDefaultPeriodSnapshot(periodId, nextPeriodRecords, message);
-    const publishedDraft = ownerScope
-      ? mergeDraftByOwner(draft, normalizedDraft, ownerScope.owner, ownerScope.aliases, "published", ownerScope)
-      : { ...draft, objectives: normalizedDraft.objectives.map(objective => ({ ...objective, status: "published" as const })) };
-    const remaining = new Set(nextPeriodRecords.map(record => record.okr_id));
-    publishedDraft.removedIds = draft.removedIds?.filter(id => remaining.has(id)) ?? [];
-    try {
-      await writeDraft(publishedDraft, ownerScope?.owner ?? teamOwner, false, true, draft.updatedAt);
-    } catch (error) {
-      if (!(error instanceof DraftConflictError)) throw error;
-      // The snapshot committed. Leave any concurrent newer draft pending.
-      candidate.warnings.push("已发布所选版本，较新的草稿已保留。A newer draft was preserved.");
-    }
-
     return {
       snapshot: buildPeriodSnapshot(periodId, nextPeriodRecords, new Date().toISOString(), message),
       errors: [],
@@ -209,32 +262,36 @@ export async function publishDraft(team: string, periodId: string, teamOwner = t
   }
 }
 
-export async function rollbackTeamVersion(versionId: string) {
+export function rollbackRevision(rows: OkrRecord[]) {
+  return createHash("sha256").update(JSON.stringify(rows.map(recordRevision).sort())).digest("hex");
+}
+
+export async function rollbackTeamVersion(versionId: string, expected: string, actor: string) {
   const version = await readSnapshotVersion(versionId);
   if (!version) throw new Error("Snapshot version not found");
-
-  for (let attempt = 1; ; attempt += 1) {
-    const currentState = await readPeriodSnapshotState(version.periodId);
-    const nextPeriodRecords = [
-      ...(currentState.records ?? []).filter((record) => record.team !== version.team),
-      ...version.records
-    ];
-    const validation = validateOkrGraph(nextPeriodRecords);
-    if (validation.errors.length > 0) throw new Error(validation.errors[0]);
-
-    try {
-      await writePeriodRecords(version.periodId, nextPeriodRecords, currentState.revision);
-    } catch (error) {
-      if (error instanceof SnapshotConflictError && attempt < snapshotWriteAttempts) {
-        await pauseBeforeRetry(attempt);
-        continue;
-      }
-      throw error;
-    }
-
-    await mirrorDefaultPeriodSnapshot(version.periodId, nextPeriodRecords, `Rolled back ${version.team} ${version.periodId}`);
-    return version;
+  const { team, periodId } = version;
+  const current = await readPeriodSnapshotState(periodId);
+  const before = current.records ?? [];
+  const isTeam = (row: OkrRecord) => row.team === team && row.objective_scope !== "member";
+  if (!expected || rollbackRevision(before.filter(isTeam)) !== expected) {
+    throw new DraftConflictError("当前团队数据已变化，请重新预览。");
   }
+  const restored = version.records.filter(isTeam);
+
+  const records = [...before.filter(row => !isTeam(row)), ...restored];
+  const validation = validateOkrGraph(records);
+  if (validation.errors.length) throw new Error(validation.errors[0]);
+  const draft = await readDraft(team, periodId);
+  if (draft.objectives.some(o => o.objectiveScope !== "member" && o.status === "draft") ||
+      draft.removedIds?.some(id => before.some(row => isTeam(row) && row.okr_id === id))) {
+    throw new DraftConflictError("团队有未发布的修改，请先处理团队草稿。");
+  }
+  if (rollbackRevision(restored) === expected) throw new DraftConflictError("团队目标未变化，无需回滚。");
+  draft.objectives = [...draft.objectives.filter(o => o.objectiveScope === "member"),
+    ...recordsToDraft(restored, team, periodId).objectives];
+  await writePeriodRecords(periodId, records, current.revision, { team, actor, before, draft });
+  await mirrorDefaultPeriodSnapshot(periodId, records, `Rolled back ${team} ${periodId}`);
+  return version;
 }
 
 export async function updatePublishedRecordProgress(input: {
@@ -245,6 +302,9 @@ export async function updatePublishedRecordProgress(input: {
   progress?: number | null;
   confidence?: OkrSnapshot["records"][number]["confidence"];
   risks?: string;
+  expected?: Pick<OkrRecord, "actual" | "score" | "confidence" | "risks" | "owner">;
+  note?: ProgressNote;
+  previousNoteAt?: string | null;
   actor: string;
 }) {
   if (input.progress !== undefined && input.progress !== null && (!Number.isFinite(input.progress) || input.progress < 0 || input.progress > 100)) {
@@ -258,6 +318,9 @@ export async function updatePublishedRecordProgress(input: {
     score: input.progress !== undefined ? (input.progress === null ? null : input.progress / 100) : record.score,
     confidence: input.confidence ?? record.confidence,
     risks: input.risks !== undefined ? input.risks.trim() : record.risks,
+    localized: input.risks !== undefined && input.risks.trim() !== record.risks && record.localized?.risks
+      ? {...record.localized, risks:undefined} : record.localized,
+    progress_revision: randomUUID(),
     last_update: today
   } : record;
 
@@ -271,12 +334,21 @@ export async function updatePublishedRecordProgress(input: {
     if (!currentRecord) throw new Error("Published OKR record not found");
     if (!currentRecord.kr) throw new Error("Progress values must be updated on a KR");
 
+    const previous = input.expected;
+    if (previous && (previous.actual !== currentRecord.actual || previous.score !== currentRecord.score ||
+        previous.confidence !== currentRecord.confidence || previous.risks !== currentRecord.risks ||
+        previous.owner !== currentRecord.owner)) {
+      throw new SnapshotConflictError();
+    }
     const nextPeriodRecords = currentPeriodRecords.map(updateRecord);
+    refreshObjectiveAfterCheckIn(nextPeriodRecords, currentRecord);
     const validation = validateOkrGraph(nextPeriodRecords);
     if (validation.errors.length > 0) throw new Error(validation.errors[0]);
 
     try {
-      await writePeriodRecords(input.periodId, nextPeriodRecords, currentState.revision);
+      await writePeriodRecords(input.periodId, nextPeriodRecords, currentState.revision, {
+        team: input.team, actor: input.actor, before: currentPeriodRecords, note: input.note, previousNoteAt: input.previousNoteAt
+      });
     } catch (error) {
       if (error instanceof SnapshotConflictError && attempt < snapshotWriteAttempts) {
         await pauseBeforeRetry(attempt);
@@ -285,12 +357,6 @@ export async function updatePublishedRecordProgress(input: {
       throw error;
     }
 
-    await writeSnapshotVersion({
-      periodId: input.periodId,
-      team: input.team,
-      actor: input.actor,
-      records: currentPeriodRecords.filter((record) => record.team === input.team)
-    });
     await mirrorDefaultPeriodSnapshot(input.periodId, nextPeriodRecords, `Updated ${input.recordId} progress`);
     return;
   }
@@ -302,8 +368,8 @@ export async function updatePublishedRecordProgress(input: {
  * reading it as "the default period" serves the wrong quarter the moment the
  * default moves on.
  */
-export async function readPeriodRecords(periodId: string) {
-  return (await readPeriodSnapshotState(periodId)).records;
+export async function readPeriodRecords(periodId: string, config?: AdminConfig) {
+  return (await readPeriodSnapshotState(periodId, config)).records;
 }
 
 export async function readPeriodSnapshot(periodId: string): Promise<OkrSnapshot> {
@@ -311,13 +377,13 @@ export async function readPeriodSnapshot(periodId: string): Promise<OkrSnapshot>
   return buildPeriodSnapshot(periodId, state.records ?? [], state.updatedAt ?? new Date().toISOString(), `Period ${periodId}`);
 }
 
-async function readPeriodSnapshotState(periodId: string): Promise<PeriodSnapshotState> {
+async function readPeriodSnapshotState(periodId: string, knownConfig?: AdminConfig): Promise<PeriodSnapshotState> {
   if (previewEnabled() && periodId === "2027-q1") {
     const { projectPreview, previewData } = await import("../engineering/projection");
     const records = projectPreview(await previewData());
     return { records, updatedAt: null, revision: "local-preview" };
   }
-  const config = await readAdminConfig();
+  const config = knownConfig ?? await readAdminConfig();
   const { stored, revision } = isFirestoreStorageEnabled()
     ? await readFirestorePeriodSnapshot(periodId)
     : await readFilePeriodSnapshot(periodId);
@@ -383,8 +449,8 @@ async function anyPeriodSnapshotStored() {
  * change that has already landed in the period snapshot.
  */
 async function mirrorDefaultPeriodSnapshot(periodId: string, records: OkrRecord[], message: string) {
-  if (periodId !== (await readAdminConfig()).defaultPeriodId) return;
   try {
+    if (periodId !== (await readAdminConfig()).defaultPeriodId) return;
     await writeOkrSnapshot(buildPeriodSnapshot(periodId, records, new Date().toISOString(), message));
   } catch (error) {
     await writeAppLog({
@@ -393,7 +459,7 @@ async function mirrorDefaultPeriodSnapshot(periodId: string, records: OkrRecord[
       event: "current_snapshot_mirror_failed",
       message: "Could not mirror the default period into okrSnapshots/current",
       details: { periodId, error: error instanceof Error ? error.message : String(error) }
-    });
+    }).catch(() => undefined);
   }
 }
 
@@ -461,13 +527,40 @@ function serializePeriodFileWrite(write: () => Promise<void>) {
  * Pass the `revision` read alongside the records being replaced; the write is
  * refused with `SnapshotConflictError` if anyone else wrote the period since.
  */
-export async function writePeriodRecords(periodId: string, records: OkrRecord[], expectedRevision?: string) {
+type PeriodChange = {
+  team: string;
+  actor: string;
+  before: OkrRecord[];
+  draft?: OkrDraft;
+  note?: ProgressNote;
+  previousNoteAt?: string | null;
+};
+
+export async function writePeriodRecords(periodId: string, records: OkrRecord[], expectedRevision?: string, change?: PeriodChange) {
+  const { note, draft } = change ?? {};
+  const version: SnapshotVersion | undefined = change && {
+    id: documentIdFromParts([periodId, change.team, randomUUID()]),
+    periodId, team: change.team, actor: change.actor, createdAt: new Date().toISOString(),
+    records: change.before.filter(row => row.team === change.team)
+  };
+  const nextDraft = draft && { ...draft, updatedAt: new Date(Math.max(Date.now(), (Date.parse(draft.updatedAt) || 0) + 1)).toISOString() };
   const nextPeriod: StoredPeriodSnapshot = { periodId, updatedAt: new Date().toISOString(), records, authoritative: true };
   if (isFirestoreStorageEnabled()) {
     try {
-      await writeFirestoreDocument(periodDocumentPath(periodId), nextPeriod, expectedRevision === "missing"
-        ? { exists: false }
-        : expectedRevision ? { updateTime: expectedRevision } : {});
+      const condition = expectedRevision === "missing" ? {exists:false}
+        : expectedRevision ? {updateTime:expectedRevision} : undefined;
+      const writes: Parameters<typeof commitFirestoreDocuments>[0] = [
+        { path: periodDocumentPath(periodId), value: nextPeriod, currentDocument: condition }
+      ];
+      if (version) writes.push({ path: "okrSnapshotVersions/" + version.id, value: version, currentDocument: { exists: false } });
+      if (draft && nextDraft) {
+        const path = draftDocumentPath(draft.team, periodId);
+        const stored = await readFirestoreDocumentWithMetadata<OkrDraft>(path);
+        if (stored && stored.value.updatedAt !== draft.updatedAt) throw new DraftConflictError();
+        writes.push({ path, value: nextDraft, currentDocument: stored ? {updateTime: stored.updateTime} : {exists: false} });
+      }
+      if (note) writes.push(await prepareNoteWrite(note, change?.previousNoteAt));
+      await commitFirestoreDocuments(writes);
     } catch (error) {
       if (error instanceof FirestorePreconditionError) throw new SnapshotConflictError();
       throw error;
@@ -489,6 +582,24 @@ export async function writePeriodRecords(periodId: string, records: OkrRecord[],
     await fs.mkdir(dataDir, { recursive: true });
     await fs.writeFile(temporaryPath, JSON.stringify({ version: 1, periods }, null, 2), "utf8");
     await replaceFile(temporaryPath, periodSnapshotPath);
+    try {
+      if (version) await writeSnapshotVersion(version);
+      if (draft && nextDraft) {
+        const drafts = await readDraftFile();
+        const index = drafts.drafts.findIndex(item => item.team === draft.team && item.periodId === periodId);
+        if (index >= 0 && drafts.drafts[index].updatedAt !== draft.updatedAt) throw new DraftConflictError();
+        if (index < 0) drafts.drafts.push(nextDraft);
+        else drafts.drafts[index] = nextDraft;
+        const temp = draftPath + "." + randomUUID() + ".tmp";
+        await fs.writeFile(temp, JSON.stringify(drafts, null, 2), "utf8");
+        await replaceFile(temp, draftPath);
+      }
+      if (note) await writeProgressNote(note, {now:new Date(note.updatedAt), previousNoteAt: change?.previousNoteAt ?? null});
+    } catch (error) {
+      await fs.writeFile(temporaryPath, JSON.stringify(file, null, 2), "utf8");
+      await replaceFile(temporaryPath, periodSnapshotPath);
+      throw error;
+    }
   });
 }
 

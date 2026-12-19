@@ -45,13 +45,13 @@ vi.mock("@/lib/engineering/preview", () => ({ previewEnabled: () => true }));
 vi.mock("@/lib/admin/page-access", () => ({
   getPageAccess: async (period: string) => {
     const id = period === "2027-q1" ? period : "2026-q3";
-    return { access: { role: "user" }, adminConfig: { defaultPeriodId: id, periods: [{ id }] } };
+    return { access: { role: "user" }, adminConfig: { defaultPeriodId: id, periods: [{ id }], teams: [], users: [] } };
   }
 }));
 vi.mock("@/lib/okr/drafts", () => ({
   readPeriodSnapshot: async () => ({
     records: Array.from({ length: 26 }, (_, i) => ({
-      okr_id: "KR " + i, objective: "Goal " + i, team: i < 5 ? "QA" : "AI",
+      okr_id: "KR " + i, owner: "Test", objective: "Goal " + i, team: i < 5 ? "QA" : "AI",
       score: 0.4, confidence: i === 25 ? "Green" : "Yellow"
     }))
   })
@@ -97,6 +97,19 @@ describe("team navigation", () => {
     for (const path of ["/", "/map", "/search"]) expect(html).toContain(`href="${path}?lang=en"`);
   });
 
+  it("carries a confirmed shared quarter from engineering without copying the master team", () => {
+    visit("/engineering", "period=2026-q3&team=QA&lang=en");
+    const html = renderToStaticMarkup(<AppShell active="engineering" teamScope={{period:"2026-q3"}}>Test</AppShell>);
+    for (const path of ["/", "/map", "/search"]) expect(html).toContain(`href="${path}?period=2026-q3&amp;lang=en"`);
+  });
+
+  it("labels a different team period instead of reusing the master quarter", () => {
+    visit("/engineering", "period=2026-q4");
+    const html = renderToStaticMarkup(<AppShell active="engineering" teamScope={{period:"2026-q3"}}>Test</AppShell>);
+    expect(html).toContain('href="/?period=2026-q3"');
+    expect(html).toContain("团队 OKR · 2026 Q3");
+  });
+
   it("keeps the default team link free of Master, preview and editor parameters", () => {
     visit("/engineering", "tab=monthly&month=11&edit=a&group=Application");
     const html = renderToStaticMarkup(<AppShell active="engineering">Test</AppShell>);
@@ -120,22 +133,25 @@ describe("team navigation", () => {
     expect(preventDefault).toHaveBeenCalledTimes(1);
   });
 
-  it("protects unsaved team drafts across navigation, language, team, member and period changes", () => {
+  it("keeps member previews on the team page and guards navigation away from unsaved drafts", () => {
     visit("/", "team=QA&period=2026-q3&mode=edit");
     const member = { email: "test@example.org", displayName: { zh:"测试", en:"Test" }, role: "user" };
     const child = { name: "AI", owner: member, color: "blue", members: [] };
     const items = [{ ...child, name: "QA", members: [member], children: [child] }];
-    renderToStaticMarkup(<AppShell active="overview">
+    const html = renderToStaticMarkup(<AppShell active="overview">
       <TeamSidebar items={items} selectedTeam="QA" period="2026-q3" lang="zh" />
       <PeriodSwitcher selectedPeriod="2026-q3" selectedTeam="QA" mode="edit" lang="zh" />
     </AppShell>);
+    expect(html).toContain('data-member-href="/?team=QA&amp;period=2026-q3&amp;member=test%40example.org"');
+    expect(html).toContain('aria-haspopup="dialog"');
+    expect(html).not.toContain('<a href="/?team=QA&amp;period=2026-q3&amp;member=');
     const confirm = vi.fn(() => false);
     vi.stubGlobal("document", { querySelector: () => ({}) });
     vi.stubGlobal("window", { confirm });
     const paths = [
       "/my", "/engineering?period=2026-q4", "/teams?team=QA&period=2026-q3",
       "/?team=QA&period=2026-q3&mode=edit&lang=en", "/?team=AI&period=2026-q3",
-      "/?team=QA&member=test%40example.org&period=2026-q3", "/?team=QA&period=2026-q2&mode=edit"
+      "/?team=QA&period=2026-q2&mode=edit"
     ];
     for (const path of paths) {
       const preventDefault = vi.fn();

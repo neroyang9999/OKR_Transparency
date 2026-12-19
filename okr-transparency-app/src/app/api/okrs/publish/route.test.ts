@@ -31,11 +31,31 @@ describe("POST /api/okrs/publish", () => {
     vi.mocked(appendAdminEvent).mockResolvedValue(undefined as never);
   });
 
+  it("rejects legacy publish requests and missing revisions", async () => {
+    for (const payload of [{updatedAt:"old"}, {editorVersion:2}]) {
+      const response = await POST(new NextRequest("http://localhost/api/okrs/publish", {
+        method:"POST", body:JSON.stringify({team:"TPM Team",periodId:"2026-q3",...payload})
+      }));
+      expect(response.status).toBe(409);
+    }
+    expect(publishDraft).not.toHaveBeenCalled();
+  });
+
+  it("returns success with a warning if audit logging fails after the commit", async () => {
+    vi.mocked(appendAdminEvent).mockRejectedValueOnce(new Error("audit down"));
+    const response = await POST(new NextRequest("http://localhost/api/okrs/publish", {
+      method:"POST", body:JSON.stringify({team:"TPM Team",periodId:"2026-q3",editorVersion:2,updatedAt:"rev"})
+    }));
+    expect(response.status).toBe(200);
+    expect((await response.json()).warnings.join()).toContain("audit");
+    expect(publishDraft).toHaveBeenCalledTimes(1);
+  });
+
   it("publishes only the team lead owner scope when no member is selected", async () => {
     const response = await POST(new NextRequest("http://localhost/api/okrs/publish", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ team: "TPM Team", periodId: "2026-q3", updatedAt: "2026-08-10T00:00:00.000Z" })
+      body: JSON.stringify({ editorVersion:2, team: "TPM Team", periodId: "2026-q3", updatedAt: "2026-08-10T00:00:00.000Z" })
     }));
 
     expect(response.status).toBe(200);

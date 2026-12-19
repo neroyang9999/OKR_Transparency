@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { readAdminConfig } from "@/lib/admin/config";
 import { diffVersionRecords } from "@/lib/admin/dashboard";
 import { canManageAdmin, resolveRequestAccess } from "@/lib/admin/permissions";
-import { readPeriodRecords } from "@/lib/okr/drafts";
+import { readPeriodRecords, rollbackRevision } from "@/lib/okr/drafts";
 import { readSnapshotVersion } from "@/lib/okr/snapshot-versions";
 
 export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
@@ -13,6 +13,8 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
   const { id } = await context.params;
   const version = await readSnapshotVersion(decodeURIComponent(id));
   if (!version) return NextResponse.json({ error: "Version not found" }, { status: 404 });
-  const currentRecords = (await readPeriodRecords(version.periodId) ?? []).filter((record) => record.team === version.team);
-  return NextResponse.json({ version, diff: diffVersionRecords(currentRecords, version.records) });
+  const currentRecords = (await readPeriodRecords(version.periodId) ?? []).filter((record) => record.team === version.team && record.objective_scope !== "member");
+  const records = version.records.filter(row => row.team === version.team && row.objective_scope !== "member");
+  return NextResponse.json({ version: { ...version, records, revision: rollbackRevision(currentRecords) },
+    diff: diffVersionRecords(currentRecords, records) }, { headers: { "Cache-Control": "private, no-store" } });
 }

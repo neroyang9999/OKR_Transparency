@@ -26,7 +26,7 @@ describe("publication candidate", () => {
     expect(qa.records.find((record) => record.okr_id === "QA-O1")?.aligned_to_id).toBe("SW-O1-KR1");
   });
 
-  it("clears child-team alignment when its target is removed during a parent-team refill", () => {
+  it("blocks publication instead of clearing child-team alignment when its target is removed during a parent-team refill", () => {
     const current = [
       objective("SW-O1", "Software"),
       kr("SW-O1-KR1", "SW-O1", "Software"),
@@ -35,9 +35,8 @@ describe("publication candidate", () => {
     ];
     const next = buildPublicationCandidate(current, [objective("SW-O2", "Software"), kr("SW-O2-KR1", "SW-O2", "Software")], { team: "Software" });
 
-    expect(validateOkrGraph(next.records).errors).toEqual([]);
-    expect(next.records.find((record) => record.okr_id === "QA-O1")).not.toHaveProperty("aligned_to_id");
-    expect(next.warnings).toContain("QA-O1: removed missing alignment target SW-O1-KR1");
+    expect(validateOkrGraph(next.records).errors.join()).toContain("SW-O1-KR1");
+    expect(next.records.find((record) => record.okr_id === "QA-O1")?.aligned_to_id).toBe("SW-O1-KR1");
   });
 
   it("replaces only the selected owner scope without orphaning the other owner's KRs", () => {

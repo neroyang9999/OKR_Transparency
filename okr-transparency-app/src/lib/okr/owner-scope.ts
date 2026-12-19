@@ -59,6 +59,15 @@ export function teamScopedRecords(records: OkrRecord[]) {
   return records.filter((record) => !isMemberScopedRecord(record));
 }
 
+/** Use the same personal objective identity as publishing, even after a display name changes. */
+export function memberScopedRecords(teamRecords: OkrRecord[], email: string) {
+  const id = email.trim().toLowerCase();
+  const objectives = new Set(teamRecords.filter(row =>
+    !row.kr && isMemberScopedRecord(row) && row.owner_email?.trim().toLowerCase() === id
+  ).map(row => row.okr_id));
+  return teamRecords.filter(row => row.kr ? objectives.has(row.parent_id) : objectives.has(row.okr_id));
+}
+
 function unique(values: string[]) {
   return Array.from(new Set(values.map((value) => value.trim()).filter(Boolean)));
 }

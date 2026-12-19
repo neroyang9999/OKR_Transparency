@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { MemberName } from "./member-name";
 import { ArrowUpRight, CircleAlert, GitBranch } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -8,7 +9,7 @@ import type { OkrRecord } from "@/lib/okr/types";
 import { okrDetailHref } from "@/lib/periods";
 import type { PersonName } from "@/lib/person-names";
 
-export function OkrRecordCard({ record, owner, period, compact = false, lang = "zh" }: { record: OkrRecord; owner: PersonName; period: string; compact?: boolean; lang?: Lang }) {
+export function OkrRecordCard({ record, owner, ownerHref, period, compact = false, lang = "zh" }: { record: OkrRecord; owner: PersonName; ownerHref?: string; period: string; compact?: boolean; lang?: Lang }) {
   return (
     <Card className="transition hover:border-slate-300 hover:shadow-sm">
       <CardContent className={compact ? "p-3" : "p-4"}>
@@ -30,7 +31,7 @@ export function OkrRecordCard({ record, owner, period, compact = false, lang = "
         <div className="mt-3 grid gap-2 text-xs text-slate-600 sm:grid-cols-3">
           <div>
             <span className="text-muted-foreground">{t(lang, "owner")}</span>
-            <div className="mt-0.5 font-medium text-slate-800" title={lang === "zh" ? owner.en : owner.zh}>{owner[lang]}</div>
+            <div className="mt-0.5 font-medium text-slate-800" title={lang === "zh" ? owner.en : owner.zh}><MemberName href={ownerHref}>{owner[lang]}</MemberName></div>
           </div>
           <div>
             <span className="text-muted-foreground">{t(lang, "score")}</span>

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AdminConfig } from "@/lib/admin/config";
-import { isMemberScopedRecord, ownerScopeForMember, ownerScopeForTeam, teamScopedRecords } from "./owner-scope";
+import { memberLinks } from "./member-links";
+import { isMemberScopedRecord, memberScopedRecords, ownerScopeForMember, ownerScopeForTeam, teamScopedRecords } from "./owner-scope";
 import type { OkrRecord } from "./types";
 
 const config = {
@@ -31,6 +32,38 @@ describe("OKR owner scopes", () => {
       ownerEmail: "yang.luo@unitxlabs.com"
     });
     expect(ownerScopeForMember(config, "QA Team", "yang.luo@unitxlabs.com")).toBeNull();
+  });
+});
+
+describe("personal OKR navigation", () => {
+  const personal = {
+    team: "TPM Team", objective_scope: "member", owner_email: "YANG.LUO@UNITXLABS.COM",
+    owner: "Former name", okr_id: "O1", kr: ""
+  } as OkrRecord;
+
+  it("preserves the quarter and language, and resolves KR owners independently of parent email", () => {
+    const link = memberLinks(config, "2026-q2", "en");
+    expect(link(personal)).toBe("/?team=TPM+Team&period=2026-q2&member=yang.luo%40unitxlabs.com&lang=en");
+    expect(link({...personal, kr: "Deliver", owner: "TPM Lead"})).toContain("member=lead%40unitxlabs.com");
+    expect(link({...personal, team: "QA Team"})).toBeUndefined();
+    expect(link({...personal, owner_email: undefined, owner: "Yang Luo"})).toBeUndefined();
+    expect(link({...personal, owner_email: "old@example.org", owner: "Yang Luo"})).toBeUndefined();
+  });
+
+  it("skips ambiguous or disabled owners", () => {
+    const other = {...config.users[1], email: "other@example.org"};
+    const link = memberLinks({...config, users: [...config.users, other]}, "2026-q3", "zh");
+    expect(link({team: "TPM Team", owner: "Yang Luo"})).toBeUndefined();
+    expect(link(personal)).toContain("member=yang.luo");
+    expect(memberLinks({...config, users: [{...other, enabled:false}]}, "2026-q3", "zh")({owner:"Yang Luo"})).toBeUndefined();
+  });
+
+  it("includes the member's published objectives and their KRs, never team goals or namesakes", () => {
+    const kr = {...personal, okr_id:"K1", parent_id:"O1", kr:"Result", owner:"Another owner"};
+    const records = [personal, kr, {...personal, okr_id:"T1", objective_scope:"team" as const},
+      {...personal, okr_id:"M2", owner_email:"other@example.org"}];
+    expect(memberScopedRecords(records, "yang.luo@unitxlabs.com")).toEqual([personal, kr]);
+    expect(memberScopedRecords(records, "new@example.org")).toEqual([]);
   });
 });
 

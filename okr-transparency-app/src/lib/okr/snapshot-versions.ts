@@ -39,7 +39,9 @@ export async function writeSnapshotVersion(input: Omit<SnapshotVersion, "id" | "
 
   const file = await readVersionFile();
   await fs.mkdir(dataDir, { recursive: true });
-  await fs.writeFile(versionsPath, JSON.stringify({ version: 1, versions: [version, ...file.versions].slice(0, 200) }, null, 2), "utf8");
+  const temp = versionsPath + "." + process.pid + ".tmp";
+  await fs.writeFile(temp, JSON.stringify({ version: 1, versions: [version, ...file.versions].slice(0, 200) }, null, 2), "utf8");
+  await fs.rename(temp, versionsPath);
   return version;
 }
 
@@ -79,8 +81,10 @@ function resolveSnapshotVersionTeam(version: SnapshotVersion, config: AdminConfi
 async function readVersionFile(): Promise<SnapshotVersionFile> {
   try {
     const parsed = JSON.parse(await fs.readFile(versionsPath, "utf8")) as SnapshotVersionFile;
-    return Array.isArray(parsed.versions) ? parsed : { version: 1, versions: [] };
-  } catch {
+    if (!Array.isArray(parsed.versions)) throw new Error("Invalid snapshot version file");
+    return parsed;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     return { version: 1, versions: [] };
   }
 }

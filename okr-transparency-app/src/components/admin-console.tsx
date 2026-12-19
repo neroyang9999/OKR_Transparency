@@ -198,13 +198,13 @@ export function AdminConsole() {
     await loadAdminData();
   }
 
-  async function rollback(version: SnapshotVersion) {
-    if (!window.confirm(`确认将 ${version.team} / ${version.periodId} 回滚到 ${formatDate(version.createdAt)}？其他团队不会受影响。`)) return;
+  async function rollback(version: SnapshotVersion & { revision?: string }) {
+    if (!window.confirm(`确认将 ${version.team} / ${version.periodId} 回滚到 ${formatDate(version.createdAt)}？仅恢复团队目标并更新团队编辑器，保留成员个人目标及其草稿。`)) return;
     setBusy(true);
     const response = await fetch("/api/admin/rollback", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ versionId: version.id })
+      body: JSON.stringify({ versionId: version.id, revision: version.revision })
     });
     const body = await response.json().catch(() => ({})) as { error?: string };
     setBusy(false);
@@ -936,7 +936,7 @@ function VersionInspection({ inspection, busy, onClose, onRollback }: { inspecti
         {diff.changes.slice(0, 100).map((change) => <div key={`${change.kind}-${change.id}`} className="flex items-start gap-3 px-4 py-3 text-sm"><StatusBadge tone={change.kind === "remove" ? "rose" : change.kind === "restore" ? "green" : "blue"}>{change.kind === "remove" ? "移除" : change.kind === "restore" ? "恢复" : "修改"}</StatusBadge><div><div className="font-medium text-slate-900">{change.id} · {change.label}</div>{change.fields.length > 0 && <div className="mt-1 text-xs text-slate-500">字段：{change.fields.join("、")}</div>}</div></div>)}
         {diff.changes.length === 0 && <EmptyState text="该版本与当前数据没有差异" />}
       </div>
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-slate-500">回滚只替换该团队在该周期的数据，其他团队不受影响。</p><button type="button" onClick={onRollback} disabled={busy || diff.changes.length === 0} className="inline-flex h-9 items-center gap-2 rounded-md bg-rose-600 px-3 text-sm font-medium text-white disabled:opacity-40"><RotateCcw className="h-4 w-4" />确认回滚此版本</button></div>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-slate-500">仅恢复团队目标，同时同步团队编辑器。保留个人目标、个人草稿及周进展，遇到未发布的团队修改会中止。</p><button type="button" onClick={onRollback} disabled={busy || diff.changes.length === 0} className="inline-flex h-9 items-center gap-2 rounded-md bg-rose-600 px-3 text-sm font-medium text-white disabled:opacity-40"><RotateCcw className="h-4 w-4" />确认回滚此版本</button></div>
     </Panel>
   );
 }

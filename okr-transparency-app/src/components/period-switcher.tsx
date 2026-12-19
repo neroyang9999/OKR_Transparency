@@ -14,7 +14,8 @@ export function PeriodSwitcher({
   selectedMemberEmail,
   lang,
   mode,
-  periodsOverride
+  periodsOverride,
+  compact = false
 }: {
   selectedPeriod: string;
   selectedTeam: string;
@@ -22,8 +23,18 @@ export function PeriodSwitcher({
   lang: Lang;
   mode?: string;
   periodsOverride?: Period[];
+  compact?: boolean;
 }) {
   const availablePeriods = periodsOverride ?? periods;
+  if (compact) {
+    return (
+      <select aria-label={lang === "zh" ? "选择季度" : "Select quarter"} value={selectedPeriod}
+        className="h-9 cursor-pointer rounded-md border border-slate-200 bg-white px-2 text-sm font-medium hover:text-blue-600"
+        onChange={event => window.location.assign(periodHref(event.target.value, selectedTeam, lang, mode, selectedMemberEmail))}>
+        {availablePeriods.map(period => <option key={period.id} value={period.id}>{period.shortLabel}</option>)}
+      </select>
+    );
+  }
   const currentIndex = Math.max(0, availablePeriods.findIndex((period) => period.id === selectedPeriod));
   const newerPeriod = availablePeriods[currentIndex - 1];
   const olderPeriod = availablePeriods[currentIndex + 1];

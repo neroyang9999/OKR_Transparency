@@ -39,6 +39,8 @@ export type OkrRecord = {
   target: string;
   actual: string;
   score: number | null;
+  kr_weight?: number;
+  progress_revision?: string;
   confidence: ConfidenceLevel;
   dependencies: string;
   risks: string;

@@ -11,6 +11,15 @@ describe("progress note helpers", () => {
     await Promise.all(tempDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })));
   });
 
+  it("does not replace a corrupt weekly note file with a new empty set", async () => {
+    const filePath = await tempProgressNotePath();
+    await fs.writeFile(filePath, "{");
+    await expect(writeProgressNote({
+      team: "Software", periodId: "2026-q3", objectiveId: "SW-KR1", summary: "test", status: "Green"
+    }, { filePath })).rejects.toThrow();
+    expect(await fs.readFile(filePath, "utf8")).toBe("{");
+  });
+
   it("returns an empty list when no file exists", async () => {
     const filePath = await tempProgressNotePath();
     await expect(readProgressNotes({ filePath })).resolves.toEqual([]);
@@ -42,6 +51,16 @@ describe("progress note helpers", () => {
         nextSteps: ""
       })
     ]);
+  });
+
+  it("rejects the second editor of the same weekly summary even when progress did not change", async () => {
+    const filePath = await tempProgressNotePath();
+    const input = {team:"Software",periodId:"2026-q3",objectiveId:"O1",summary:"A",status:"Green" as const};
+    const first = await writeProgressNote(input, {filePath,previousNoteAt:null});
+    const updates = await Promise.allSettled(["B","C"].map(summary =>
+      writeProgressNote({...input,summary}, {filePath,previousNoteAt:first.updatedAt})));
+    expect(updates.map(row => row.status)).toEqual(["fulfilled","rejected"]);
+    expect((await readProgressNotes({filePath}))[0].summary).toBe("B");
   });
 
   it("overwrites the same objective in the same week", async () => {

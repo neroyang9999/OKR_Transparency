@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { MemberName } from "../../components/member-name";
+import { memberLinks } from "../../lib/okr/member-links";
 import { ArrowUpRight, CalendarClock, CircleAlert, GitBranch } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
 import { LoginPanel } from "@/components/login-panel";
@@ -52,6 +54,7 @@ export default async function TeamsPage({
     (record.confidence !== "Green" && (!engineering || record.score !== null)) || record.risks || record.decisions_needed
   );
   const remainingAttention = attentionRecords.length - attentionPreviewSize;
+  const memberHref = memberLinks(pageAccess.adminConfig, selectedPeriod, lang);
   const objectiveGroups = groupByObjective(currentRecords);
 
   return (
@@ -129,7 +132,7 @@ export default async function TeamsPage({
           {objectiveGroups.length === 0 ? (
             <div className="rounded-lg border border-dashed border-border bg-white p-8 text-center text-sm text-muted-foreground">{t(lang, "noTeamData")}</div>
           ) : (
-            objectiveGroups.map((group) => <ObjectiveGroup key={group.objective.okr_id} group={group} owner={names.record(group.objective)} lang={lang} />)
+            objectiveGroups.map((group) => <ObjectiveGroup key={group.objective.okr_id} group={group} owner={names.record(group.objective)} ownerHref={memberHref(group.objective)} lang={lang} />)
           )}
         </section>
 
@@ -232,7 +235,7 @@ function PeriodTrendCard({ row, lang }: { row: PeriodRow; lang: Lang }) {
   );
 }
 
-function ObjectiveGroup({ group, owner, lang }: { group: ObjectiveGroupData; owner: PersonName; lang: Lang }) {
+function ObjectiveGroup({ group, owner, ownerHref, lang }: { group: ObjectiveGroupData; owner: PersonName; ownerHref?: string; lang: Lang }) {
   const objective = group.objective;
   return (
     <article className="rounded-lg border border-border bg-white p-4 shadow-subtle">
@@ -246,7 +249,7 @@ function ObjectiveGroup({ group, owner, lang }: { group: ObjectiveGroupData; own
         {translateText(objective.objective, lang, objective.localized?.objective)}
       </h3>
       <div className="mt-3 grid gap-3 text-xs text-slate-600 sm:grid-cols-3">
-        <Field label={t(lang, "owner")} value={<span title={lang === "zh" ? owner.en : owner.zh}>{owner[lang]}</span>} />
+        <Field label={t(lang, "owner")} value={<span title={lang === "zh" ? owner.en : owner.zh}><MemberName href={ownerHref}>{owner[lang]}</MemberName></span>} />
         <Field label={t(lang, "score")} value={<Score value={objective.score} />} />
         <Field label={t(lang, "updated")} value={objective.last_update} />
       </div>

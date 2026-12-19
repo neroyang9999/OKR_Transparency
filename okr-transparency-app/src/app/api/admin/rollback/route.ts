@@ -11,15 +11,16 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const body = await request.json() as { versionId?: string };
+    const body = await request.json() as { versionId?: string; revision?: string };
     if (!body.versionId) return NextResponse.json({ error: "versionId is required" }, { status: 400 });
-    const version = await rollbackTeamVersion(body.versionId);
+    if (!body.revision) return NextResponse.json({ error: "请重新预览版本差异。" }, { status: 409 });
+    const version = await rollbackTeamVersion(body.versionId, body.revision, access!.displayName);
     await appendAdminEvent({
       type: "rollback",
       actor: access?.displayName ?? "Admin",
       status: "ok",
       message: `Rolled back ${version.team} ${version.periodId} to ${version.createdAt}`
-    });
+    }).catch(() => undefined);
     return NextResponse.json({ version });
   } catch (error) {
     await appendAdminEvent({

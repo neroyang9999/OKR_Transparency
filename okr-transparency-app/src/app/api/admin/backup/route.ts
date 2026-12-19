@@ -5,6 +5,8 @@ import { readUserFeedback } from "@/lib/feedback";
 import { readDraft, readPeriodRecords } from "@/lib/okr/drafts";
 import { readProgressNotes } from "@/lib/okr/progress-notes";
 import { listSnapshotVersions } from "@/lib/okr/snapshot-versions";
+import { isFirestoreStorageEnabled } from "@/lib/storage/mode";
+import { readFirestoreDocument } from "@/lib/storage/firestore";
 import { readOkrSnapshot } from "@/lib/okr/store";
 
 export async function GET(request: NextRequest) {
@@ -23,9 +25,11 @@ export async function GET(request: NextRequest) {
     Promise.all(config.periods.map(async (period) => ({ periodId: period.id, records: await readPeriodRecords(period.id) ?? [] }))),
     Promise.all(config.periods.flatMap((period) => enabledTeams.map(async (team) => readDraft(team.name, period.id))))
   ]);
+  const engineeringMonths = isFirestoreStorageEnabled()
+    ? { "2026-q4": await readFirestoreDocument("engineeringMonths/2026-q4") } : {};
   const exportedAt = new Date().toISOString();
 
-  return new NextResponse(JSON.stringify({ version: 1, exportedAt, config, snapshot, periods, drafts, notes, events, versions, feedback }, null, 2), {
+  return new NextResponse(JSON.stringify({ version: 1, exportedAt, config, snapshot, periods, drafts, notes, events, versions, feedback, engineeringMonths }, null, 2), {
     headers: {
       "content-type": "application/json; charset=utf-8",
       "content-disposition": `attachment; filename="okr-backup-${exportedAt.slice(0, 10)}.json"`

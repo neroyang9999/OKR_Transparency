@@ -1,5 +1,7 @@
 import Link from "next/link";
 import {
+  ChevronDown,
+  CalendarDays,
   CircleDot,
   Link2
 } from "lucide-react";
@@ -8,12 +10,15 @@ import { previewEnabled } from "@/lib/engineering/preview";
 import { TeamReference } from "./team-snapshot";
 import { LoginPanel } from "@/components/login-panel";
 import { OkrDetailDrawer, OkrDetailLink } from "@/components/okr-detail-drawer";
-import { PeriodStageTag, PeriodSwitcher } from "@/components/period-switcher";
+import { PeriodSwitcher } from "@/components/period-switcher";
 import { ProgressNoteCard } from "@/components/progress-note-card";
 import { TeamSidebar, type TeamNavItem } from "@/components/team-sidebar";
 import { resolveTeamOwner, selectableTeamOwners } from "@/lib/admin/team-owners";
-import { ConfidenceBadge, Score, TypeBadge } from "@/components/okr-status";
+import { teamInitials } from "@/lib/team-colors";
 import { Badge } from "@/components/ui/badge";
+import { ConfidenceBadge, TypeBadge } from "@/components/okr-status";
+import { ObjectiveList } from "@/components/objective-list";
+import styles from "./objectives.module.css";
 import { OkrEditBoard } from "@/components/okr-edit-board";
 import { type AdminConfig, type AdminTeam } from "@/lib/admin/config";
 import { loadPersonNames } from "@/lib/admin/person-names";
@@ -21,15 +26,17 @@ import { getPageAccess } from "@/lib/admin/page-access";
 import { getTeamEditPolicy } from "@/lib/admin/permissions";
 import type { OkrRecord } from "@/lib/okr/types";
 import { getOkrQualityStats } from "@/lib/okr/graph-validation";
-import { filterDraftByOwner } from "@/lib/okr/edit-types";
+import { filterDraftByOwner, reconcileDraftProgress } from "@/lib/okr/edit-types";
 import { getAlignmentOptions } from "@/lib/okr/alignment-candidates";
-import { readDraft, readPeriodSnapshot } from "@/lib/okr/drafts";
-import { ownerScopeForTeam, ownerScopeForUser, teamScopedRecords } from "@/lib/okr/owner-scope";
-import { readProgressNotes, type ProgressNote } from "@/lib/okr/progress-notes";
+import { readDraft, readPeriodSnapshot, recordRevision } from "@/lib/okr/drafts";
+import { memberLinks } from "@/lib/okr/member-links";
+import { MemberName } from "@/components/member-name";
+import { memberScopedRecords, ownerScopeForTeam, ownerScopeForUser, teamScopedRecords } from "@/lib/okr/owner-scope";
+import { readProgressNotesInPeriod, type ProgressNote } from "@/lib/okr/progress-notes";
 import { okrDetailHref } from "@/lib/periods";
 import { allowsOkrEdits, allowsProgressUpdates, okrEditsClosedReason, periodsForViewer, progressClosedReason, resolveViewerPeriod } from "@/lib/period-stages";
 import { hrefWithLang, normalizeLang, t, translateText, type Lang } from "@/lib/i18n";
-import { cn } from "@/lib/utils";
+
 
 export default async function HomePage({
   searchParams
@@ -44,7 +51,7 @@ export default async function HomePage({
   const periods = periodsForViewer(adminConfig, access?.role);
   const selectedPeriod = resolveViewerPeriod(period, adminConfig, access?.role);
   const selectedPeriodInfo = periods.find((item) => item.id === selectedPeriod);
-  const selectedPeriodLabel = selectedPeriodInfo?.shortLabel ?? selectedPeriod;
+  const english = lang === "en";
   const okrEditable = allowsOkrEdits(selectedPeriodInfo?.status);
   const progressReadOnlyNote = allowsProgressUpdates(selectedPeriodInfo?.status) ? undefined : progressClosedReason(selectedPeriodInfo?.status, lang);
   const selectedMember = normalizeMember(member, selectedTeam, adminConfig);
@@ -57,7 +64,7 @@ export default async function HomePage({
 
   if (!access) {
     return (
-      <AppShell active="overview" hideNavigation compactOnLaptop>
+      <AppShell active="overview" hideNavigation>
         <LoginPanel variant={sessionUser ? "denied" : "login"} email={sessionUser?.email} />
       </AppShell>
     );
@@ -65,32 +72,41 @@ export default async function HomePage({
 
   const [periodSnapshot, rawNotes, names] = await Promise.all([
     readPeriodSnapshot(selectedPeriod),
-    adminConfig.settings.allowProgressNotes ? readProgressNotes() : Promise.resolve([]),
+    adminConfig.settings.allowProgressNotes ? readProgressNotesInPeriod(selectedPeriod, { config: adminConfig }) : Promise.resolve([]),
     loadPersonNames(adminConfig)
   ]);
   const teamNav = buildTeamNav(adminConfig, names, lang);
   const progressNotes = rawNotes.map(note => ({ ...note, updatedBy: names.owner(note.updatedBy)[lang] }));
   const ownerAccount = selectedMember ?? resolveTeamOwner(adminConfig.users, { name: selectedTeam, owner: selectedTeamOwner });
   const displayOwner = ownerAccount ? names.user(ownerAccount) : names.owner(selectedOwner);
-  const title = `${selectedMember ? displayOwner[lang] : selectedTeam} OKR`;
+  const title = selectedMember
+    ? (lang === "zh" ? displayOwner.zh + " 的个人 OKR" : displayOwner.en + " · Personal OKRs")
+    : selectedTeam + " OKR";
   const editPolicy = getTeamEditPolicy(adminConfig, selectedTeam, access);
-  const baseDraft = mode === "edit" && editPolicy.canEdit && okrEditable ? await readDraft(selectedTeam, selectedPeriod) : null;
+  const canEditScope = member
+    ? selectedMember && (editPolicy.canPublish || selectedMember.email.toLowerCase() === access.email.toLowerCase())
+    : editPolicy.canPublish || periodSnapshot.records.some(row => row.team === selectedTeam && row.kr &&
+        row.objective_scope !== "member" && access.ownerAliases.some(alias => alias.trim().toLowerCase() === row.owner.trim().toLowerCase()));
+  const canEdit = editPolicy.canEdit && !!canEditScope && (!period || period === selectedPeriod) && (!team || team === selectedTeam);
+  const baseDraft = mode === "edit" && canEdit && okrEditable ? await readDraft(selectedTeam, selectedPeriod) : null;
   // Asked for the editor on a period that takes no OKR changes: show why rather than an editor whose saves fail.
-  const editClosedReason = mode === "edit" && editPolicy.canEdit && !okrEditable ? okrEditsClosedReason(selectedPeriodInfo?.status, lang) : "";
-  const draft = baseDraft ? filterDraftByOwner(baseDraft, selectedOwnerAliases, selectedOwner, selectedOwnerScope) : null;
+  const editClosedReason = mode === "edit" && canEdit && !okrEditable ? okrEditsClosedReason(selectedPeriodInfo?.status, lang) : "";
   const periodRecords = periodSnapshot.records;
+  const prepared = baseDraft ? reconcileDraftProgress(
+    filterDraftByOwner(baseDraft, selectedOwnerAliases, selectedOwner, selectedOwnerScope), periodRecords
+  ) : null;
+  const draft = prepared?.draft;
+  const memberHref = memberLinks(adminConfig, selectedPeriod, lang);
   const ownerLabels = Object.fromEntries(periodRecords.map((record) => [record.okr_id, names.record(record)[lang]]));
   const teamRecords = periodRecords.filter((record) => record.team === selectedTeam);
   const selectedRecords = selectedMember
-    ? buildOwnerScopedRecords(teamRecords, selectedOwnerAliases)
+    ? memberScopedRecords(teamRecords, selectedMember.email)
     : teamScopedRecords(teamRecords);
   const qualityStats = getOkrQualityStats(selectedRecords);
-  const displayRecordCount = selectedMember
-    ? selectedRecords.filter((record) => ownerMatches(record.owner, selectedOwnerAliases)).length
-    : selectedRecords.length;
   const recordById = new Map(periodRecords.map((record) => [record.okr_id, record]));
+  const detailRecord = detail ? recordById.get(detail) : undefined;
   const rootObjectives = selectedMember
-    ? selectedRecords.filter((record) => !record.kr && ownerMatches(record.owner, selectedOwnerAliases))
+    ? selectedRecords.filter(record => !record.kr)
     : selectedRecords.filter((record) => {
         const parent = record.parent_id ? recordById.get(record.parent_id) : null;
         return !parent || parent.team !== selectedTeam;
@@ -111,9 +127,43 @@ export default async function HomePage({
     lang
   );
 
+  const rootIds = new Set(rootObjectives.map(record => record.okr_id));
+  const krCount = selectedRecords.filter(record => record.kr && record.parent_id && rootIds.has(record.parent_id)).length;
+  const heading = (
+    <>
+      <div className={styles.identity}>
+        <span aria-hidden>{teamInitials(selectedMember ? displayOwner[lang] : selectedTeam)}</span>
+        <div className="min-w-0">
+          <h1 title={title}>{title}</h1>
+          <div className={styles.meta}>
+            {selectedMember && <span>{selectedTeam} · </span>}
+            {selectedPeriodInfo?.shortLabel ?? selectedPeriod} · {rootObjectives.length} {english ? "objectives" : "个目标"} · {krCount} {english ? "KRs" : "条 KR"}
+            {previewEnabled() && !mode && !selectedMember && !detail && (
+              <TeamReference team={selectedTeam} lang={lang} master={master} requested={refTeam}
+                returnHref={hrefWithLang(buildOverviewHref({team:selectedTeam, period:selectedPeriod}), lang)}/>
+            )}
+          </div>
+        </div>
+      </div>
+      {periods.length <= 2 && (
+        <div className={styles.periodTabs}>
+          <PeriodSwitcher selectedPeriod={selectedPeriod} selectedTeam={selectedTeam} selectedMemberEmail={selectedMember?.email} lang={lang} periodsOverride={periods} />
+        </div>
+      )}
+      <div className={periods.length <= 2 ? styles.periodMenu : undefined}>
+        <PeriodSwitcher compact selectedPeriod={selectedPeriod} selectedTeam={selectedTeam} selectedMemberEmail={selectedMember?.email} lang={lang} periodsOverride={periods} />
+      </div>
+      {adminConfig.settings.showEditLinks && canEdit && okrEditable && (
+        <Link href={hrefWithLang(buildOverviewHref({team: selectedTeam, period: selectedPeriod, member: selectedMember?.email, mode: "edit"}), lang)}
+          prefetch={false} className="inline-flex h-9 items-center rounded-md bg-blue-600 px-3 text-sm font-medium text-white hover:bg-blue-700">
+          {t(lang, "editOkrs")}
+        </Link>
+      )}
+    </>
+  );
   return (
-    <AppShell active="overview" compactOnLaptop>
-      <div className="grid min-h-[calc(100vh-104px)] gap-5 lg:grid-cols-[300px_1fr]">
+    <AppShell active="overview" teamScope={{team:selectedTeam,period:selectedPeriod}}>
+      <div className="grid gap-4 lg:grid-cols-[clamp(270px,20%,308px)_minmax(0,1fr)] lg:gap-5">
         <TeamSidebar items={teamNav} selectedTeam={selectedTeam} selectedMemberEmail={selectedMember?.email} lang={lang} period={selectedPeriod} />
 
         <section className="min-w-0">
@@ -121,6 +171,11 @@ export default async function HomePage({
             <OkrEditBoard
               key={JSON.stringify([selectedTeam, selectedPeriod, selectedMember?.email, lang, draft.updatedAt])}
               initialDraft={draft}
+              previousProgress={prepared?.differences}
+              unresolved={prepared?.unresolved}
+              published={selectedRecords}
+              revisions={Object.fromEntries(selectedRecords.map(row => [row.okr_id,recordRevision(row)]))}
+              pendingRemoval={baseDraft?.removedIds?.filter(id => selectedRecords.some(row => row.okr_id === id))}
               lang={lang}
               alignmentOptions={alignmentOptions}
               teamOwner={selectedOwner}
@@ -132,61 +187,12 @@ export default async function HomePage({
             />
           ) : (
             <>
-          <div className="mb-4 flex flex-col gap-3 rounded-lg border border-border bg-white px-5 py-4 shadow-subtle md:flex-row md:items-center md:justify-between">
-            <div className="flex min-w-0 items-center gap-3">
-              <TeamAvatar name={selectedTeam} size="lg" />
-              <div className="min-w-0">
-                <h1 className="truncate text-2xl font-semibold text-slate-950" title={selectedMember ? displayOwner[lang === "zh" ? "en" : "zh"] : undefined}>{title}</h1>
-                <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-                  {selectedMember && (
-                    <>
-                      <span>{selectedTeam}</span>
-                      <span>·</span>
-                    </>
-                  )}
-                  <span>{selectedPeriodLabel}</span>
-                  {selectedPeriodInfo && <PeriodStageTag period={selectedPeriodInfo} lang={lang} />}
-                  <span>·</span>
-                  <span>{displayRecordCount} {t(lang, "records")}</span>
-                  <span>·</span>
-                  <span>{periodSnapshot.meta.source} {t(lang, "source")}</span>
-                  {previewEnabled() && !mode && !selectedMember && !detail && (
-                    <TeamReference team={selectedTeam} lang={lang} master={master} requested={refTeam}
-                      returnHref={hrefWithLang(buildOverviewHref({ team: selectedTeam, period: selectedPeriod }), lang)}/>
-                  )}
-                </div>
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <PeriodSwitcher selectedPeriod={selectedPeriod} selectedTeam={selectedTeam} selectedMemberEmail={selectedMember?.email} lang={lang} periodsOverride={periods} />
-              {adminConfig.settings.showEditLinks && editPolicy.canEdit && okrEditable && (
-                <Link
-                  href={hrefWithLang(buildOverviewHref({
-                    team: selectedTeam,
-                    period: selectedPeriod,
-                    member: selectedMember?.email,
-                    detail: "",
-                    mode: "edit"
-                  }), lang)}
-                  prefetch={false}
-                  className="inline-flex h-9 items-center rounded-md bg-blue-600 px-3 text-sm font-medium text-white hover:bg-blue-700"
-                >
-                  {t(lang, "editOkrs")}
-                </Link>
-              )}
-            </div>
-          </div>
-
           {editClosedReason && (
             <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">{editClosedReason}</div>
           )}
 
-          {rootObjectives.length === 0 ? (
-            <EmptyTeam lang={lang} />
-          ) : (
-            /* A column, never a grid: each Objective keeps the full width even on a wide monitor,
-               so two of them are never set side by side. */
-            <div className="flex flex-col gap-4">
+          <ObjectiveList key={selectedPeriod + title} heading={heading} english={english} empty={!rootObjectives.length}>
+              {!rootObjectives.length && <EmptyTeam lang={lang} personal={!!selectedMember} />}
               {rootObjectives.map((objective, index) => (
                 <ObjectiveBlock
                   key={objective.okr_id}
@@ -201,14 +207,14 @@ export default async function HomePage({
                   detailHref={detailHref}
                   displayOwner={displayOwner[lang]}
                   ownerLabels={ownerLabels}
+                  memberHref={memberHref}
                   lang={lang}
                 />
               ))}
-            </div>
-          )}
+          </ObjectiveList>
           {(qualityStats.missingOwnerCount > 0 || (adminConfig.settings.allowProgressNotes && qualityStats.staleCount > 0)) && (
-            <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-              <span className="font-semibold">{lang === "en" ? "Data quality attention" : "数据质量待处理"}</span>
+            <div className="mt-5 flex flex-wrap items-center gap-2 text-sm text-amber-800">
+              <span className="rounded-md bg-amber-50 px-2 py-1 font-medium">{lang === "en" ? "Data quality attention" : "数据质量待处理"}</span>
               <span className="ml-2">
                 {lang === "en"
                   ? [
@@ -230,6 +236,7 @@ export default async function HomePage({
             progressReadOnlyNote={progressReadOnlyNote}
             selectedPeriod={selectedPeriod}
             selectedDetailId={detail}
+            ownerHref={detailRecord ? memberHref(detailRecord) : undefined}
             lang={lang}
           />
             </>
@@ -252,6 +259,7 @@ function ObjectiveBlock({
   detailHref,
   displayOwner,
   ownerLabels,
+  memberHref,
   lang
 }: {
   index: number;
@@ -265,10 +273,10 @@ function ObjectiveBlock({
   detailHref: (okrId: string) => string;
   displayOwner: string;
   ownerLabels: Record<string, string>;
+  memberHref: ReturnType<typeof memberLinks>;
   lang: Lang;
 }) {
   const children = records.filter((record) => record.parent_id === objective.okr_id);
-  const progress = objective.score === null ? 0 : Math.round(objective.score * 100);
   const alignmentChain = buildAlignmentChain(objective, alignmentRecords);
   const objectiveProgressNotes = progressNotes.filter((note) =>
     note.team === objective.team &&
@@ -277,95 +285,76 @@ function ObjectiveBlock({
   );
 
   return (
-    <article className="relative rounded-lg border border-border bg-white px-6 py-6 shadow-subtle">
-      <div className="grid gap-4 md:grid-cols-[72px_1fr]">
-        <div className="relative hidden md:block">
-          <div className="absolute left-8 top-8 h-[calc(100%-32px)] w-px bg-slate-200" />
-          <div className="relative z-10 grid h-12 w-12 place-items-center rounded-full bg-blue-500 text-lg font-semibold text-white shadow-sm">
-            O{index + 1}
-          </div>
+    <details open className={styles.group}>
+      <summary>
+        <span className={styles.number}>O{index + 1}</span>
+        <span className={styles.meta}>
+          <MemberName href={memberHref(objective)}>{ownerLabels[objective.okr_id] || displayOwner}</MemberName>
+          <TypeBadge value={objective.type}/>
+          <ConfidenceBadge value={objective.confidence}/>
+          <ChevronDown size={16} className="ml-auto"/>
+        </span>
+        <OkrDetailLink href={detailHref(objective.okr_id)} className={styles.title}>
+          {t(lang, "targetPrefix")}{translateText(objective.objective, lang, objective.localized?.objective)}
+        </OkrDetailLink>
+        <Completion record={objective} lang={lang}/>
+      </summary>
+      {alignmentChain.length > 0 && <AlignmentPill chain={alignmentChain} ownerLabels={ownerLabels} memberHref={memberHref} lang={lang} />}
+      {children.filter(record => record.kr).map(kr => (
+        <div key={kr.okr_id} className={styles.kr}>
+          <CircleDot size={15} aria-hidden/>
+          <span>
+            <OkrDetailLink href={detailHref(kr.okr_id)} className={styles.krTitle}>
+              {translateText(kr.kr, lang, kr.localized?.kr)}
+            </OkrDetailLink>
+            {ownerLabels[kr.okr_id] && ownerLabels[kr.okr_id] !== ownerLabels[objective.okr_id] &&
+              <small className="relative ml-2 font-normal text-slate-500"><MemberName href={memberHref(kr)}>{ownerLabels[kr.okr_id]}</MemberName></small>}
+          </span>
+          <Completion record={kr} lang={lang}/>
         </div>
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <span>{displayOwner}</span>
-            <TypeBadge value={objective.type} />
-            <ConfidenceBadge value={objective.confidence} />
-            <span>{t(lang, "score")} <Score value={objective.score} /></span>
-          </div>
-          <OkrDetailLink
-            href={detailHref(objective.okr_id)}
-            className="mt-2 block text-xl font-semibold leading-8 text-slate-950 hover:text-blue-700"
-          >
-            {t(lang, "targetPrefix")}{translateText(objective.objective, lang, objective.localized?.objective)}
-          </OkrDetailLink>
-          {alignmentChain.length > 0 && <AlignmentPill chain={alignmentChain} ownerLabels={ownerLabels} lang={lang} />}
-          <div className="mt-3 flex items-center gap-3">
-            <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
-              <div className="h-full rounded-full bg-blue-500" style={{ width: `${progress}%` }} />
-            </div>
-            <span className="flex-none text-sm font-bold tabular-nums text-slate-700">{previewEnabled() && objective.score === null ? "待填" : progress + "%"}</span>
-          </div>
-
-          <div className="mt-5 flex flex-col gap-2.5">
-            {children.filter((record) => record.kr).map((kr) => (
-              <KRRow key={kr.okr_id} kr={kr} detailHref={detailHref(kr.okr_id)} lang={lang} />
-            ))}
-          </div>
-
-          {showProgressNotes && (
-            <ProgressNoteCard
-              team={objective.team}
-              periodId={selectedPeriod}
-              objectiveId={objective.okr_id}
-              progressNotes={objectiveProgressNotes}
-              fallbackNote={objective.risks
-                ? translateText(objective.risks, lang, objective.localized?.risks)
-                : objective.decisions_needed
-                  ? translateText(objective.decisions_needed, lang, objective.localized?.decisionsNeeded)
-                  : t(lang, "noHighRisk")}
-              defaultStatus={objective.confidence}
-              fullHistoryHref={okrDetailHref(objective.okr_id, selectedPeriod, lang)}
-              readOnlyNote={progressReadOnlyNote}
-              lang={lang}
-            />
-          )}
-        </div>
-      </div>
-    </article>
+      ))}
+      {showProgressNotes && (
+        <details className={styles.notes}>
+          <summary>
+            <CalendarDays size={15}/>{lang === "zh" ? "每周进展" : "Weekly progress"}
+            <span>{objectiveProgressNotes.length}</span><ChevronDown size={14}/>
+          </summary>
+          <ProgressNoteCard
+            team={objective.team}
+            periodId={selectedPeriod}
+            objectiveId={objective.okr_id}
+            progressNotes={objectiveProgressNotes}
+            fallbackNote={objective.risks
+              ? translateText(objective.risks, lang, objective.localized?.risks)
+              : objective.decisions_needed
+                ? translateText(objective.decisions_needed, lang, objective.localized?.decisionsNeeded)
+                : t(lang, "noHighRisk")}
+            defaultStatus={objective.confidence}
+            fullHistoryHref={okrDetailHref(objective.okr_id, selectedPeriod, lang)}
+            readOnlyNote={progressReadOnlyNote}
+            lang={lang}
+          />
+        </details>
+      )}
+    </details>
   );
 }
 
-function KRRow({ kr, detailHref, lang }: { kr: OkrRecord; detailHref: string; lang: Lang }) {
-  const progress = kr.score === null ? 0 : Math.round(kr.score * 100);
-  const tone = kr.confidence === "Green" ? "bg-emerald-400" : kr.confidence === "Red" ? "bg-rose-400" : "bg-blue-400";
-
-  return (
-    <OkrDetailLink
-      href={detailHref}
-      className="block rounded-[9px] border border-[#eceff3] bg-[#fbfcfd] px-[13px] py-[11px] transition hover:border-blue-200 hover:bg-slate-50"
-    >
-      <div className="flex items-start justify-between gap-4">
-        <div className="flex min-w-0 items-start gap-3">
-          <CircleDot className="mt-0.5 h-4 w-4 shrink-0 text-blue-500" />
-          <span className="text-sm font-semibold leading-6 text-slate-900">{translateText(kr.kr, lang, kr.localized?.kr)}</span>
-        </div>
-        <Badge
-          className="shrink-0"
-          tone={kr.confidence === "Green" ? "green" : kr.confidence === "Red" ? "red" : "yellow"}
-        >
-          {previewEnabled() && kr.score === null ? "待填" : progress + "%"}
-        </Badge>
-      </div>
-      <div className="mt-3 pl-7">
-        <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
-          <div className={cn("h-full rounded-full", tone)} style={{ width: `${progress}%` }} />
-        </div>
-      </div>
-    </OkrDetailLink>
-  );
+function Completion({record, lang}: {record: OkrRecord; lang: Lang}) {
+  const value = record.score === null ? null : Math.round(record.score * 100);
+  const label = value === null ? (lang === "zh" ? "未填" : "Not set") : value + "%";
+  const tone = record.confidence === "Green" ? "green" : record.confidence === "Red" ? "red" : "yellow";
+  return <>
+    <span className={styles.track} aria-hidden>
+      {value !== null && <span style={{width: Math.min(100, value) + "%"}}/>}
+    </span>
+    {record.kr
+      ? <Badge className={styles.percent} title={record.confidence} tone={value === null ? "gray" : tone}>{label}</Badge>
+      : <strong className={styles.percent}>{label}</strong>}
+  </>;
 }
 
-function AlignmentPill({ chain, ownerLabels, lang }: { chain: OkrRecord[]; ownerLabels: Record<string, string>; lang: Lang }) {
+function AlignmentPill({ chain, ownerLabels, memberHref, lang }: { chain: OkrRecord[]; ownerLabels: Record<string, string>; memberHref: ReturnType<typeof memberLinks>; lang: Lang }) {
   const primary = chain[0];
   const primaryKind = primary.kr ? "KR" : "O";
 
@@ -375,9 +364,9 @@ function AlignmentPill({ chain, ownerLabels, lang }: { chain: OkrRecord[]; owner
       <span>{lang === "en" ? "Aligned to" : "对齐"}</span>
       <span>{primary.team}</span>
       <span className="text-blue-300">/</span>
-      <span>{ownerLabels[primary.okr_id]}</span>
+      <MemberName href={memberHref(primary)}>{ownerLabels[primary.okr_id]}</MemberName>
       <span className="rounded bg-white px-1">{primaryKind}</span>
-      <span className="max-w-[360px] truncate">{translateText(primary.kr || primary.objective, lang, primary.kr ? primary.localized?.kr : primary.localized?.objective)}</span>
+      <span className="max-w-[min(360px,80vw)] truncate">{translateText(primary.kr || primary.objective, lang, primary.kr ? primary.localized?.kr : primary.localized?.objective)}</span>
       {chain.slice(1).map((record) => {
         const kind = record.kr ? "KR" : "O";
         return (
@@ -385,13 +374,13 @@ function AlignmentPill({ chain, ownerLabels, lang }: { chain: OkrRecord[]; owner
             <span className="text-blue-300">→</span>
             <span>{record.team}</span>
             <span className="text-blue-300">/</span>
-            <span>{ownerLabels[record.okr_id]}</span>
+            <MemberName href={memberHref(record)}>{ownerLabels[record.okr_id]}</MemberName>
             <span className="rounded bg-white px-1">{kind}</span>
             <span className="max-w-[260px] truncate">{translateText(record.kr || record.objective, lang, record.kr ? record.localized?.kr : record.localized?.objective)}</span>
           </span>
         );
       })}
-      <span className="pointer-events-none absolute left-4 top-full z-40 hidden w-[520px] rounded-lg border border-border bg-white p-4 text-left text-slate-700 shadow-xl group-hover:block">
+      <span className="pointer-events-none absolute left-4 top-full z-40 hidden w-[min(520px,80vw)] rounded-lg border border-border bg-white p-4 text-left text-slate-700 shadow-xl group-hover:block">
         <span className="block text-xs font-semibold uppercase tracking-wide text-blue-500">
           {lang === "en" ? "Alignment Path" : "对齐路径"}
         </span>
@@ -453,21 +442,10 @@ function buildAlignmentChain(objective: OkrRecord, records: OkrRecord[]) {
   return chain;
 }
 
-function TeamAvatar({ name, size = "sm" }: { name: string; size?: "sm" | "lg" }) {
-  return (
-    <span className={cn(
-      "grid shrink-0 place-items-center rounded-full bg-gradient-to-br from-blue-500 to-cyan-400 font-semibold text-white",
-      size === "lg" ? "h-12 w-12 text-base" : "h-8 w-8 text-xs"
-    )}>
-      {initials(name)}
-    </span>
-  );
-}
-
-function EmptyTeam({ lang }: { lang: Lang }) {
+function EmptyTeam({ lang, personal }: { lang: Lang; personal: boolean }) {
   return (
     <div className="rounded-lg border border-dashed border-border bg-white p-10 text-center text-sm text-muted-foreground">
-      {t(lang, "noTeamData")}
+      {personal ? (lang === "zh" ? "该成员本季度尚未发布个人 OKR" : "No personal OKRs published for this quarter.") : t(lang, "noTeamData")}
     </div>
   );
 }
@@ -486,47 +464,6 @@ function normalizeMember(member: string | undefined, team: string, config: Admin
     user.email.toLowerCase() === email &&
     user.teams.includes(team)
   ) ?? null;
-}
-
-function buildOwnerScopedRecords(teamRecords: OkrRecord[], ownerAliases: string[]) {
-  const aliases = ownerAliases.map(normalizeToken);
-  const recordsById = new Map(teamRecords.map((record) => [record.okr_id, record]));
-  const visibleIds = new Set<string>();
-
-  function addParentChain(record: OkrRecord) {
-    let current: OkrRecord | undefined = record;
-    while (current) {
-      visibleIds.add(current.okr_id);
-      current = current.parent_id ? recordsById.get(current.parent_id) : undefined;
-    }
-  }
-
-  teamRecords.forEach((record) => {
-    if (!aliases.includes(normalizeToken(record.owner))) return;
-    visibleIds.add(record.okr_id);
-    addParentChain(record);
-    if (!record.kr) {
-      teamRecords
-        .filter((candidate) => candidate.parent_id === record.okr_id)
-        .forEach((child) => visibleIds.add(child.okr_id));
-    }
-  });
-
-  return teamRecords.filter((record) => visibleIds.has(record.okr_id));
-}
-
-function ownerMatches(owner: string, aliases: string[]) {
-  const normalizedOwner = normalizeToken(owner);
-  return Boolean(normalizedOwner) && aliases.some((alias) => normalizeToken(alias) === normalizedOwner);
-}
-
-function initials(name: string) {
-  return name
-    .split(/\s+/)
-    .map((part) => part[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
 }
 
 function buildOverviewHref({
@@ -565,6 +502,7 @@ function buildTeamNav(config: AdminConfig, names: Awaited<ReturnType<typeof load
     return {
       name: team.name,
       owner: owner ? { email: owner.email, displayName: names.user(owner) } : null,
+      ownerIsMember: owner?.teams.includes(team.name),
       color: team.color,
       members
     };
@@ -576,8 +514,4 @@ function buildTeamNav(config: AdminConfig, names: Awaited<ReturnType<typeof load
       ...teamItem(team),
       children: enabledTeams.filter((child) => child.parentTeam === team.name).map(teamItem)
     }));
-}
-
-function normalizeToken(value: string) {
-  return value.trim().toLowerCase();
 }

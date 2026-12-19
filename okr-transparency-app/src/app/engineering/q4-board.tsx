@@ -3,6 +3,7 @@
 import { useEffect, useEffectEvent, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronDown, ExternalLink, FilePenLine, Minimize2, Presentation } from "lucide-react";
+import { MemberName } from "../../components/member-name";
 import { Overlay } from "./board";
 import { activePeriod, isHandedOff, monthKey, monthLabel, quarterStatus, type Entry, type Kr, type Q4Plan } from "./model";
 import { changeLabel, Monthly } from "./monthly";
@@ -132,13 +133,13 @@ export function Q4Board({data: initial, choices, initialPerson, english, source,
     if ((!monthly || m !== month) && view(m)) setMine(false);
   }}>{monthLabel(m, english)}{!meeting && (english ? " progress" : "进展")}</button>);
   const published = month !== 12;
-  const tabs = <div className={s.tabs}>
+  const tabs = <div className="okr-segments">
     <button aria-pressed={!monthly} onClick={() => { if (monthly && view(null)) setMine(false); }}>{english ? "Quarterly plan" : "季度计划"}</button>
     {months}
   </div>;
   return <div className={s.board} data-meeting={meeting} data-quarter="q4">
     <div className={s.hero}>
-      <h1>{meeting ? (english ? "Engineering progress" : "工程 OKR 完成度") : (english ? "Engineering OKRs" : "Engineering 总表")}</h1>
+      <h1>{meeting ? (english ? "Engineering progress" : "工程 OKR 完成度") : (english ? "Engineering OKRs" : "工程总表")}</h1>
       {meeting ? <>
         <span className={s.subtitle}>2026 Q4</span>
         <div className={s.right}>
@@ -150,7 +151,7 @@ export function Q4Board({data: initial, choices, initialPerson, english, source,
         <span className={s.phase}>{quarterStatus(activePeriod,english)}</span>
         <div className={s.right}>
           {!monthly && <a className={s.source} href={source} target="_blank" rel="noopener noreferrer">
-            {english ? "Master document" : "Master 原表"}<ExternalLink size={14}/>
+            {english ? "Master document" : "原始文档"}<ExternalLink size={14}/>
           </a>}
           {(!monthly || !published) && (!production || due.length > 0) && <button className={s.outline} disabled={!due.length} onClick={() => fill(due.find(kr => !entries[monthKey(kr.id,12)]) ?? due[0])}>
             <FilePenLine size={16}/>{english ? "Update Dec" : "填报 12 月"}
@@ -200,7 +201,7 @@ function Q4Detail({kr,data,rawEntries,month,person,close,edit,english,master}: {
   const ref = data.references[kr.id];
   const current = month === 10 && change?.october ? change.october : kr;
   return <Overlay title={current.title} close={close} side>
-    <p className={s.subtitle}>2026 Q4　/　{monthLabel(month,english)}　　{english ? "Owner" : "负责人"}　{kr.owner}</p>
+    <p className={s.subtitle}>2026 Q4　/　{monthLabel(month,english)}　　{english ? "Owner" : "负责人"}　<MemberName href={kr.ownerHref}>{kr.owner}</MemberName></p>
     <p>{current.goal}</p>
     <details className={s.fullTarget}>
       <summary className={s.changeLink}>{english ? "Quarterly criteria and source" : "完整验收标准与原文"}</summary>

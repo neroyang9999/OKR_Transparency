@@ -1,5 +1,6 @@
 "use client";
 
+import { MemberName } from "../../components/member-name";
 import { useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, ListCollapse, ListFilter, UserRound } from "lucide-react";
 import { monthLabel, type Change, type Group, type Kr, type Q4Plan } from "./model";
@@ -157,7 +158,7 @@ export function Quarter({ groups, owner, filter, english, revision, changes, col
           <section key={group.id}>
             <button className={s.objective} aria-expanded={open} onClick={() => onToggle(group.id)}>
               <ChevronDown size={15} />
-              <span>{group.id}</span>
+              <span className="okr-code">{group.id}</span>
               <strong title={english ? group.cn : group.en}>{english ? group.en : group.cn}</strong>
               <span>{group.rows.length} {english && group.rows.length !== 1 ? "KRs" : "KR"}
                 {average && <b className={s.average} title={english ? "Average completion" : "平均完成度"}>{average}</b>}
@@ -169,7 +170,8 @@ export function Quarter({ groups, owner, filter, english, revision, changes, col
               const change = revision && changes.find(item => item.id === kr.id);
               const number = original.rows.findIndex(row => row.id === kr.id) + 1;
               return (
-                <button className={s.row} key={kr.id} title={updates ? (english ? "View details and progress" : "查看目标和月度记录") : (english ? "View original OKR" : "查看原文")} onClick={() => onDetail(kr.id)}>
+                <div className={s.row} key={kr.id}>
+                  <button type="button" className={s.rowTarget} aria-label={kr.title} title={updates ? (english ? "View details and progress" : "查看目标和月度记录") : (english ? "View original OKR" : "查看原文")} onClick={() => onDetail(kr.id)}/>
                   <span className={s.name}>
                     <span>KR{number}</span>
                     <span>{kr.title}{change && <small className={change.before ? s.changed : s.added}>
@@ -180,7 +182,7 @@ export function Quarter({ groups, owner, filter, english, revision, changes, col
                     {english ? kr.goal : readable(kr.goal)}
                     {kr.note && <small>{english ? kr.note : readable(kr.note)}</small>}
                   </span>
-                  {pending(kr) ? <span className={s.pending}>{english ? "TBD" : "待确认"}</span> : <span className={s.owner}>{kr.owner}</span>}
+                  {pending(kr) ? <span className={s.pending}>{english ? "TBD" : "待确认"}</span> : <span className={s.owner}><MemberName href={kr.ownerHref}>{kr.owner}</MemberName></span>}
                   {updates ? <>
                     <span className={s.score}>
                       {report && <i aria-hidden><i style={{width: report.entry.score + "%"}}/></i>}
@@ -192,7 +194,7 @@ export function Quarter({ groups, owner, filter, english, revision, changes, col
                     </span>
                   </> : <Milestones kr={kr} english={english} />}
                   <ChevronRight size={15} className={s.arrow} />
-                </button>
+                </div>
               );
             })}
           </section>

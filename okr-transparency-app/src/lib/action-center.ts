@@ -1,7 +1,9 @@
 import type { AdminConfig } from "./admin/config";
-import { getTeamEditPolicy, type UserAccess } from "./admin/permissions";
+import { canManageTeam, getTeamEditPolicy, type UserAccess } from "./admin/permissions";
+import { selectableTeamOwners } from "./admin/team-owners";
 import type { OkrDraft } from "./okr/edit-types";
 import type { ProgressNote } from "./okr/progress-notes";
+import { memberScopedRecords } from "./okr/owner-scope";
 import type { OkrRecord } from "./okr/types";
 
 const staleAfterMs = 7 * 24 * 60 * 60 * 1000;
@@ -14,6 +16,7 @@ export type ActionCenterKr = {
 
 export type PendingReview = {
   team: string;
+  ownerEmail?: string;
   updatedAt: string;
   draftObjectiveCount: number;
 };
@@ -32,6 +35,34 @@ export type ActionCenterData = {
   alignmentUpdates: AlignmentUpdate[];
   pendingReviews: PendingReview[];
 };
+
+/** Records are the published snapshot for one period. A newer draft can coexist with it. */
+export function teamPublications(config: AdminConfig, access: UserAccess, records: OkrRecord[], drafts: OkrDraft[]) {
+  const users = selectableTeamOwners(config.users);
+  return config.teams.filter(team => team.enabled && canManageTeam(config, team.name, access)).map(({name}) => {
+    const teamRecords = records.filter(row => row.team === name);
+    const pending = drafts.find(draft => draft.team === name)?.objectives.filter(o => o.status === "draft") ?? [];
+    // Scope follows the editor. A team KR assigned to someone is not their personal OKR.
+    const drafting = new Set(pending.filter(o => o.objectiveScope === "member")
+      .map(o => normalizeToken(o.ownerEmail ?? "")).filter(Boolean));
+    const roster = new Map(users.filter(user => user.teams.includes(name)).map(user => [normalizeToken(user.email), user]));
+    const members = [...roster.values()].map(user => {
+      const personal = memberScopedRecords(teamRecords, user.email);
+      return { user, personal, published: personal.length > 0, hasDraft: drafting.has(normalizeToken(user.email)) };
+    });
+    // Keep published history visible to the managing lead without attributing it to a namesake.
+    const unmatched = teamRecords.filter(row => !row.kr && row.objective_scope === "member" &&
+      !roster.has(normalizeToken(row.owner_email ?? "")));
+    return {
+      team: name,
+      unmatched,
+      published: teamRecords.some(row => !row.kr && row.objective_scope !== "member"),
+      hasDraft: pending.some(o => o.objectiveScope !== "member"),
+      members,
+      publishedCount: members.filter(member => member.published).length
+    };
+  });
+}
 
 export function buildActionCenter(input: {
   config: AdminConfig;
@@ -87,13 +118,22 @@ export function buildActionCenter(input: {
       .map(({ source, target }) => ({ source, target, lastActivityAt: normalizeDate(source.last_update) }))
       .sort((left, right) => right.lastActivityAt.localeCompare(left.lastActivityAt) || left.source.team.localeCompare(right.source.team)),
     pendingReviews: !okrOpen ? [] : input.drafts
-      .filter((draft) => getTeamEditPolicy(input.config, draft.team, input.access).canPublish)
-      .map((draft) => ({
-        team: draft.team,
-        updatedAt: draft.updatedAt,
-        draftObjectiveCount: draft.objectives.filter((objective) => objective.status === "draft").length
-      }))
-      .filter((item) => item.draftObjectiveCount > 0)
+      .filter(draft => draft.periodId === input.periodId && input.config.teams.some(t => t.enabled && t.name === draft.team))
+      .flatMap(draft => {
+        const { team, updatedAt } = draft;
+        const policy = getTeamEditPolicy(input.config, team, input.access);
+        const pending = draft.objectives.filter(o => o.status === "draft");
+        const items: PendingReview[] = [];
+        const teamCount = pending.filter(o => (o.objectiveScope ?? "team") === "team").length;
+        if (policy.canPublish && teamCount) items.push({ team, updatedAt, draftObjectiveCount: teamCount });
+        const ownerEmail = normalizeToken(input.access.email);
+        if (policy.canEdit && ownerEmail && input.config.users.some(user =>
+          user.enabled && user.teams.includes(team) && normalizeToken(user.email) === ownerEmail)) {
+          const own = pending.filter(o => o.objectiveScope === "member" && normalizeToken(o.ownerEmail ?? "") === ownerEmail);
+          if (own.length) items.push({ team, updatedAt, ownerEmail, draftObjectiveCount: own.length });
+        }
+        return items;
+      })
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
   };
 }

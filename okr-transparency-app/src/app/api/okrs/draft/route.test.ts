@@ -11,7 +11,7 @@ vi.mock("@/lib/admin/api-access", () => ({ requireApiAccess: vi.fn() }));
 vi.mock("@/lib/admin/config", () => ({ readAdminConfig: vi.fn() }));
 vi.mock("@/lib/admin/permissions", () => ({
   authorizeDraftChange: vi.fn(),
-  canEditTeamOwner: vi.fn(() => true),
+  getTeamEditPolicy: vi.fn(() => ({ canEdit: true, canPublish: true })),
   resolveRequestAccess: vi.fn()
 }));
 vi.mock("@/lib/okr/drafts", () => ({ readDraft: vi.fn(), writeOwnerScopedDraft: vi.fn() }));
@@ -50,6 +50,14 @@ describe("PUT /api/okrs/draft", () => {
     vi.mocked(translateDraftContent).mockImplementation(async (draft) => ({ draft, warnings: [] }));
   });
 
+  it("refuses edits from tabs predating progress conflict handling", async () => {
+    const response = await PUT(new NextRequest("http://localhost/api/okrs/draft", {
+      method: "PUT", body: JSON.stringify(currentDraft)
+    }));
+    expect(response.status).toBe(409);
+    expect(writeOwnerScopedDraft).not.toHaveBeenCalled();
+  });
+
   it("returns a visible warning while preserving the original draft when translation fails", async () => {
     vi.mocked(translateDraftContent).mockResolvedValue({
       draft: currentDraft,
@@ -59,7 +67,7 @@ describe("PUT /api/okrs/draft", () => {
     const response = await PUT(new NextRequest("http://localhost/api/okrs/draft", {
       method: "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(currentDraft)
+      body: JSON.stringify({...currentDraft, editorVersion:2})
     }));
 
     expect(response.status).toBe(200);
@@ -73,7 +81,7 @@ describe("PUT /api/okrs/draft", () => {
     const response = await PUT(new NextRequest("http://localhost/api/okrs/draft", {
       method: "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ...currentDraft, objectives: [{ ...teamObjective, title: "Updated team objective" }] })
+      body: JSON.stringify({ ...currentDraft, editorVersion:2, objectives: [{ ...teamObjective, title: "Updated team objective" }] })
     }));
 
     expect(response.status).toBe(200);

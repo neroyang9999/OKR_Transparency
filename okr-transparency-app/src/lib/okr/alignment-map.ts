@@ -15,6 +15,7 @@ export type AlignmentObjective = {
   localized?: OkrLocalizedFields;
   team: string;
   owner: string;
+  ownerHref?: string;
   ownerNames?: PersonName;
   type: OkrType;
   confidence: ConfidenceLevel;
@@ -37,6 +38,7 @@ export type AlignmentGroup = {
   nodeId: string;
   team: string;
   owner: string;
+  ownerHref?: string;
   color: string;
   objectives: AlignmentObjective[];
   memberCount: number;
@@ -50,6 +52,7 @@ export type AlignmentSecondLevelGroup = {
   nodeId: string;
   team: string;
   owner: string;
+  ownerHref?: string;
   color: string;
   objectives: AlignmentObjective[];
   memberCount: number;
@@ -125,7 +128,8 @@ export function buildAlignmentMapModel(
   /** Owner display names by team. The configured owner label is
    *  only a lookup key, so falling back to it shows a different name than every other view. */
   teamOwners: Record<string, string> = {},
-  recordName?: (record: OkrRecord) => PersonName
+  recordName?: (record: OkrRecord) => PersonName,
+  memberHref?: (record: OkrRecord) => string | undefined
 ): AlignmentMapModel {
   const teamByName = new Map(teams.filter((team) => team.enabled).map((team) => [team.name, team]));
   const topLevelTeamOf = buildTopLevelResolver(teamByName);
@@ -167,6 +171,7 @@ export function buildAlignmentMapModel(
       team: objective.team,
       owner: objective.owner,
       ownerNames: recordName?.(objective),
+      ownerHref: memberHref?.(objective),
       type: objective.type,
       confidence: objective.confidence,
       progress: resolveProgress(objective, keyResults),

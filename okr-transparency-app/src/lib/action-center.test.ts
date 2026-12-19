@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AdminConfig } from "./admin/config";
 import { accessFromAdminUser } from "./admin/permissions";
-import { buildActionCenter } from "./action-center";
+import { buildActionCenter, teamPublications } from "./action-center";
 import type { OkrDraft } from "./okr/edit-types";
 import type { OkrRecord } from "./okr/types";
 
@@ -28,6 +28,69 @@ const records: OkrRecord[] = [
   kr("SW-KR2", "Software", "Member", "Green", "2026-07-12"),
   kr("SW-KR3", "Software", "Other", "Yellow", "2026-07-01")
 ];
+
+describe("team publication status", () => {
+  const personal = {
+    ...objective("M1", "Software", "Member", ""),
+    objective_scope: "member" as const, owner_email: "MEMBER@company.com"
+  };
+
+  it("includes managed descendants, excludes other teams and hides the view from members", () => {
+    const lead = accessFromAdminUser(config.users[0]);
+    const member = accessFromAdminUser(config.users[1]);
+    expect(teamPublications(config, member, [personal], [])).toEqual([]);
+    const status = teamPublications(config, lead, [personal], []);
+    expect(status.map(row => row.team)).toEqual(["Software", "Application"]);
+    expect(status[0]).toMatchObject({ published: false, publishedCount: 1 });
+    expect(status[1]).toMatchObject({ published: false, members: [] });
+  });
+
+  it("shows only the selected member's published objectives and their child KRs in the roster", () => {
+    const lead = accessFromAdminUser(config.users[0]);
+    const child = { ...records[0], okr_id: "M1-KR1", parent_id: personal.okr_id, owner: "Lead" };
+    const rows = [personal, child, ...records, { ...personal, okr_id: "M2", team: "Application" },
+      { ...personal, okr_id: "M3", owner_email: "other@company.com" }];
+    const [team] = teamPublications(config, lead, rows, [draft("Software", "draft")]);
+    expect(team.members.find(m => m.user.email === "member@company.com")?.personal).toEqual([personal, child]);
+    expect(team.members.find(m => m.user.email === "lead@company.com")?.personal).toEqual([]);
+  });
+
+  it("keeps published objectives visible alongside drafts and ignores KR ownership", () => {
+    const lead = accessFromAdminUser(config.users[0]);
+    const saved = draft("Software", "draft");
+    saved.objectives.push({...saved.objectives[0], id: "M1", objectiveScope: "member", ownerEmail: "member@company.com"});
+    const live = [objective("T1", "Software", "Member", ""), ...records];
+    const [team] = teamPublications(config, lead, live, [saved]);
+    expect(team).toMatchObject({ published: true, hasDraft: true, publishedCount: 0 });
+    expect(team.members.find(row => row.user.email === "member@company.com")).toMatchObject({ published: false, hasDraft: true });
+    const [updated] = teamPublications(config, lead, [...live, personal], [saved]);
+    expect(updated.members.find(row => row.user.email === "member@company.com")).toMatchObject({ published: true, hasDraft: true });
+  });
+
+  it("keeps unassigned historical personal goals separate from the current roster", () => {
+    const lead = accessFromAdminUser(config.users[0]);
+    const missing = {...personal, okr_id:"missing", owner_email:undefined};
+    const former = {...personal, okr_id:"former", owner_email:"former@company.com"};
+    const outside = {...former, okr_id:"outside",team:"Hardware"};
+    const teamGoal = objective("T1","Software","Member","");
+    const [team] = teamPublications(config, lead, [personal,missing,former,outside,teamGoal], []);
+    expect(team.publishedCount).toBe(1);
+    expect(team.unmatched.map(row => row.okr_id)).toEqual(["missing","former"]);
+    expect(team.members.find(row => row.published)?.personal).toEqual([personal]);
+  });
+
+  it("does not count disabled members, ambiguous legacy owners or personal drafts as team publications", () => {
+    const lead = accessFromAdminUser(config.users[0]);
+    const hidden = {...config, users: [{...config.users[1], enabled: false}]};
+    const saved = draft("Software", "draft");
+    saved.objectives[0].objectiveScope = "member";
+    saved.objectives[0].ownerEmail = config.users[1].email;
+    expect(teamPublications(hidden, lead, [personal], [saved])[0]).toMatchObject({
+      published: false, hasDraft: false, publishedCount: 0, members: []
+    });
+    expect(teamPublications(config, lead, [{...personal, owner_email: undefined}], [])[0].publishedCount).toBe(0);
+  });
+});
 
 describe("action center", () => {
   it("shows only owned KRs and derives stale and attention lists", () => {
@@ -128,6 +191,39 @@ describe("action center", () => {
     });
 
     expect(result.alignmentUpdates.map((item) => item.source.okr_id)).toEqual(["APP-O1"]);
+  });
+
+  it("separates team and own drafts, leaving other members in the roster only", () => {
+    const mixed = draft("Software", "draft");
+    const personal = (ownerEmail: string) => ({ ...mixed.objectives[0], id: ownerEmail, objectiveScope: "member" as const, ownerEmail });
+    mixed.objectives.push(personal("LEAD@company.com"), personal("member@company.com"));
+    const input = { config, periodId: mixed.periodId, records: [], progressNotes: [], drafts: [mixed] };
+    const lead = accessFromAdminUser(config.users[0]);
+    const member = accessFromAdminUser(config.users[1]);
+    expect(buildActionCenter({ ...input, access: lead }).pendingReviews).toMatchObject([
+      { team: "Software", draftObjectiveCount: 1 },
+      { team: "Software", ownerEmail: lead.email, draftObjectiveCount: 1 }
+    ]);
+    expect(buildActionCenter({ ...input, access: member }).pendingReviews).toMatchObject([
+      { team: "Software", ownerEmail: member.email, draftObjectiveCount: 1 }
+    ]);
+    mixed.objectives = [personal(member.email)];
+    expect(buildActionCenter({ ...input, access: lead }).pendingReviews).toEqual([]);
+    expect(buildActionCenter({ ...input, access: member, periodId: "2026-q4" }).pendingReviews).toEqual([]);
+    expect(buildActionCenter({ ...input, access: member, okrOpen: false }).pendingReviews).toEqual([]);
+  });
+
+  it("counts one enabled account per team, including a lead but excluding incomplete identities", () => {
+    const member = { ...config.users[1], teams: ["Software", "Application"] };
+    const users = [config.users[0], member, { ...member, email: "MEMBER@company.com" },
+      { ...member, displayName: "New User", email: "new-user-1@company.com" }];
+    const live = { ...objective("personal", "Software", "Member", ""), objective_scope: "member" as const, owner_email: member.email };
+    const [team, child] = teamPublications({ ...config, users }, accessFromAdminUser(users[0]), [live], []);
+    expect([team.members.length, team.publishedCount, child.members.length, child.publishedCount]).toEqual([2, 1, 1, 0]);
+    expect(teamPublications(config, accessFromAdminUser({ ...member, role: "team_leader", teams: ["Application"] }), [], [])
+      .map(row => row.team)).toEqual(["Application"]);
+    expect(teamPublications(config, accessFromAdminUser({ ...member, role: "super_admin" }), [], [])).toHaveLength(3);
+    expect(teamPublications(config, accessFromAdminUser({ ...member, teams: [] }), [], [])).toEqual([]);
   });
 
   it("shows pending drafts only inside a team leader's publish scope", () => {

@@ -11,13 +11,16 @@ export async function POST(request: NextRequest) {
     const access = await resolveRequestAccess(request, config);
     if (!access) return NextResponse.json({ error: "Login required" }, { status: 401 });
 
-    const body = await request.json() as { team?: string; periodId?: string; ownerEmail?: string; updatedAt?: string };
+    const body = await request.json() as { team?: string; periodId?: string; ownerEmail?: string; updatedAt?: string; editorVersion?: number };
+    if (body.editorVersion !== 2 || !body.updatedAt) return NextResponse.json({
+      error: "请复制修改并刷新后再发布。Copy your edits and refresh before publishing."
+    }, { status: 409 });
     const team = body.team ?? "Software";
     const periodId = body.periodId ?? config.defaultPeriodId;
     const ownerScope = body.ownerEmail
       ? ownerScopeForMember(config, team, body.ownerEmail)
       : ownerScopeForTeam(config, team);
-    if (!ownerScope) {
+    if (!ownerScope || !config.teams.some(item => item.enabled && item.name === team)) {
       return NextResponse.json({ error: body.ownerEmail ? "Member is not configured for this team" : "Team is not configured" }, { status: 403 });
     }
     const authorization = body.ownerEmail
@@ -40,7 +43,7 @@ export async function POST(request: NextRequest) {
       actor: access.displayName,
       status: "ok",
       message: `Published ${team} ${periodId}`
-    });
+    }).catch(() => result.warnings.push("已发布，但操作日志写入失败。Published, but audit logging failed."));
     return NextResponse.json(result);
   } catch (error) {
     if (error instanceof DraftConflictError) return NextResponse.json({ error: error.message }, { status: 409 });

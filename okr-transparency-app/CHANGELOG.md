@@ -4,6 +4,34 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
+## v0.10.0 - 2026-12-20
+
+- Preserve historical objective scores on text edits. Require an explicit choice for conflicting draft progress and reject outdated editors.
+- Protect referenced goals and changes made after a deletion request. Commit the period snapshot, recovery point and draft or weekly note atomically in Firestore.
+- Restore team goals separately from personal goals with a preview revision check and an undo point. Include Q4 engineering month entries in the admin backup.
+
+- Separate personal and managed team drafts in My Actions. Explain current-roster counts, scope draft and weekly access, limit reads to relevant periods and goals, and carry matching quarters from Engineering.
+
+- Reconcile check-ins before publishing and reject conflicting progress edits. Keep derived objective risks and scores in sync when published weights are available. Confirm risk removal and commit Firestore KR updates and weekly notes together.
+- List unmatched published personal goals separately from the current team roster, without changing ownership or completion counts.
+
+- Default My Actions to Follow-up, keep pending drafts separate and expand team publishing rosters on entry.
+
+- Open identified OKR owners and team members in the personal OKR drawer without navigating away or clearing filters.
+
+- Preview published personal OKRs in a side drawer and step through the team roster without leaving My Actions.
+
+- Link member names and identified owners to published personal OKRs in the same team, quarter and language.
+
+- Hide My KRs when all owned results need follow-up. Show leads team and member publication status by period.
+
+- Combine overdue and at-risk KRs into one deduplicated follow-up filter in My Actions.
+
+- Label unpublished drafts as “待发布” / “Pending publication” in My Actions.
+
+- Refresh the Engineering board, team objectives and My Actions with grouped white cards, team avatars, percentage progress and task filters.
+- Consolidate My Actions into one filterable task list with reporting coverage and team alignments available on demand. Open weekly updates on the selected KR when enabled.
+
 ## v0.9.2 - 2026-12-18
 
 - Unify Engineering quarterly tables and show the latest submitted progress per KR.
