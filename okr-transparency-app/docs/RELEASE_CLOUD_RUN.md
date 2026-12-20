@@ -1,4 +1,4 @@
-# Cloud Run 发布流程
+# OKR 更新与 Cloud Run 发布流程
 
 这份文档是 OKR Transparency App 的生产发布 runbook。目标是把“最近已合并的 PR + 版本号”安全发布到 Cloud Run，并在切流前验证候选修订。
 
@@ -16,6 +16,46 @@
 
 团队 OKR 和填报数据保存在 Firestore。构建和切换镜像不会迁移、覆盖或删除 Firestore 数据。工程总表的只读快照随私有镜像发布。
 
+## 每次更新
+
+1. 从最新 main 创建分支。PR 写明需求、验收标准、影响范围、风险、验证和回退方法。不得直接推 main。仅文档、测试、流程改动无需升产品版本。
+2. 产品改动在 [CHANGELOG](../CHANGELOG.md) 的 Unreleased 下新增一条具体的英文项目符号，或同步升级版本并写入新版本说明。发版时在应用目录用 `npm version X.Y.Z --no-git-tag-version` 同步两个包文件，将全部待发布内容归入唯一的 `## vX.Y.Z - YYYY-MM-DD`，保留空的 Unreleased。
+3. 本地提交后在应用目录运行 `git fetch origin main --tags` 和 `node scripts/check-release.mjs --base "$(git merge-base HEAD origin/main)"`。CI 对 PR 合并结果和 main 推送检查版本、锁文件两处版本、更新说明，再运行 test、typecheck、lint、build 和工作区检查。分支必须跟上 main，verify 全绿后合并。主线失败时暂停发版。
+4. 先合并，再给实际主线提交打标签。一个正式版本只对应一个 SHA。禁止移动旧标签。修复代码需新 PR 和新版本。仅重试相同产物时使用新的修订后缀。
+5. 每次发布先核对 [生产台账](RELEASES.md) 最后实际服务修订与 Cloud Run 流量。若不符先补记。用 `git log --first-parent --oneline 上次生产SHA..HEAD` 汇总全部变更，包含跳过的版本。保存回切修订、镜像摘要和实际验证结果。配置发布也须验收和登记。
+
+## 风险与数据恢复门槛
+
+- L1 文案或样式，执行只读基线和受影响页面检查。
+- L2 业务逻辑、计算、依赖或权限，增加相关回归、反向权限与兼容性测试。
+- L3 数据结构、批量写入、迁移或恢复，必须先有覆盖变更前状态的可用恢复点、隔离恢复演练证据、旧版兼容结论及负责人。缺任一项停止。按本次包含的全部 PR 取最高等级。
+
+每次涉及数据时重新读取生产库状态。核对项目、数据库、备份来源、READY 状态、到期时间和可恢复时间范围。权限不足、空结果或已过期均不能作为恢复凭证。
+
+```bash
+PROJECT=knowledge-base-496322
+gcloud firestore databases describe --database='(default)' --project="$PROJECT" \
+  --format='yaml(name,locationId,pointInTimeRecoveryEnablement,earliestVersionTime,versionRetentionPeriod)'
+gcloud firestore backups schedules list --database='(default)' --project="$PROJECT"
+gcloud firestore backups list --location=nam5 --project="$PROJECT" \
+  --format='table(database,state,snapshotTime,expireTime)'
+```
+
+恢复演练须单独授权。在受控隔离库恢复选定备份或克隆选定时间点，禁止覆盖生产。核对季度、团队与个人记录数、抽样 KR、周报、月度数据和权限，使用拟回切镜像验证读写。记录恢复点、耗时、数据缺口和结论，清理副本前另行确认。切回程序不会撤销 Firestore 写入。业务快照不能替代全库恢复。
+
+## 固定验收清单
+
+每项记录环境、结果和脱敏证据。未涉及项写明理由。候选与正式域名均执行只读基线。候选可能连接生产，写入、删除、恢复及冲突测试只能用隔离库与测试账号。
+
+- [ ] 登录与越权。IAP 身份、普通成员、TL 和管理员可见范围符合预期。
+- [ ] Engineering 与地图。当前季度和历史季度切换正常，总表、月度、团队分组及数量与基线一致。
+- [ ] 团队和个人。成员归属正确，个人及团队进度互不覆盖。
+- [ ] My Actions。待办、风险、待发布数量及跳转正确。
+- [ ] 中英文关键页面无空白、登录循环、500 或异常延迟。
+- [ ] 隔离回归。创建、编辑、保存、发布、周报更新后重新读取，KR 和历史评分正确。
+- [ ] 隔离保护。重复提交、过期编辑、冲突、删除保护、历史快照与恢复预览符合预期。
+- [ ] 本次 PR 验收标准逐项通过。失败时停止切流或按回滚章节处理。
+
 ## 发布前检查
 
 在仓库根目录执行：
@@ -31,22 +71,7 @@ git status -sb
 1. 最近要发布的 PR 已经合入 `origin/main`，记录合并提交 SHA。
 2. 工作区中的本地演示数据、`.claude/`、压缩包等无关文件不会进入构建上下文。
 3. `okr-transparency-app/package.json` 和 `package-lock.json` 版本一致。
-4. 发布提交已经推送到 GitHub `main`。正式发布建议同时创建并推送匹配的 Git tag；tag 是追溯凭证，不是 Cloud Run 发布的技术前置条件。
-
-版本发布文件只应包括：
-
-- `okr-transparency-app/package.json`
-- `okr-transparency-app/package-lock.json`
-- `okr-transparency-app/CHANGELOG.md`
-
-建议在发布提交前运行：
-
-```powershell
-cd .\okr-transparency-app
-npm test
-npm run lint
-npm run build
-```
+4. 发布提交已推送到 main，主线 CI 成功，正式版本必须有匹配的远端标签。
 
 ## 基础设施的边界
 
@@ -124,16 +149,28 @@ gcloud run revisions describe <REVISION> --region us-west1 --project knowledge-b
 使用精确的合并提交构建，避免把本地未提交文件带进镜像。Cloud Shell 示例：
 
 ```bash
-rm -rf /tmp/okr-release
-git clone https://github.com/neroyang9999/OKR_Transparency.git /tmp/okr-release
-cd /tmp/okr-release
-git checkout <MERGE_COMMIT_SHA>
-cd okr-transparency-app
-git rev-parse HEAD
-grep '"version"' package.json | head
+set -euo pipefail
+WORK=$(mktemp -d)
+git clone https://github.com/neroyang9999/OKR_Transparency.git "$WORK/repo"
+cd "$WORK/repo/okr-transparency-app"
+SHA=$(git rev-parse HEAD)
+git checkout --detach "$SHA"
+# 先核对 SHA 就是计划发布的合并点，gh 需要具备读取 Actions 的权限。
+RUN=$(gh run list --workflow ci.yml --branch main --event push --commit "$SHA" --limit 1 --json databaseId --jq '.[0].databaseId')
+test -n "$RUN" && test "$RUN" != null || exit 1
+gh run view "$RUN" --exit-status
+test "$(gh run view "$RUN" --json conclusion --jq .conclusion)" = success
+node scripts/check-release.mjs --prepare
+TAG=v$(node -p "require('./package.json').version")
+# 仅在获准正式发布且确认版本正确后创建标签
+if ! git show-ref --verify --quiet "refs/tags/$TAG"; then
+  git tag -a "$TAG" "$SHA" -m "Release $TAG"
+  git push origin "refs/tags/$TAG"
+fi
+node scripts/check-release.mjs --release
 ```
 
-`<MERGE_COMMIT_SHA>` 必须是已经合入 `main` 的提交，例如 `7eca76f`。
+若 main 已有后续文档提交，需先通过版本 PR 准备新的发布点。禁止将旧版本标签重新指向新的提交。
 
 ## 2. 确保 Cloud Shell 账号有效
 
@@ -166,12 +203,12 @@ gcloud auth login xinyang.yang@unitxlabs.com
 
 tag 要同时包含版本、PR 范围和提交 SHA，便于追溯：
 
-先替换下面 3 个变量，再执行后续命令。`VERSION_ID` 建议使用不含点号的短版本，例如 `v082`；`PR_ID` 写本次包含的 PR 范围，例如 `pr19-pr20`。
+只替换 PR_ID，再执行后续命令。`VERSION_ID` 建议使用不含点号的短版本，例如 `v082`；`PR_ID` 写本次包含的 PR 范围，例如 `pr19-pr20`。
 
 ```bash
-VERSION_ID="vXYZ"
+VERSION_ID=v$(node -p "require('./package.json').version.replaceAll('.','')")
 PR_ID="prN"
-MERGE_COMMIT_SHA="<MERGE_COMMIT_SHA>"
+MERGE_COMMIT_SHA=$(git rev-parse --short=8 HEAD)
 IMAGE_TAG="${VERSION_ID}-${PR_ID}-${MERGE_COMMIT_SHA}"
 ```
 
@@ -210,11 +247,13 @@ gcloud builds describe <BUILD_ID> \
 
 ## 4. 创建 0 流量候选修订
 
+从本次成功构建的 results.images 中选择与 IMAGE_TAG 完全匹配的产物，将其 sha256:… 完整摘要赋给 DIGEST。确认候选 revision 的 status.imageDigest 与之相同。
+
 ```bash
 gcloud run deploy okr-transparency-app \
   --project=knowledge-base-496322 \
   --region=us-west1 \
-  --image=us-west1-docker.pkg.dev/knowledge-base-496322/unitx-internal/okr-transparency-app:${IMAGE_TAG} \
+  --image=us-west1-docker.pkg.dev/knowledge-base-496322/unitx-internal/okr-transparency-app@${DIGEST:?missing digest} \
   --revision-suffix=${IMAGE_TAG} \
   --no-traffic \
   --tag=${IMAGE_TAG}
@@ -246,7 +285,7 @@ https://${IMAGE_TAG}---okr-transparency-app-exfisl5cna-uw.a.run.app/map?period=2
 
 ## 6. 切换 100% 生产流量
 
-确认候选冒烟通过且 active account 有效后执行：
+完成上述验收清单，确认线上仍是原回切目标、账号有效且候选摘要匹配。若主线或流量发生变化，停止并重新核对。
 
 ```bash
 gcloud run services update-traffic okr-transparency-app \
@@ -261,7 +300,7 @@ gcloud run services update-traffic okr-transparency-app \
 https://okr-transparency.unitxlabs.com/map?period=2026-q3
 ```
 
-也可以检查流量归属：
+必须检查流量归属：
 
 ```bash
 gcloud run services describe okr-transparency-app \
@@ -272,7 +311,7 @@ gcloud run services describe okr-transparency-app \
 
 ## 7. 回滚
 
-保留上一版本 revision，不要立即删除。出现线上错误时，将流量切回已验证的 revision：
+保留上一版本 revision。登录失败、权限越界、数据错乱或关键路径异常时停止发布和受影响写入。确认旧程序兼容现有数据后切回已验证的 revision，复查流量与只读验收。若不兼容，先隔离写入并启动经批准的数据恢复流程。
 
 ```bash
 gcloud run services update-traffic okr-transparency-app \
@@ -285,18 +324,14 @@ gcloud run services update-traffic okr-transparency-app \
 
 ## 发布记录模板
 
-每次发布至少记录：
+每次尝试结束后立即在独立文档 PR 追加到 [生产台账](RELEASES.md)，合并并回读后才算完成。保留原记录，回切另记。公开仓库只写脱敏摘要和可公开的责任人标识，详细证据留在受控环境中。
 
-```text
-版本：vX.Y.Z
-包含 PR：#...
-主线提交：...
-Cloud Build：...
-镜像 digest：...
-候选 revision：...
-候选冒烟：通过 / 失败
-生产 revision：...
-生产流量：100%
-回滚 revision：...
-数据：Firestore 未迁移、未修改
+```markdown
+### 北京时间 · vX.Y.Z · 已上线 / 失败 / 被后续版本包含 / 已回切
+- 负责人、变更原因、全部 PR、包含版本与用户影响：
+- 上一生产版本、回切修订、旧版数据兼容性：
+- 主线 SHA、远端标签、主线 CI 链接、Build ID、镜像 SHA-256：
+- 风险等级、数据影响、恢复点和演练结论（不适用写明原因）：
+- 候选修订、逐项验收与证据编号：
+- 实际服务修订、切流时间与比例、生产验收、异常及处置：
 ```

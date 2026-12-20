@@ -20,12 +20,19 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: okr-transparency-app/package-lock.json
+
+      - name: Verify release metadata and update notes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: node scripts/check-release.mjs --base "$BASE_SHA"
 
       - run: npm ci
 

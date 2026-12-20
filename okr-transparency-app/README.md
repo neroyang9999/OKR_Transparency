@@ -2,6 +2,8 @@
 
 Internal Engineering OKR operating system for drafting, publishing, alignment, weekly progress, attention review, and safe team-scoped rollback.
 
+[更新和发布流程](docs/RELEASE_CLOUD_RUN.md) · [生产台账](docs/RELEASES.md) · [功能变更](CHANGELOG.md)
+
 ## Local Development
 
 ```powershell
