@@ -1,3 +1,7 @@
+import {workspaceEnabled} from "@/lib/quarter-access";
+import {HistoricalPicker} from "@/components/quarter-calendar";
+import Workspace from "@lab/Workspace";
+import {opensWorkspace} from "@/lib/quarter-workspace";
 import Link from "next/link";
 import { Fragment } from "react";
 import { ArrowDownUp, ArrowRight, ArrowUpRight, ChartNoAxesColumn, ChevronDown, GitBranch, PenLine } from "lucide-react";
@@ -40,8 +44,9 @@ type PeriodSection = {
 export default async function MyActionsPage({
   searchParams
 }: {
-  searchParams: Promise<{ lang?: string; view?: string; filter?: string; sort?: string }>;
+  searchParams: Promise<{ lang?: string; period?:string; view?: string; filter?: string; sort?: string }>;
 }) {
+  if (await opensWorkspace(await searchParams as {period?:string},true)) return <Workspace/>;
   const [query, pageAccess] = await Promise.all([searchParams, getPageAccess()]);
   const lang = normalizeLang(query.lang ?? pageAccess.adminConfig.settings.defaultLanguage);
   if (!pageAccess.access) {
@@ -61,7 +66,9 @@ export default async function MyActionsPage({
   const viewerPeriods = periodsForViewer(adminConfig, access.role);
   // While one quarter closes and the next is drafted, both have work in them.
   const openPeriods = sortNewestFirst(viewerPeriods.filter((period) => isOpenPeriod(period.status)));
-  const periods = openPeriods.length > 0 ? openPeriods : viewerPeriods.filter((period) => period.id === adminConfig.defaultPeriodId);
+  const periods = query.period ? viewerPeriods.filter(p=>p.id===query.period) :
+    openPeriods.length > 0 ? openPeriods : viewerPeriods.filter((period) => period.id === adminConfig.defaultPeriodId);
+  const selectedId = periods[0]?.id ?? adminConfig.defaultPeriodId;
   const reviewTeams = adminConfig.teams.filter((team) =>
     team.enabled && getTeamEditPolicy(adminConfig, team.name, access).canPublish
   );
@@ -129,14 +136,14 @@ export default async function MyActionsPage({
   const owned = active.id === "owned";
   const recent = query.sort === "recent";
   const viewHref = (filter: string, byDate: boolean) => {
-    const params = new URLSearchParams();
+    const params = new URLSearchParams({period:selectedId});
     if (filter !== "followup") params.set("filter", filter);
     if (byDate) params.set("sort", "recent");
     return hrefWithLang(`/my?${params}`, lang);
   };
 
   return (
-    <AppShell active="myActions">
+    <AppShell active="myActions" teamScope={{period:selectedId}}>
       <div className={s.desk}>
         <header className={s.header}>
           <span className={s.avatar} aria-hidden>{teamInitials(name)}</span>
@@ -145,7 +152,7 @@ export default async function MyActionsPage({
             <p>{[name, ...access.teams].join(" · ")}</p>
           </div>
           <div className={s.links}>
-            {sections.map(({period}) => <span key={period.id}>
+            {workspaceEnabled() ? <HistoricalPicker selected={selectedId} lang={lang} path="/my"/> : sections.map(({period}) => <span key={period.id}>
               {period.shortLabel}
               <span className={`okr-stage ${period.status === "active" ? "okr-active" : ""}`}>{periodStageLabel(period.status, lang)}</span>
             </span>)}

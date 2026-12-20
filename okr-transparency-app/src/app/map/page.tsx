@@ -1,3 +1,7 @@
+import {workspaceEnabled} from "@/lib/quarter-access";
+import {HistoricalPicker} from "@/components/quarter-calendar";
+import Workspace from "@lab/Workspace";
+import {opensWorkspace} from "@/lib/quarter-workspace";
 import { AppShell } from "@/components/app-shell";
 import { LoginPanel } from "@/components/login-panel";
 import { OkrAlignmentMap } from "@/components/okr-alignment-map";
@@ -20,6 +24,7 @@ export default async function MapPage({
 }: {
   searchParams: Promise<{ lang?: string; period?: string; team?: string }>;
 }) {
+  if (await opensWorkspace(await searchParams as {period?:string},true)) return <Workspace/>;
   const params = await searchParams;
   const pageAccess = await getPageAccess(params.period);
   if (!pageAccess.access) {
@@ -57,7 +62,7 @@ export default async function MapPage({
           </p>
         </div>
         <div className="flex h-10 items-center rounded-md border border-border bg-white shadow-subtle short:h-9">
-          {configuredPeriods.map((period) => (
+          {workspaceEnabled()?<HistoricalPicker path="/map" selected={selectedPeriod} lang={lang} team={teamScope.selectedTeam}/> : configuredPeriods.map((period) => (
             <Link
               key={period.id}
               href={mapHref({ period: period.id, team: teamScope.selectedTeam, lang })}

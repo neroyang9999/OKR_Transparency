@@ -1,3 +1,4 @@
+import {opensWorkspace} from "@/lib/quarter-workspace";
 import Link from "next/link";
 import { MemberName } from "@/components/member-name";
 import { memberLinks } from "@/lib/okr/member-links";
@@ -26,6 +27,7 @@ export default async function OkrDetailPage({
   searchParams: Promise<{ lang?: string; period?: string }>;
 }) {
   const [{ id }, query] = await Promise.all([params, searchParams]);
+  if(query.period && await opensWorkspace(query)) redirect("/?"+new URLSearchParams({period:query.period,detail:id,...(query.lang?{lang:query.lang}:{})}))
   const pageAccess = await getPageAccess(query.period);
   const lang = normalizeLang(query.lang);
   if (!pageAccess.access) {

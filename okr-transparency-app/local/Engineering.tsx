@@ -1,0 +1,361 @@
+import React, { useEffect } from 'react'
+import { ProgressPicker, progressSummary } from './Progress'
+import { CalendarDays, ChartNoAxesColumn, ChevronDown, ChevronRight, CircleHelp, FilePenLine, Flag, History, ListCollapse, ListFilter, Minimize2, PencilLine, Plus, Presentation, TrendingUp, TriangleAlert, UserRound, UsersRound, X } from 'lucide-react'
+import { MemberName } from "@lab/local"
+import {Quarter} from '@/app/engineering/quarter'
+import { ProgressTrack } from '@/app/engineering/monthly'
+import b from '@/app/engineering/board.module.css'
+import q from '@/app/engineering/quarter.module.css'
+import s from '@/app/engineering/monthly.module.css'
+import local from './Engineering.module.css'
+import { canWrite, filed, required, due, scopeTeam, needsTeam, clean, watch } from './model.mjs'
+
+// The published table requires a score. Here a written report can have no percentage.
+const pct = n => n == null ? '—' : Number(n.toFixed(1)) + '%'
+const signed = n => (n > 0 ? '+' : '') + Number(n.toFixed(1))
+function average(items, read) {
+  const scores = items.map(read).filter(Number.isFinite)
+  return scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : null
+}
+// Compare months at their closing dates, using the actual length of the selected quarter.
+function monthEnd(ctx) {
+  const year = Number(ctx.period.slice(0, 4))
+  const start = Date.UTC(year, ctx.calendarMonth(1) - 1, 1)
+  const end = Date.UTC(year, ctx.calendarMonth(3), 1)
+  const through = Date.UTC(year, ctx.calendarMonth(ctx.month), 1)
+  const date = new Date(through - 1)
+  return { elapsed: Math.round(100 * (through - start) / (end - start)), asOf: (date.getUTCMonth() + 1) + '/' + date.getUTCDate() }
+}
+function meanLabel(items, t) {
+  if (!items.length) return t('本月免更新', 'No updates required')
+  const n = items.filter(g => Number.isFinite(g.score)).length
+  const title = !n ? t('暂无计分', 'No scores') : n < items.length
+    ? t('已计分项均值', 'Scored average') : t('平均完成度', 'Avg completion')
+  return title + ' · ' + n + '/' + items.length
+}
+function coverage(items, t) {
+  return items.length ? t('本月已更新 ', 'Updated ') + items.filter(filed).length + '/' + items.length
+    : t('已验收，无需更新', 'Accepted · no update due')
+}
+function reportNote(g, ctx) {
+  const t = (zh, en) => ctx.english ? en : zh
+  const accepted = g.accepted && ctx.monthLabel(g.accepted.month) + t('已验收', ' accepted')
+  const issues = g.issues.map(i => ctx.monthLabel(i.month) +
+    (i.kind === 'decision' ? t('待决策', ' decision') : t('风险', ' risk')) + ' · ' + i.text)
+  const result = g.terminated ? g.reason : needsTeam(g)?t('待分配','Unassigned'):g.exempt ? g.accepted.actual : g.review ? t('验收标准有变，需复核', 'Criteria changed. Review required.') :
+    filed(g) ? g.report.actual : t('待更新', 'Pending')
+  return [accepted, ...issues, result].filter(Boolean).join(' · ')
+}
+function weighted(rows,read) {
+  const scored=rows.filter(r=>Number.isFinite(read(r)))
+  const sum=scored.reduce((n,r)=>n+(r.weight??1),0)
+  return sum?scored.reduce((n,r)=>n+read(r)*(r.weight??1),0)/sum:null
+}
+function groupMean(rows) {
+  const active = rows.filter(required)
+  return weighted(active, r => r.score)
+}
+const groupOf = g => g.boardGroup || g.group
+function displayGroups(ctx, master) {
+  const visible = new Set(ctx.scopeRows.map(g => g.id))
+  return clean(master.map(groupOf)).map((name, i) => ({
+    id: 'O' + (i + 1), name, label:name,
+    rows: master.filter(g => groupOf(g) === name).map((g, index) => {
+      const score = required(g) && filed(g) ? g.report.pct : null
+      const prior = g.previous?.month === ctx.month - 1 && g.previous.criteriaKey === g.criteriaKey ? g.previous.pct : null
+      return { ...g, number: index + 1, title:g.title,
+        goal:g.criterion,
+        score, prior, delta: score != null && prior != null ? score - prior : null,
+        watch: watch(g) }
+    }).filter(g => visible.has(g.id))
+  }))
+}
+
+export default function Engineering({ ctx }) {
+  const { rows, teams, month, english, tab, meeting, setMeeting, filter, setFilter, open, canPlan, actor } = ctx
+  const t = (zh, en) => english ? en : zh
+  const master = rows.filter(g => g.master)
+  const groups = displayGroups(ctx, master)
+  const visible = groups.filter(g => g.rows.length)
+  const shown = visible.flatMap(g => g.rows)
+  const people = clean(master.map(g => g.owner))
+  const teamName = id => id === 'waiting' ? t('待确认团队', 'Unassigned') : teams.find(x => x.id === id)?.name || id
+  const folded = filter.collapsed || []
+  const allClosed = !!visible.length && visible.every(g => folded.includes(g.name))
+  const monthly = ctx.db.stage!=='setting' && (tab === 'monthly' || meeting)
+  const choices = [['all', t('全部状态', 'All statuses')], ['done', t('已更新', 'Updated')], ['due', t('待更新', 'Pending')],
+    ['risk', t('需关注', 'For review')], ['stopped', t('已终止','Stopped')], ['accepted', t('已验收', 'Accepted')], ['exempt', t('本月免更新', 'No update due')], ['waiting', t('待确认团队', 'Unassigned team')]]
+  const scope = [filter.org && teamName(filter.org), filter.owner, filter.group,
+    filter.status !== 'all' && choices.find(([id]) => id === filter.status)?.[1], filter.q].filter(Boolean).join(' · ')
+  const reset = () => setFilter({ q: '', org: '', owner: '', status: 'all', group: '', metric:'', collapsed: [] })
+  function toggleMeeting() {
+    setMeeting(!meeting)
+    window.scrollTo(0, 0)
+  }
+  useEffect(() => {
+    if (!meeting || ctx.modal) return
+    function exit(e) { if (e.key === 'Escape') setMeeting(false) }
+    window.addEventListener('keydown', exit)
+    return () => window.removeEventListener('keydown', exit)
+  }, [meeting, ctx.modal, setMeeting])
+
+  const progressPicker = <ProgressPicker ctx={ctx} className={local.period}/>
+  const options = (key, label, placeholder, items, caption) => <label>
+    {key === 'owner' ? <UserRound size={16}/> : key === 'org' ? <UsersRound size={16}/> : <ListFilter size={16}/>}
+    {caption || placeholder}<ChevronDown size={14}/>
+    <select aria-label={label} value={filter[key] || ''} onChange={e => setFilter({ [key]: e.target.value, collapsed: [] })}>
+      <option value="">{placeholder}</option>
+      {items.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+    </select>
+  </label>
+  return <div className={b.board + ' ' + local.root} data-meeting={meeting} data-quarter="q4">
+    <div className={b.hero}>
+      <h1>{meeting ? t('工程 OKR 完成度', 'Engineering progress') : t('工程总表', 'Engineering OKRs')}</h1>
+      {meeting ? <>
+        <span className={b.subtitle}>{ctx.periodLabel}</span>
+        {scope && <div className={local.scope}>
+          <span>{t('仅看 ', 'Showing ')}{scope}</span>
+          <button onClick={reset}>{t('查看全部', 'Show all')}</button>
+        </div>}
+        <div className={b.right}>
+          {progressPicker}
+          <button className={b.outline} onClick={toggleMeeting}><Minimize2 size={15}/>{t('退出会议', 'Exit')}</button>
+        </div>
+      </> : <>
+        {ctx.periodControl}
+        <span className={b.phase}>{ctx.phaseLabel}</span>
+        <div className={b.right + ' ' + local.actions}>
+          {!monthly && <>
+            {ctx.period === '2027-q1' && <button className={b.source} onClick={() => open('source')}>{t('原始文档', 'Source')}</button>}
+            <button className={b.source} onClick={() => open('log')}><History size={15}/>{t('修订记录', 'History')}</button>
+          </>}
+          <button className={b.source} onClick={() => open('overview')}><UsersRound size={15}/>{t('团队总览', 'Teams')}</button>
+          {!monthly && canPlan && ctx.editable && <button className={b.source} onClick={() => open('new', '', {unit: 'eng'})}><Plus size={15}/>{t('制定 OKR', 'Plan OKRs')}</button>}
+          {scopedBatch(ctx).scopeRows.some(g => !g.accepted && canWrite(g, actor)) && <button className={b.outline} onClick={() => open('batch')}>
+            <FilePenLine size={16}/>{t('更新 ', 'Update ') + ctx.monthLabel(month) + t('进展','')}</button>}
+          {ctx.db.stage==='setting'?canPlan&&master.length>0?<button className={b.primary} onClick={ctx.advance}>{t('开始执行','Start quarter')}</button>:null:<button className={b.primary} onClick={toggleMeeting}><Presentation size={18}/>{t('会议模式', 'Present')}</button>}
+        </div>
+      </>}
+    </div>
+    {!meeting && (master.length>0 || monthly) && <div className={b.toolbar} data-report={monthly}>
+      {ctx.db.stage==='setting'?<span className={b.planLabel}>{t('季度计划','Quarterly plan')}</span>:progressPicker}
+      {!monthly && <span className={b.stats}>{visible.length} {t('个目标', 'objectives')}　·　{shown.length} {t('条 KR', 'KRs')}</span>}
+      {master.some(needsTeam)&&<button className={b.pending} onClick={()=>setFilter({org:'',group:'',owner:'',metric:'',status:filter.status==='waiting'?'all':'waiting'})}>{master.filter(needsTeam).length} {t('条待分配','unassigned')}</button>}
+      <div className={b.filters + ' ' + local.filters}>
+        {options('org', t('按团队筛选', 'Filter by team'), t('全部团队', 'All teams'),
+          clean(master.map(scopeTeam)).map(id => [id, teamName(id)]), filter.org && teamName(filter.org))}
+        {options('owner', t('按负责人筛选', 'Filter by owner'), t('全部负责人', 'All owners'),
+          people.map(name => [name, name]), filter.owner)}
+        <label><ListFilter size={16}/>{choices.find(([id]) => id === filter.status && id !== 'all')?.[1]
+          || groups.find(g => g.name === filter.group)?.id || t('筛选', 'Filter')}
+          <select aria-label={t('筛选关键结果', 'Filter key results')} value={filter.group || filter.status || 'all'}
+            onChange={e => {
+              const value = e.target.value
+              const group = groups.find(g => g.name === value)
+              setFilter({ status: group ? 'all' : value, group: group?.name || '', collapsed: [] })
+            }}>
+            {choices.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            {groups.map(g => <option key={g.name} value={g.name}>{g.id} {g.label}</option>)}
+          </select>
+        </label>
+        <button onClick={() => setFilter({collapsed: allClosed ? [] : visible.map(g => g.name)})}>
+          <ListCollapse size={16}/>{allClosed ? t('全部展开', 'Expand all') : t('全部折叠', 'Collapse all')}</button>
+      </div>
+    </div>}
+    {!master.length ? <div className={q.empty}>
+      {t('本季度暂无工程 OKR。', 'No Engineering OKRs this quarter.')}
+      {canPlan && !meeting && <button onClick={() => open('new', '', {unit: 'eng'})}>{t('创建首个目标和关键结果', 'Create the first objective and key result')}</button>}
+    </div> : !shown.length ? <div className={q.empty}>{filter.status === 'due' && ctx.scoped?.length
+      ? t('本月无待更新项', 'No updates due this month.') : t('没有符合条件的关键结果', 'No matching key results.')}
+      <button onClick={reset}>{t('清除筛选', 'Clear filters')}</button></div>
+      : monthly ? <Monthly key={month} {...{ctx, groups, shown, t}}/>
+      : <QuarterPlan {...{ctx, visible, folded, t}}/>}
+  </div>
+}
+
+function QuarterPlan({ctx,visible,folded,t}) {
+  const groups=visible.map(o=>({...o,cn:o.label,en:o.label}))
+  const byKey=new Map<string,(typeof groups)[number]['rows'][number]>(groups.flatMap(o=>o.rows.map(r=>[r.id,r])))
+  const writable=g=>!g.accepted&&g.owner&&canWrite(g,ctx.actor)
+  const slots={
+    mean:id=>{
+      const mean=weighted(groups.find(o=>o.id===id).rows.filter(r=>!r.terminated&&!needsTeam(r)),r=>r.finalScore)
+      return mean==null||ctx.filter.owner?null:pct(mean)
+    },
+    owner:id=>{
+      const g=byKey.get(id)
+      return <>{g.owner?<MemberName href={g.owner}>{g.owner}</MemberName>:t('待团队承接','Unassigned')}
+        {writable(g)&&<button className={local.fill} aria-expanded={ctx.editing===id} onClick={()=>ctx.editRow(id)}>
+          {ctx.editing===id?t('收起','Close'):ctx.drafts[id]?t('续填','Resume'):g.review?t('复核','Review'):g.report?t('修正','Edit'):t('填写','Update')}
+        </button>}</>
+    },
+    progress:id=>{
+      const g=byKey.get(id)
+      return <><span className={q.score}>
+        {g.finalScore!=null&&<i aria-hidden><i style={{width:pct(g.finalScore)}}/></i>}
+        <b>{pct(g.finalScore)}</b></span><LatestResult g={g} ctx={ctx} t={t}/></>
+    },
+    editor:id=>writable(byKey.get(id))&&ctx.progressRow(id)
+  }
+  return <Quarter groups={groups} owner="" filter="" changes={[]} revision={false} english={ctx.english}
+    updates={{latest:{},changes:{}}} slots={slots} collapsed={groups.filter(o=>folded.includes(o.name)).map(o=>o.id)}
+    onDetail={ctx.openGoal} onReset={()=>ctx.setFilter({collapsed:[]})} onToggle={id=>{
+      const {name}=groups.find(o=>o.id===id)
+      ctx.setFilter({collapsed:folded.includes(name)?folded.filter(v=>v!==name):[...folded,name]})
+    }}/>
+}
+
+function LatestResult({g,ctx,t}) {
+  const {status,result} = progressSummary(g,ctx)
+  const issue = g.decision ? t('待决策','Decision') : g.risk ? t('有风险','Risk') : ''
+  return <span className={q.progress}>
+    <small>{status}</small>
+    {(issue||result) && <span title={[result,g.decision,g.risk].filter(Boolean).join(' · ')}>
+      {issue && <strong className={local.issue}>{issue}{result && ' · '}</strong>}{result}
+    </span>}
+  </span>
+}
+
+// The live monthly.tsx uses one table for editing and two compact boards for meetings.
+function summaryFilters(shown, elapsed) {
+  const scored=shown.filter(r=>r.score!=null)
+  const filters = {
+    below: scored.filter(r => r.score < elapsed),
+    due: shown.filter(due),
+    watch: shown.filter(r => r.watch)
+  }
+  return filters
+}
+export function scopedBatch(ctx) {
+  if (!ctx.master || ctx.tab !== 'monthly' || !ctx.filter.metric) return ctx
+  const shown=displayGroups(ctx,ctx.rows.filter(g=>g.master)).flatMap(x=>x.rows)
+  const key=ctx.filter.metric
+  const scopeRows=summaryFilters(shown,monthEnd(ctx).elapsed)[key]
+  const labels=ctx.english ? {below:'Below elapsed time',due:'Pending',watch:'For review'} : {below:'低于时间进度',due:'待更新',watch:'需关注'}
+  return {...ctx,scopeRows,scopeTitle:ctx.scopeTitle+' / '+labels[key]}
+}
+function Monthly({ ctx, groups, shown, t }) {
+  const { month, english, meeting, actor, open } = ctx
+  const selected=ctx.filter.metric||''
+  const select=metric=>ctx.setFilter({metric,collapsed:[]})
+  const { elapsed, asOf } = monthEnd(ctx)
+  const first = month === 1
+  const label = ctx.monthLabel(month)
+  const previous = first ? '' : ctx.monthLabel(month - 1)
+  const reporting = shown.filter(required)
+  const supporting = ctx.rows.filter(g => !g.master && watch(g) && g.supports.some(id=>shown.some(r=>r.id===id)))
+  const scored = reporting.filter(r => r.score != null)
+  const comparable = scored.filter(r => r.delta != null)
+  const trend = average(comparable, r => r.delta)
+  const filters=summaryFilters(shown,elapsed)
+  const matched=filters[selected]||null
+  const sections = groups.map(g => ({ ...g, rows: matched ? g.rows.filter(r => matched.includes(r)) : g.rows }))
+  const active = sections.filter(g => g.rows.length)
+  const split = Math.floor(active.length / 2)
+  const range = parts => [parts[0].id, parts.at(-1).id].filter((id, i, list) => !i || id !== list[0]).join(' – ')
+  function metric(key, title, amount, hint, Icon) {
+    const active = key === selected && !!matched
+    return <button className={s.metric} aria-pressed={active} disabled={!filters[key].length} onClick={() => select(active ? '' : key)}>
+      <span>{!meeting && <Icon size={16}/>}{title}{!!filters[key].length && (active ? <X size={14}/> : <ListFilter size={14}/>)}</span>
+      <strong>{amount}</strong>
+      <small>{active ? t('取消筛选', 'Clear filter') : hint}</small>
+    </button>
+  }
+  function summaryBar() {
+    const count = n => n + t(' 项', '')
+    return <section className={s.metrics} aria-label={t('本月摘要', 'Monthly summary')}>
+      <div className={s.metric}>
+        <span>{!meeting && <ChartNoAxesColumn size={16}/>}{!reporting.length&&shown.some(needsTeam)?t('待分配','Unassigned'):meanLabel(reporting,t)}</span>
+        <strong title={t('有完成度的 KR 数量', 'KRs with completion values') + ' ' + scored.length}>{pct(average(scored, r => r.score))}</strong>
+        <small>{!reporting.length&&shown.some(needsTeam)?t('暂不计入应更新','Not due'):coverage(reporting,t)}{shown.some(r=>r.exempt) && t(' · 免更新 ', ' · Exempt ')+shown.filter(r=>r.exempt).length}</small>
+      </div>
+      {!first && <div className={s.metric}>
+        <span>{!meeting && <TrendingUp size={16}/>}{t('同项环比', 'Like-for-like change')}
+          <button className={s.explain} aria-label={t('查看计算口径', 'Calculation details')}><CircleHelp size={14}/>
+            <span role="tooltip">{t('均值仅统计有完成度的 KR，环比仅比较相邻两月完成度与标准可比的 KR。', 'Only KRs with completion values are averaged. Changes use matching targets in both months.')}
+              <br/>{t('可比 ', 'Comparable ')}{count(comparable.length)} · {pct(average(comparable, r => r.prior))} → {pct(average(comparable, r => r.score))}
+              <br/>{t('pp 表示百分点。', 'pp = percentage points.')}</span>
+          </button>
+        </span>
+        <strong className={trend == null ? s.neutral : trend < 0 ? s.down : s.up}>{trend == null ? '—' : <>{signed(trend)}<em> pp</em></>}</strong>
+        <small>{trend == null ? t('暂无可比数据', 'No comparison') : t('可比 ', 'Comparable ') + count(comparable.length)}</small>
+      </div>}
+      {metric('below', t('季度时间进度', 'Quarter elapsed'), pct(elapsed), t('按月末 ', 'Month end ') + asOf, CalendarDays)}
+      {!!filters.due.length && metric('due', t('待更新', 'Pending'), count(filters.due.length), t('仅看待更新项', 'View pending'), PencilLine)}
+      {metric('watch', t('总表需关注', 'Master KRs for review'), filters.watch.length+' KR', t('风险、待决策或待复核', 'Risks, decisions or reviews'), TriangleAlert)}
+    </section>
+  }
+  function renderRow(g) {
+    const editable = !meeting && !g.accepted && canWrite(g, actor)
+    const score = g.terminated?t('已终止','Stopped'):needsTeam(g)?t('待分配','Unassigned'):g.exempt ? t('已验收', 'Accepted') : filed(g) ? pct(g.score) : <span className={s.missing}>{g.review ? t('复核', 'Review') : t('待更新', 'Pending')}</span>
+    const detail = () => open('detail', g.id)
+    const full = reportNote(g, ctx)
+    return <div key={g.id} className={s.item} data-id={g.id}>
+      <div className={s.row}>
+        <button className={s.name} title={g.owner + ' · ' + g.goal} onClick={detail}>
+          <span>KR{g.number}</span>{g.title}{g.watch && <Flag size={13} aria-label={t('会上讨论', 'Discuss')}/>}
+        </button>
+        {meeting ? <ProgressTrack current={g.score} prior={g.prior} changed={!!g.review} elapsed={elapsed}/> :
+          <span className={s.person}>{g.owner?<MemberName href={'#person-' + g.owner}>{g.owner}</MemberName>:t('待团队承接','Unassigned')}</span>}
+        {!first && <span>{pct(g.prior)}</span>}
+        {!meeting && <span className={s.bar} aria-hidden>{g.score != null && <i style={{width:pct(g.score)}}/>}</span>}
+        {editable ? <button className={s.edit} aria-expanded={ctx.editing===g.id} onClick={() => ctx.editRow(g.id)}
+          aria-label={english ? 'Update ' + g.title + ' for ' + label : '更新' + g.title + '的' + ctx.calendarMonth(month) + '月进展'}>
+          <PencilLine size={13}/>{score}</button> : <b title={g.owner}>{score}</b>}
+        {!first && <span className={g.delta == null || g.delta === 0 ? s.neutral : g.delta < 0 ? s.down : s.up}>
+          {g.delta == null ? '—' : g.delta === 0 ? t('持平', 'Flat') : signed(g.delta)}
+        </span>}
+        <button className={s.note} onClick={detail} title={full}>
+          {meeting && <span className={s.owner}>{g.owner||t('待团队承接','Unassigned')}　</span>}
+          <span className={due(g) && !g.watch ? s.missing : undefined}>{full}</span>
+        </button>
+      </div>
+      {editable && ctx.progressRow(g.id)}
+    </div>
+  }
+  function board(title, parts) {
+    const items = parts.flatMap(g => g.rows).filter(required)
+    return <section className={s.board}>
+      {meeting && <div className={s.boardTitle}><h2>{title}</h2>
+        <span>{coverage(items, t)}{items.length > 0 && <> · {meanLabel(items, t)} <b>{pct(average(items, r => r.score))}</b></>}</span></div>}
+      <div className={s.columns}>
+        <span>{meeting ? t('关键结果与本月进展', 'Key results and progress') : t('关键结果', 'Key result')}</span>
+        {meeting ? <span className={s.keys}>{!first && <><i className={s.past}/>{t('上月', 'Prior')}</>}
+          <i className={s.rise}/>{t(first ? '完成度' : '本月新增', first ? 'Progress' : 'Gain')}</span> : <span>{t('负责人', 'Owner')}</span>}
+        {!first && <span>{previous}</span>}
+        <span className={meeting ? undefined : s.current}>{label}{!meeting && t('完成度', ' completion')}</span>
+        {!first && <span>{t('变化 (pp)', 'Δ (pp)')}</span>}
+        {!meeting && <span>{t('本月进展', 'Monthly update')}</span>}
+      </div>
+      {parts.filter(g => g.rows.length).map(group => <div key={group.id} className={s.group}>
+        <h3><span className={meeting ? undefined : 'okr-code'}>{group.id}</span>
+          {meeting ? group.label : <button className={local.fold}
+            aria-expanded={!ctx.filter.collapsed?.includes(group.name)}
+            onClick={()=>{const folded=ctx.filter.collapsed||[];ctx.setFilter({collapsed:folded.includes(group.name)?folded.filter(x=>x!==group.name):[...folded,group.name]})}}>
+            {group.label}<ChevronDown size={14}/></button>}
+          <b title={meanLabel(group.rows.filter(required),t)}>{pct(groupMean(group.rows))}</b></h3>
+        {(meeting || !ctx.filter.collapsed?.includes(group.name)) && group.rows.map(renderRow)}
+      </div>)}
+    </section>
+  }
+  return <div className={[s.report, s.q4, meeting ? s.meeting : s.table, first && s.first].filter(Boolean).join(' ')}>
+    {summaryBar()}
+    {supporting.length>0 && <details className={local.support}>
+      <summary>{t('另有团队支持项需关注 ', 'Linked team KRs for review ')}{supporting.length} KR</summary>
+      {supporting.map(g=><button key={g.id} onClick={()=>open('detail',g.id)}>
+        {g.owner} · {g.title} · {g.decision||g.risk||t('待复核','Review')}</button>)}
+    </details>}
+    {matched && <div className={s.selection}>
+      {selected === 'watch' ? t('需关注', 'For review') : selected === 'due' ? t('待更新', 'Pending') : t('低于季度时间进度，仅供对照', 'Below elapsed time · for reference')} · {matched.length}
+      <button onClick={() => select('')}>{t('清除筛选', 'Clear filter')}<X size={13}/></button>
+    </div>}
+    <div className={s.boards} data-single={!meeting || active.length < 2}>
+      {!active.length ? <div className={s.empty}>{selected === 'due'
+        ? t('本月无待更新项', 'No updates due this month.') : t('没有符合条件的关键结果', 'No matching key results.')}</div>
+        : meeting && active.length > 1 ? <>
+          {board(range(active.slice(0, split)), active.slice(0, split))}
+          {board(range(active.slice(split)), active.slice(split))}
+        </> : board(t('工程总表', 'Engineering OKRs'), active)}
+    </div>
+  </div>
+}

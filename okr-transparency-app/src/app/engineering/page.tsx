@@ -1,3 +1,6 @@
+
+import Workspace from "@lab/Workspace";
+import {opensWorkspace,getCalendar} from "@/lib/quarter-workspace";
 import { ExternalLink, LockKeyhole } from "lucide-react";
 import { cookies } from "next/headers";
 import { notFound, redirect } from "next/navigation";
@@ -29,6 +32,7 @@ export async function generateMetadata({searchParams}: Props) {
 }
 
 export default async function EngineeringPage({ searchParams }: Props) {
+  if (await opensWorkspace(await searchParams as {period?:string},false)) return <Workspace/>;
   const production = engineeringLive();
   if (!previewEnabled() && !production) notFound();
   const [{access, adminConfig},q] = await Promise.all([getPageAccess(), searchParams]);
@@ -41,10 +45,14 @@ export default async function EngineeringPage({ searchParams }: Props) {
   const choices = quarterChoices(archive, english, selected === period || selected === activePeriod ? undefined : q.group ?? q.scope)
     .filter(({ id }) => !production || access.role === "super_admin" ||
       !adminConfig.periods.some(p => p.id === id && p.status === "planned"));
+  const calendar=await getCalendar()
+  if(calendar)choices.unshift(...calendar.periods.filter(p=>p.source==="workspace").map(p=>({
+    id:p.id,stage:p.status,href:"/engineering?period="+p.id+(english?"&lang=en":"")
+  })))
   if (!choices.some(option => option.id === selected)) notFound();
   // The master may cover quarters that do not exist in Team OKRs.
   const sharedPeriod = periodsForViewer(adminConfig, access.role).some(p => p.id === selected);
-  const teamScope = { period: sharedPeriod ? selected : adminConfig.defaultPeriodId };
+  const teamScope = { period: sharedPeriod ? selected : calendar?.defaultId || adminConfig.defaultPeriodId };
   function linkedGroups(groups: Group[]) {
     if (!sharedPeriod) return groups;
     const memberHref = memberLinks(adminConfig, selected, lang);

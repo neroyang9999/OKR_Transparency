@@ -1,3 +1,4 @@
+import {localRuntime} from "../local-runtime";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { Plan, Q4Plan } from "../../app/engineering/model";
@@ -9,13 +10,13 @@ const snapshots = path.join(/* turbopackIgnore: true */ process.cwd(), "engineer
 // This switch only enables the authenticated board. Never replace the native
 // account, datastore or team snapshots with local preview data in Cloud Run.
 export function engineeringLive() {
-  return process.env.NODE_ENV === "production" && !!process.env.K_SERVICE &&
+  return localRuntime() || process.env.NODE_ENV === "production" && !!process.env.K_SERVICE &&
     !!process.env.IAP_EXPECTED_AUDIENCE?.trim() && isFirestoreStorageEnabled() &&
     existsSync(path.join(snapshots, "manifest.json"));
 }
 
 export function snapshotDir() {
-  if (previewEnabled()) return previewDir;
+  if (localRuntime() || previewEnabled()) return previewDir;
   if (engineeringLive()) return snapshots;
   throw new Error("Engineering snapshots unavailable");
 }

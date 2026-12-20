@@ -148,3 +148,8 @@
  .dialogHead{padding:14px}.content{padding:9px 14px}
 }
 @media(max-width:420px){.toolbar[data-report=true] .subtitle{display:none}.tabs{gap:12px}.hero .phase{gap:3px}.months button{padding-inline:6px}.board[data-meeting=true] .subtitle{display:none}}
+
+.picker[data-compact]{--edge:#dce4ef;--blue:#245fe4;--muted:#627185;display:inline-flex;font-size:14px}
+.picker[data-compact] .outline{font-size:inherit;font-weight:500;border:0;background:transparent;height:auto;padding:0;gap:4px}
+.picker[data-compact] .outline svg:first-child{display:none}
+.picker[data-compact] .quarters{right:0;left:auto;text-align:left}

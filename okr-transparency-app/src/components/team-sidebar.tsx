@@ -1,11 +1,11 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@lab/local";
 import { useMemo, useState } from "react";
 import { ChevronDown, Search, UserRound } from "lucide-react";
 import { guardNavigation } from "@/app/engineering/month-editor";
 import { periodHref } from "@/lib/periods";
-import { MemberName } from "./member-name";
+import { MemberName } from "@lab/local";
 import { t, type Lang } from "@/lib/i18n";
 import { matchesPersonName, type PersonName } from "@/lib/person-names";
 import { teamColor, teamInitials as initials } from "@/lib/team-colors";

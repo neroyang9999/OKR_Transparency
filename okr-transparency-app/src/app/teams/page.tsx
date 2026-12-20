@@ -1,3 +1,7 @@
+import {workspaceEnabled} from "@/lib/quarter-access";
+import {HistoricalPicker} from "@/components/quarter-calendar";
+import Workspace from "@lab/Workspace";
+import {opensWorkspace} from "@/lib/quarter-workspace";
 import Link from "next/link";
 import { MemberName } from "../../components/member-name";
 import { memberLinks } from "../../lib/okr/member-links";
@@ -24,6 +28,7 @@ export default async function TeamsPage({
 }: {
   searchParams: Promise<{ team?: string; lang?: string; period?: string }>;
 }) {
+  if (await opensWorkspace(await searchParams as {period?:string},true)) return <Workspace/>;
   const { team, lang: rawLang, period } = await searchParams;
   const pageAccess = await getPageAccess(period);
   if (!pageAccess.access) {
@@ -61,7 +66,7 @@ export default async function TeamsPage({
     <AppShell active="teams" teamScope={{ team, period: selectedPeriod }}>
       <div className="mb-5">
         <h1 className="text-2xl font-semibold text-slate-950">{lang === "zh" ? "团队统计" : "Team statistics"}
-          <span className="ml-3 text-sm font-normal text-slate-500">{configuredPeriods.find(item => item.id === selectedPeriod)?.shortLabel}</span>
+          <span className="ml-3 text-sm font-normal text-slate-500">{workspaceEnabled()?<HistoricalPicker path="/teams" selected={selectedPeriod} lang={lang} team={team}/>:configuredPeriods.find(item => item.id === selectedPeriod)?.shortLabel}</span>
         </h1>
         <p className="mt-2 max-w-3xl text-sm leading-6 text-muted-foreground">
           {lang === "en"

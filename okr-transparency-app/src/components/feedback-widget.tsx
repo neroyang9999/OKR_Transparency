@@ -51,7 +51,7 @@ export function FeedbackWidget() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ tone: "success" | "error"; text: string; login?: boolean } | null>(null);
 
-  if (pathname.startsWith("/admin") || (identity.preview && pathname === "/engineering")) return null;
+  if (pathname.startsWith("/admin") || (identity.preview && identity.mode!=="iap" && pathname === "/engineering")) return null;
 
   async function submit() {
     if (!message.trim() || busy) return;

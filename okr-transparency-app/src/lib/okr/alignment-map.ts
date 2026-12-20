@@ -5,7 +5,7 @@ import type { ConfidenceLevel, OkrLocalizedFields, OkrRecord, OkrType } from "./
 const preferredTopLevelOrder = ["Software", "Hardware", "Advanced Technology", "AP OPS"];
 const confidenceOrder: ConfidenceLevel[] = ["Green", "Yellow", "Red"];
 
-export type AlignmentStatusCounts = Record<ConfidenceLevel, number>;
+export type AlignmentStatusCounts = Record<ConfidenceLevel, number> & {exempt?:number};
 
 /** One Objective placed on the alignment canvas. `nodeId` is what edges anchor to. */
 export type AlignmentObjective = {
@@ -26,6 +26,7 @@ export type AlignmentObjective = {
   parentNodeId: string | null;
   isRoot: boolean;
   unaligned: boolean;
+  personalScope?:boolean;
   crossLevel: boolean;
   /** Direct team-scope children aligned to this Objective. */
   alignedChildCount: number;
@@ -91,6 +92,7 @@ export type AlignmentMetrics = {
 export type AlignmentEdge = { id: string; fromNodeId: string; toNodeId: string };
 
 export type AlignmentMapModel = {
+  personalScope?:boolean;
   groups: AlignmentGroup[];
   secondLevel: AlignmentObjective[];
   secondLevelGroups: AlignmentSecondLevelGroup[];

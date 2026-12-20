@@ -9,7 +9,9 @@ import { changeLabel } from "./monthly";
 import b from "./board.module.css";
 import s from "./quarter.module.css";
 
+import {Fragment} from 'react'
 type Props = {
+  slots?: {owner:(id:string)=>ReactNode;progress:(id:string)=>ReactNode;editor:(id:string)=>ReactNode;mean:(id:string)=>string|null};
   groups: Group[];
   owner: string;
   filter: string;
@@ -135,7 +137,7 @@ function groupScore(group: Group, updates: Updates) {
   return month ? Number((sum / group.rows.length).toFixed(1)) + "%" : null;
 }
 
-export function Quarter({ groups, owner, filter, english, revision, changes, collapsed, onToggle, onDetail, onReset, updates }: Props) {
+export function Quarter({ groups, owner, filter, english, revision, changes, collapsed, onToggle, onDetail, onReset, updates,slots }: Props) {
   const months = new Set(Object.values(updates?.latest ?? {}).flatMap(r => r ? [r.month] : []));
   const latestMonth = months.size === 1 ? monthLabel([...months][0], english) : null;
   const visible = visibleGroups(groups, owner, filter);
@@ -152,7 +154,7 @@ export function Quarter({ groups, owner, filter, english, revision, changes, col
       </div>
       {visible.map(group => {
         const open = !collapsed.includes(group.id);
-        const average = updates && !owner ? groupScore(group, updates) : null;
+        const average = slots ? slots.mean(group.id) : updates && !owner ? groupScore(group, updates) : null;
         const original = groups.find(item => item.id === group.id)!;
         return (
           <section key={group.id}>
@@ -170,7 +172,7 @@ export function Quarter({ groups, owner, filter, english, revision, changes, col
               const change = revision && changes.find(item => item.id === kr.id);
               const number = original.rows.findIndex(row => row.id === kr.id) + 1;
               return (
-                <div className={s.row} key={kr.id}>
+                <Fragment key={kr.id}><div className={s.row} data-id={kr.id}>
                   <button type="button" className={s.rowTarget} aria-label={kr.title} title={updates ? (english ? "View details and progress" : "查看目标和月度记录") : (english ? "View original OKR" : "查看原文")} onClick={() => onDetail(kr.id)}/>
                   <span className={s.name}>
                     <span>KR{number}</span>
@@ -182,8 +184,8 @@ export function Quarter({ groups, owner, filter, english, revision, changes, col
                     {english ? kr.goal : readable(kr.goal)}
                     {kr.note && <small>{english ? kr.note : readable(kr.note)}</small>}
                   </span>
-                  {pending(kr) ? <span className={s.pending}>{english ? "TBD" : "待确认"}</span> : <span className={s.owner}><MemberName href={kr.ownerHref}>{kr.owner}</MemberName></span>}
-                  {updates ? <>
+                  {slots ? <span className={s.owner}>{slots.owner(kr.id)}</span> : pending(kr) ? <span className={s.pending}>{english ? "TBD" : "待确认"}</span> : <span className={s.owner}><MemberName href={kr.ownerHref}>{kr.owner}</MemberName></span>}
+                  {slots ? slots.progress(kr.id) : updates ? <>
                     <span className={s.score}>
                       {report && <i aria-hidden><i style={{width: report.entry.score + "%"}}/></i>}
                       <b>{report ? report.entry.score + "%" : "—"}</b>
@@ -194,7 +196,7 @@ export function Quarter({ groups, owner, filter, english, revision, changes, col
                     </span>
                   </> : <Milestones kr={kr} english={english} />}
                   <ChevronRight size={15} className={s.arrow} />
-                </div>
+                </div>{slots?.editor(kr.id)}</Fragment>
               );
             })}
           </section>

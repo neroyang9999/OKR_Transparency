@@ -1,4 +1,5 @@
 "use client";
+import {useAppIdentity} from "@/components/auth-provider";
 
 import { useEffect, useEffectEvent, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -38,6 +39,7 @@ export function Q4Board({data: initial, choices, initialPerson, english, source,
   const month = params.get("month") === "10" ? 10 : params.get("month") === "12" ? 12
     : monthly ? 11 : lastMonth;
   const [previewPerson, setPerson] = useState(initialPerson);
+  const {localWorkspace}=useAppIdentity();
   const person = production ? initialPerson : previewPerson;
   const [mine, setMine] = useState(false);
   const meeting = monthly && params.get("meeting") === "1";
@@ -148,7 +150,7 @@ export function Q4Board({data: initial, choices, initialPerson, english, source,
         </div>
       </> : <>
         <QuarterPicker current={activePeriod} choices={choices} english={english}/>
-        <span className={s.phase}>{quarterStatus(activePeriod,english)}</span>
+        <span className={s.phase}>{production&&!person?(english?'Read only':'只读'):localWorkspace?(english?'Engineering report':'工程月报'):quarterStatus(activePeriod,english)}</span>
         <div className={s.right}>
           {!monthly && <a className={s.source} href={source} target="_blank" rel="noopener noreferrer">
             {english ? "Master document" : "原始文档"}<ExternalLink size={14}/>

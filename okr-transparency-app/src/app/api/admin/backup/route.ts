@@ -1,3 +1,4 @@
+import {workspaceEnabled} from "@/lib/quarter-access";
 import { NextResponse, type NextRequest } from "next/server";
 import { readAdminConfig, readAdminEvents } from "@/lib/admin/config";
 import { canManageAdmin, resolveRequestAccess } from "@/lib/admin/permissions";
@@ -27,9 +28,10 @@ export async function GET(request: NextRequest) {
   ]);
   const engineeringMonths = isFirestoreStorageEnabled()
     ? { "2026-q4": await readFirestoreDocument("engineeringMonths/2026-q4") } : {};
+  const planning=workspaceEnabled()?await (await import("@lab/store.mjs")).backupWorkspace():undefined
   const exportedAt = new Date().toISOString();
 
-  return new NextResponse(JSON.stringify({ version: 1, exportedAt, config, snapshot, periods, drafts, notes, events, versions, feedback, engineeringMonths }, null, 2), {
+  return new NextResponse(JSON.stringify({ version: 1, exportedAt, config, snapshot, periods, drafts, notes, events, versions, feedback, engineeringMonths, planning }, null, 2), {
     headers: {
       "content-type": "application/json; charset=utf-8",
       "content-disposition": `attachment; filename="okr-backup-${exportedAt.slice(0, 10)}.json"`

@@ -1,4 +1,6 @@
 "use client";
+import {useCalendar,type Calendar,type CalendarRow} from "./quarter-calendar"
+import {canActivate,nextId,periodCaption} from "@lab/calendar.mjs"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { signIn, signOut, useSession } from "next-auth/react";
@@ -82,6 +84,8 @@ export function AdminConsole() {
   const [busy, setBusy] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const showEmergencyToken = process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_ENABLE_ADMIN_TOKEN_LOGIN === "true";
+  const {calendar,setCalendar,error:calendarError}=useCalendar(authenticated)
+  const current=calendar?.periods.find(p=>p.id===calendar.defaultId)
   const dirty = Boolean(config && savedConfig && JSON.stringify(config) !== JSON.stringify(savedConfig));
 
   const loadAdminData = useCallback(async () => {
@@ -231,7 +235,7 @@ export function AdminConsole() {
               <h1 className="text-xl font-semibold text-slate-950">OKR 运行控制台</h1>
               <StatusBadge tone="neutral">v{system?.appVersion ?? "-"}</StatusBadge>
               <StatusBadge tone={system?.storageMode === "firestore" ? "green" : "amber"}>{system?.storageMode === "firestore" ? "Firestore" : "本地 JSON"}</StatusBadge>
-              <StatusBadge tone="blue">{periodLabel(config, config.defaultPeriodId)}</StatusBadge>
+              <StatusBadge tone="blue">{current?.shortLabel??periodLabel(config, config.defaultPeriodId)}</StatusBadge>
             </div>
             <p className="mt-1 text-sm text-muted-foreground">确认运行状态、维护访问权限，并在出现问题时安全恢复。</p>
           </div>
@@ -283,8 +287,9 @@ export function AdminConsole() {
               <h2 className="text-2xl font-semibold text-slate-950">{currentTab.label}</h2>
               <p className="mt-1 text-sm text-muted-foreground">{currentTab.description}</p>
             </div>
-            {activeTab === "status" && <RuntimeStatus config={config} events={events} versions={versions} records={records} onNavigate={setActiveTab} />}
-            {activeTab === "periods" && <PeriodManagement config={config} setConfig={setConfig} />}
+            {activeTab === "status" && <RuntimeStatus current={current} config={config} events={events} versions={versions} records={records} onNavigate={setActiveTab} />}
+            {activeTab === "periods" && (!identity.localWorkspace?<PeriodManagement config={config} setConfig={setConfig} />:calendar?<><SharedPeriodManagement calendar={calendar} onRefresh={setCalendar} disabled={busy||dirty||calendarError}/>
+  <details className="mt-4"><summary className="cursor-pointer text-sm text-slate-600">历史团队周期设置</summary><div className="mt-3"><PeriodManagement config={config} setConfig={setConfig} legacy /></div></details></>:<p role="status">{calendarError?'季度读取失败，正在重试':'正在读取季度…'}</p>)}
             {activeTab === "organization" && <OrganizationAccess config={config} setConfig={setConfig} personNames={personNames} apRoster={apRoster} />}
             {activeTab === "feedback" && <FeedbackReview feedback={feedback} onFeedbackChange={setFeedback} />}
             {activeTab === "recovery" && <RecoveryAudit config={config} events={events} versions={versions} busy={busy} onRollback={rollback} />}
@@ -439,7 +444,7 @@ function FeedbackReview({ feedback, onFeedbackChange }: { feedback: UserFeedback
   );
 }
 
-function RuntimeStatus({ config, events, versions, records, onNavigate }: { config: AdminConfig; events: AdminEvent[]; versions: SnapshotVersion[]; records: OkrRecord[]; onNavigate: (tab: TabId) => void }) {
+function RuntimeStatus({ config, events, versions, records, onNavigate, current }: {current?:CalendarRow; config: AdminConfig; events: AdminEvent[]; versions: SnapshotVersion[]; records: OkrRecord[]; onNavigate: (tab: TabId) => void }) {
   const summary = useMemo(() => getAdminRuntimeSummary(config, events, records), [config, events, records]);
   const activePeriod = config.periods.find((period) => period.id === summary.activePeriodId);
   const otherOpenPeriods = config.periods.filter((period) => period.id !== summary.activePeriodId && isOpenPeriod(period.status));
@@ -450,22 +455,22 @@ function RuntimeStatus({ config, events, versions, records, onNavigate }: { conf
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <div className="text-sm text-slate-300">当前运行周期</div>
-              <div className="mt-2 text-3xl font-semibold">{activePeriod?.shortLabel ?? summary.activePeriodId}</div>
-              <div className="mt-2 text-sm text-slate-300">{activePeriod?.label}</div>
-              {otherOpenPeriods.length > 0 && (
+              <div className="mt-2 text-3xl font-semibold">{current?.shortLabel ?? activePeriod?.shortLabel ?? summary.activePeriodId}</div>
+              <div className="mt-2 text-sm text-slate-300">{current ? "工程总表与团队 OKR" : activePeriod?.label}</div>
+              {!current && otherOpenPeriods.length > 0 && (
                 <div className="mt-2 text-sm text-slate-300">同时开放：{otherOpenPeriods.map((period) => `${period.shortLabel}（${periodStageLabel(period.status, "zh")}）`).join("、")}</div>
               )}
             </div>
-            {activePeriod && <PeriodStatus status={activePeriod.status} />}
+            {current?<PeriodStatus status={current.status}/>:activePeriod && <PeriodStatus status={activePeriod.status} />}
           </div>
           <div className="mt-8 grid gap-3 sm:grid-cols-3">
-            <RuntimeMetric label="团队发布" value={`${summary.publishedTeamCount}/${summary.enabledTeamCount}`} />
-            <RuntimeMetric label="最近发布" value={summary.lastPublishAt ? formatDate(summary.lastPublishAt) : "暂无"} />
-            <RuntimeMetric label="可恢复版本" value={String(versions.length)} />
+            <RuntimeMetric label={current?"团队承接":"团队发布"} value={current?current.covered+"/"+current.teams:`${summary.publishedTeamCount}/${summary.enabledTeamCount}`} />
+            <RuntimeMetric label={current?"最近变更":"最近发布"} value={current?(current.latest?formatDate(new Date(current.latest).toISOString()):"暂无"):summary.lastPublishAt ? formatDate(summary.lastPublishAt) : "暂无"} />
+            <RuntimeMetric label={current?"历史快照版本":"可恢复版本"} value={String(versions.length)} />
           </div>
         </Panel>
         <Panel>
-          <div className="flex items-center gap-2"><CheckCircle2 className="h-5 w-5 text-emerald-600" /><h3 className="font-semibold text-slate-950">数据健康</h3></div>
+          <div className="flex items-center gap-2"><CheckCircle2 className="h-5 w-5 text-emerald-600" /><h3 className="font-semibold text-slate-950">{current?periodLabel(config,config.defaultPeriodId)+" · 历史数据健康":"数据健康"}</h3></div>
           <div className="mt-4 space-y-3">
             <HealthRow label="缺少负责人" value={summary.quality.missingOwnerCount} />
             <HealthRow label="超过 14 天未更新" value={summary.quality.staleCount} />
@@ -474,7 +479,7 @@ function RuntimeStatus({ config, events, versions, records, onNavigate }: { conf
       </section>
 
       <Panel>
-        <div className="flex items-center justify-between gap-3"><div><h3 className="font-semibold text-slate-950">待处理事项</h3><p className="mt-1 text-sm text-muted-foreground">只显示需要管理员采取行动的问题。</p></div><StatusBadge tone={summary.attention.length ? "amber" : "green"}>{summary.attention.length ? `${summary.attention.length} 项` : "运行正常"}</StatusBadge></div>
+        <div className="flex items-center justify-between gap-3"><div><h3 className="font-semibold text-slate-950">{current?periodLabel(config,config.defaultPeriodId)+" · 历史待处理事项":"待处理事项"}</h3><p className="mt-1 text-sm text-muted-foreground">只显示需要管理员采取行动的问题。</p></div><StatusBadge tone={summary.attention.length ? "amber" : "green"}>{summary.attention.length ? `${summary.attention.length} 项` : "运行正常"}</StatusBadge></div>
         <div className="mt-4 divide-y divide-border rounded-lg border border-border">
           {summary.attention.length === 0 ? (
             <div className="flex items-center gap-3 px-4 py-5 text-sm text-slate-600"><CheckCircle2 className="h-5 w-5 text-emerald-600" />当前没有需要管理员处理的问题。</div>
@@ -498,7 +503,55 @@ function RuntimeStatus({ config, events, versions, records, onNavigate }: { conf
   );
 }
 
-function PeriodManagement({ config, setConfig }: AdminSectionProps) {
+function SharedPeriodManagement({calendar,onRefresh,disabled}:{calendar:Calendar;onRefresh:(next:Calendar)=>void;disabled:boolean}) {
+ const [pending,setPending]=useState(false)
+ const [error,setError]=useState("")
+ const selected=calendar.periods.find(p=>p.id===calendar.defaultId)??calendar.periods[0]
+ const latest=calendar.periods[0]
+ const next=nextId(latest.id)
+ async function update(row:CalendarRow,to?:AdminPeriod['status']){
+   const activation=to==="active"&&selected.status==="active"?"，"+selected.shortLabel+" 将自动进入收尾":""
+   const question=to?"确认将 "+row.shortLabel+" 设为"+periodStageLabel(to,"zh")+activation+"？":"创建 "+next.toUpperCase().replace('-',' ')+" 并开放制定？当前进行中的季度不变。"
+   if(!window.confirm(question))return
+   setPending(true);setError("")
+   try{
+     const response=await fetch('/api/periods',{method:"POST",headers:{"Content-Type":"application/json"},
+       body:JSON.stringify({id:to?undefined:next,period:row.id,rev:row.rev,to})})
+     const result=await response.json()
+     if(!response.ok)throw Error(result.error)
+     onRefresh(result)
+   }catch(e){setError(e instanceof Error?e.message:"保存失败，请刷新后重试")}
+   finally{setPending(false)}
+ }
+ return <div className="space-y-3">
+   <Panel><div className="flex flex-wrap items-center justify-between gap-3">
+     <div><h3 className="font-semibold text-slate-950">周期状态</h3><p className="mt-1 text-sm text-muted-foreground">总表和团队使用同一季度。启动新季度后，上一季度仅可补录进展。</p></div>
+     <button className="inline-flex h-9 items-center gap-2 rounded-md bg-blue-600 px-3 text-sm font-medium text-white disabled:opacity-40" disabled={disabled||pending} onClick={()=>update(selected)}><Plus size={16}/>创建周期</button>
+   </div>{error&&<p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}</Panel>
+   {calendar.periods.filter(p=>p.source==="workspace").map(p=>{
+     const moves:AdminPeriod['status'][]=p.status==='setting'?['active']:p.status==='closing'?['locked',...(canActivate(p,calendar.periods)?['active' as const]:[])]:['closing']
+     return <Panel key={p.id} className={p.id===calendar.defaultId?"border-blue-300 ring-1 ring-blue-100":""}>
+       <div data-quarter={p.id} className="flex flex-wrap items-center gap-4">
+         <div className="flex-1"><h3 className="font-semibold">{p.shortLabel}</h3>
+           <span className="text-xs text-slate-500">{p.status==='setting'&&!p.hasMaster?"发布工程总表后可启动":p.covered+" / "+p.teams+" 个团队有主责 KR"}</span>
+         </div>
+         <PeriodStatus status={p.status}/>
+         <a href={"/engineering?period="+p.id} className="text-sm text-blue-700">工程总表</a>
+         {moves.map(target=><button key={target} className="h-9 rounded-md border border-border px-3 text-sm disabled:opacity-40" disabled={disabled||pending||target==='active'&&!canActivate(p,calendar.periods)} onClick={()=>update(p,target)}>{periodMoveLabel(p.status,target)}</button>)}
+       </div>
+     </Panel>
+   })}
+   <Panel><h3 className="mb-2 font-semibold">历史季度</h3>
+     {calendar.periods.filter(p=>p.source!=="workspace").map(p=><div key={p.id} data-quarter={p.id} className="flex flex-wrap items-center gap-4 border-t border-border py-3 text-sm">
+       <b className="flex-1">{p.shortLabel}</b><span>{periodCaption(p,false)}</span>
+       {p.source==="team"&&<a href={"/?period="+p.id} className="text-blue-700">团队 OKR</a>}
+       <a className="text-blue-700" href={"/engineering?period="+p.id}>工程总表</a>
+     </div>)}
+   </Panel>
+ </div>
+}
+
+function PeriodManagement({ config, setConfig,legacy=false }: AdminSectionProps & {legacy?:boolean}) {
   const activePeriod = config.periods.find((period) => period.status === "active");
 
   function move(period: AdminPeriod, to: AdminPeriod["status"]) {
@@ -514,7 +567,7 @@ function PeriodManagement({ config, setConfig }: AdminSectionProps) {
   return (
     <div className="space-y-4">
       <Panel>
-        <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold text-slate-950">周期状态</h3><p className="mt-1 max-w-3xl text-sm leading-6 text-muted-foreground">同一时间最多一个进行中的周期，另一个周期可以同时处于制定中或收尾中。制定中：可以填写和发布 OKR；进行中：OKR 和进展都能改；收尾中：只能更新进展；计划中的周期只有管理员能看到。</p></div><button type="button" onClick={addPeriod} className="inline-flex h-9 items-center gap-2 rounded-md bg-blue-600 px-3 text-sm font-medium text-white hover:bg-blue-700"><Plus className="h-4 w-4" />创建周期</button></div>
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold text-slate-950">周期状态</h3><p className="mt-1 max-w-3xl text-sm leading-6 text-muted-foreground">同一时间最多一个进行中的周期，另一个周期可以同时处于制定中或收尾中。制定中：可以填写和发布 OKR；进行中：OKR 和进展都能改；收尾中：只能更新进展；计划中的周期只有管理员能看到。</p></div>{!legacy&&<button type="button" onClick={addPeriod} className="inline-flex h-9 items-center gap-2 rounded-md bg-blue-600 px-3 text-sm font-medium text-white hover:bg-blue-700"><Plus className="h-4 w-4" />创建周期</button>}</div>
       </Panel>
       <div className="space-y-3">
         {config.periods.map((period) => (

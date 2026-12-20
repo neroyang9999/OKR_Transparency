@@ -4,6 +4,13 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
+## v0.11.0 - 2026-12-20
+
+- Keep drafts and reports in the selected quarter during slow, failed and repeated navigation.
+- Share the quarter directory and lifecycle between administration and the existing OKR pages while preserving historical routes and scores.
+- Support shared team results, monthly updates, issue resolution, personal objective inheritance and dated handoffs under verified account permissions.
+- Restrict December backfill to individually approved results with no implicit change to legacy team permissions.
+
 ## v0.10.1 - 2026-12-20
 
 - Update Next.js, Auth.js, image processing and CSS dependencies for security advisories. Use the same patched gaxios version for the Google API client and authentication library.

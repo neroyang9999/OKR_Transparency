@@ -1,3 +1,4 @@
+import {localRuntime} from "../local-runtime";
 import { updateLocalizedText } from "./bilingual";
 import type { OkrDraft } from "./edit-types";
 
@@ -33,6 +34,7 @@ export async function translateDraftContent(draft: OkrDraft): Promise<{ draft: O
 }
 
 export function createGoogleCloudTranslator(): Translator {
+  if (localRuntime()) return {warnings: [], translate: async () => ''};
   const queues: Record<TargetLanguage, PendingTranslation[]> = { zh: [], en: [] };
   const warnings: string[] = [];
   let scheduled = false;

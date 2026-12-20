@@ -9,6 +9,7 @@ type AppIdentity = {
   mode: AuthMode;
   email?: string;
   preview?: boolean;
+  localWorkspace?:boolean;
   engineering?: boolean;
 };
 
@@ -19,16 +20,18 @@ export function AuthProvider({
   mode,
   email,
   preview,
-  engineering
+  engineering,
+  localWorkspace
 }: {
   children: React.ReactNode;
   mode: AuthMode;
   email?: string;
   preview?: boolean;
   engineering?: boolean;
+  localWorkspace?:boolean;
 }) {
   return (
-    <AppIdentityContext.Provider value={{ mode, email, preview, engineering }}>
+    <AppIdentityContext.Provider value={{ mode, email, preview, engineering, localWorkspace }}>
       <SessionProvider>{children}</SessionProvider>
     </AppIdentityContext.Provider>
   );

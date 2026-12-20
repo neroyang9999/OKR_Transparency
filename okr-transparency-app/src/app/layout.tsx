@@ -1,3 +1,5 @@
+import {workspaceEnabled} from "@/lib/quarter-access";
+import {localRuntime} from "@/lib/local-runtime";
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { AuthProvider } from "@/components/auth-provider";
@@ -28,14 +30,14 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const iapMode = isIapAuthenticationRequired();
+  const iapMode = isIapAuthenticationRequired() || localRuntime();
   const preview = previewEnabled();
   const iapUser = iapMode ? await getCurrentSessionUser() : null;
 
   return (
     <html lang="zh-CN">
       <body>
-        <AuthProvider mode={iapMode ? "iap" : "authjs"} email={iapUser?.email} preview={preview} engineering={engineeringLive()}>
+        <AuthProvider localWorkspace={workspaceEnabled()} mode={iapMode ? "iap" : "authjs"} email={iapUser?.email} preview={preview || localRuntime()} engineering={engineeringLive()}>
           {children}
           <Suspense fallback={null}><FeedbackWidget /></Suspense>
         </AuthProvider>

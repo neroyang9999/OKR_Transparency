@@ -1,0 +1,94 @@
+import {afterEach,describe,expect,it,vi} from "vitest"
+import {NextRequest} from "next/server"
+import {bindAccounts,initialRoster} from "../../local/accounts.mjs"
+import {POST as post} from "../app/api/workspace/route"
+import {GET as periods,POST as phase} from "../app/api/periods/route"
+import {opensWorkspace} from "./quarter-workspace"
+
+const mock=vi.hoisted(()=>({
+ user:"",docs:new Map<string,{value:Record<string,unknown>,updateTime:string}>(),revision:0,
+ cfg:{revision:1,periods:[{id:"2026-q3",shortLabel:"2026 Q3",status:"active"}],
+ teams:[{name:"Test Team",enabled:true,owner:"Lead",parentTeam:"",color:"blue"}],
+ users:["Admin","Lead","Member","Other","Former"].map((name,i)=>({
+   email:name.toLowerCase()+"@example.org",displayName:name,enabled:i!==4,role:i===0?"super_admin":i===1?"team_leader":"user",
+   teams:i===1||i===2?["Test Team"]:[],ownerAliases:[name],leaderTeams:[] as string[]
+ }))},
+}))
+vi.mock("./admin/config",()=>({readAdminConfig:async()=>mock.cfg}))
+vi.mock("./admin/permissions",()=>({getCurrentSessionUser:async()=>mock.user?{email:mock.user}:null}))
+vi.mock("./engineering/preview",()=>({snapshotDir:()=>"/test-quarters"}))
+vi.mock("node:fs",async importOriginal=>({...await importOriginal<typeof import('node:fs')>(),readFileSync:(name:string)=>{
+ if(!name.endsWith("history.json"))throw Error("Unexpected fixture read")
+ return '[{"period":"2026-q4"}]'
+}}))
+vi.mock("./storage/firestore",()=>({
+ FirestorePreconditionError:class extends Error{},
+ readFirestoreDocument:async(key:string)=>mock.docs.get(key)?.value,
+ readFirestoreDocumentWithMetadata:async(key:string)=>mock.docs.get(key),
+ commitFirestoreDocuments:async(updates:{path:string,value:Record<string,unknown>}[])=>{
+   for(const update of updates)mock.docs.set(update.path,{value:update.value,updateTime:String(++mock.revision)})
+ }
+}))
+afterEach(()=>vi.unstubAllEnvs())
+function request(data:object){
+ return new NextRequest("https://review.example.org/api/workspace",{method:"POST",headers:{host:"review.example.org",origin:"https://review.example.org","content-type":"application/json","x-test-session":"ignored"},body:JSON.stringify(data)})
+}
+describe("Quarter API with production identity and isolated storage",()=>{
+ it("never loads demo records or grants access based on the browser's role",async()=>{
+   vi.stubEnv("OKR_INTEGRATION","")
+   vi.stubEnv("K_SERVICE","service")
+   vi.stubEnv("IAP_EXPECTED_AUDIENCE","audience")
+   vi.stubEnv("OKR_STORAGE","firestore")
+   vi.stubEnv("NODE_ENV","production")
+   for(const email of ["","unknown@example.org","former@example.org"]){
+    mock.user=email
+    expect((await post(request({type:"load"}))).status).toBe(403)
+   }
+   mock.user="member@example.org"
+   expect((await post(request({type:"login",name:"Admin"}))).status).toBe(403)
+   expect(await opensWorkspace({})).toBe(false)
+   expect(await opensWorkspace({period:"2026-q3"})).toBe(false)
+   expect(await opensWorkspace({period:"2026-q4"})).toBe(false)
+   expect((await periods(request({}))).status).toBe(200)
+   expect(mock.docs.size).toBe(0)
+   const create={id:"2027-q2",period:"2027-q1"}
+   expect((await phase(request(create))).status).toBe(403)
+   mock.user="admin@example.org"
+   expect((await phase(request(create))).status).toBe(200)
+   const period="2027-q2"
+   const load=async()=> (await (await post(request({type:"load",period}))).json()).state
+   const state=await load()
+   expect(state.simulated).toBe(false)
+   expect(state.isAdmin).toBe(true)
+   expect(state.catalog[period].reports).toHaveLength(0)
+   expect(state.catalog[period].events).toHaveLength(1)
+   const unit=state.catalog[period].startTeams[1].id
+   const plan={id:"a",group:"A",title:"Deliver",team:unit,home:"eng",master:true,personal:false,mode:"person",owner:"Member",supports:[],editors:[],criterion:""}
+   const change={type:"change",period,month:1,unit:"eng",action:"plan",rev:0,actor:"Admin",changes:[plan]}
+   mock.user="lead@example.org"
+   expect((await post(request(change))).status).toBe(409)
+   expect((await post(request({...change,actor:"Lead"}))).status).toBe(409)
+   mock.user="admin@example.org"
+   expect((await post(request(change))).status).toBe(200)
+   expect((await phase(request({period,rev:1,to:"active"}))).status).toBe(200)
+   expect(await opensWorkspace({})).toBe(true)
+   mock.user="lead@example.org"
+   expect((await post(request({...change,rev:2,actor:"Lead",unit,changes:[{...plan,master:false,home:unit,id:"b",title:"Support",supports:["a"]}]}))).status).toBe(200)
+   mock.user="member@example.org"
+   const report={type:"report",actor:"Member",period,month:1,items:[{id:"a",criteriaKey:"Deliver",actual:"Done",version:0,pct:90}]}
+   const saved=await (await post(request(report))).json()
+   expect(saved.result.ok).toEqual(["a"])
+   mock.user="other@example.org"
+   const rejected=await (await post(request({...report,actor:"Other",items:[{...report.items[0],version:1}]}))).json()
+   expect(rejected.result.ok).toHaveLength(0)
+   expect((await load()).catalog[period].reports).toHaveLength(1)
+ })
+ it("does not reuse a person's identity after renaming or disabling an account",()=>{
+  const {bindings}=bindAccounts(mock.cfg)
+  const changed={...mock.cfg,users:mock.cfg.users.map(u=>({...u,displayName:"Member"}))}
+  const bound=bindAccounts(changed,bindings)
+  expect(bound.bindings).toEqual(bindings)
+  const roster=initialRoster(mock.cfg,bindings,"Admin")
+  expect(roster.startTeams[1].members).toEqual(["Member"])
+ })
+})
