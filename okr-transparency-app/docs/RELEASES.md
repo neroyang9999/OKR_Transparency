@@ -6,6 +6,15 @@
 
 <!-- 每次追加一节，复制发布手册的记录模板 -->
 
+### 2026-12-20 23:05 · v0.11.0 · 已上线
+
+- neroyang9999 负责发布。[#52](https://github.com/neroyang9999/OKR_Transparency/pull/52) 补齐流程和台账，[#53](https://github.com/neroyang9999/OKR_Transparency/pull/53) 统一季度管理、目标承接、月度进展和按责任范围补报。沿用现有页面布局。
+- 上一版 v0.10.1，回切修订 `okr-transparency-app-v0101-pr51-45f850c`。旧版可读写原有记录，回切后新工作区暂不可见，数据库写入会保留。
+- 主线 `ff90d4aaceef8fe9511366196c36727fe38d8cd5`，远端标签 `v0.11.0`，[主线 CI](https://github.com/neroyang9999/OKR_Transparency/actions/runs/50639814552) 通过。构建 `f845863d-d7af-4d20-8c90-43d447e6f267`，镜像 `sha256:13008083b21cd7bc509e4ad2f879d6c1c41ba63476d6ca8f4dd503e3f6c9f22b`。
+- L3。权限配置按审批更新，变更前后均完成全库导出。变更前备份已隔离恢复并逐字段核对，旧版读写演练通过。未批量改写历史 OKR。受控证据编号为 v0110-recovery。
+- 候选 `okr-transparency-app-v0110-pr53-ff90d4aa`。隔离验证覆盖管理员、TL、成员、跨季度草稿、共享 KR、个人对齐、交接与冲突。零流量验收通过 IAP 正式管理员、季度目录、历史地图和工程月报。受控证据编号为 v0110-smoke。
+- 2026-12-20 23:05 切入上述修订，实际流量 100%。正式域名复核身份、版本、季度与历史数据通过。无回切。
+
 ## 历史全量流量事件
 
 按 Cloud Run 管理日志 response.status.traffic 中 100% 的修订顺序去重。时间是首次观察到该状态的时间。前一项为当时回切目标。修订省略 okr-transparency-app- 前缀。PR 取相邻代码线索间的 Git 第一父链，回切后再次切入会重复列出。未知项标为 —。人工验收、发布人、数据变更和回切原因未统一留档，不追认通过。
