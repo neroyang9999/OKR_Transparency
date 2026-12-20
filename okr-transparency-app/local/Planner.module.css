@@ -1,0 +1,74 @@
+.editor{display:flex;flex-direction:column;gap:16px;padding:18px 0 48px;color:#25364d;font-size:14px;line-height:1.5;min-width:0;overflow-wrap:anywhere}
+.toolbar,.card,.review{border:1px solid #dce4ed;border-radius:10px;background:#fff;box-shadow:0 1px 2px #1018280a;padding:16px 20px}
+.toolbar,.review,.heading,.hint,.option{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.toolbar,.review,.hint{flex-wrap:wrap}
+.toolbar{position:sticky;top:0;z-index:12}
+.heading>input,.heading>button:nth-child(2){flex:1}
+.card,.result{scroll-margin-block:125px}
+.review{background:#eef5ff;border-color:#bcd4f8}
+.review h2,.card h2{font-size:16px;font-weight:600;margin-bottom:4px}
+.labels,.line{display:grid;grid-template-columns:minmax(0,1fr) minmax(128px,18%) 92px;gap:12px;align-items:start}
+.labels[data-master="true"],.line[data-master="true"]{grid-template-columns:minmax(0,1fr) minmax(145px,17%) minmax(148px,17%) 20px}
+.labels[data-personal="true"],.line[data-personal="true"]{grid-template-columns:minmax(0,1fr) 92px}
+.labels{font-size:13px;color:#576b86;padding:13px 0 6px}.labels span:first-child{padding-left:36px}
+.result{border-top:1px solid #e4e9f0;padding:10px 0}
+.line textarea{field-sizing:content;min-height:38px;max-height:180px;resize:vertical;line-height:20px}
+.criterion{font-size:12px;color:#576b86;margin-top:2px}
+.criterion summary{cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.criterion summary:hover{color:#2563eb}
+@media(min-width:1100px) {
+  .line div:has(>.criterion[data-empty=true]:not([open])){display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px}
+  .result{padding:8px 0}
+}
+.result[data-invalid=true]{border-top-color:#fbbf24}
+.result select[aria-invalid=true]{border-color:#e8982f}
+.links{margin:8px 0;padding:14px;border-radius:8px;background:#f5f8fc;border:1px solid #e1e8f1;max-height:300px;overflow:auto}
+.links input{margin:10px 0}
+.option{width:100%;text-align:left;border-bottom:1px solid #dce3ee;padding:10px 0;color:#235bbc}
+.hint{color:#86521b;background:#fff8e7;border-radius:6px;margin-top:6px;padding:10px}
+@media(max-width:960px){
+  .editor .line{grid-template-columns:repeat(2,minmax(0,1fr)) 20px;gap:8px}
+  .editor .line[data-master=false]{grid-template-columns:minmax(0,1fr) 90px}
+  .editor .line[data-personal=true]{grid-template-columns:1fr 95px}
+  .line>:first-child{grid-column:1/-1}
+  .labels{display:none}.heading{margin-bottom:12px}
+  .editor{gap:12px;padding-top:12px}
+  .toolbar{position:static}
+}
+@media(max-width:600px){
+ .card,.toolbar,.review{padding:12px}
+ .card .result .line{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 18px}
+ .card .result .line[data-master=false]{grid-template-columns:minmax(0,1fr) 90px}
+ .card .result .line[data-personal=true]{grid-template-columns:minmax(0,1fr)}
+ .heading{gap:6px}.heading small{display:none}
+ .heading input,.heading button:nth-child(2){min-width:0}
+ .hint{font-size:13px}
+}
+
+.defaultTarget,.rowTarget{display:flex;align-items:center;gap:10px;min-width:0;font-size:13px;color:#52637c}
+.defaultTarget{margin:10px 0 0 48px;flex-wrap:wrap}
+.targetButton{display:flex;align-items:center;gap:5px;max-width:100%;min-width:0;text-align:left;color:#2059cf;cursor:pointer}
+.targetButton svg,.targetOption svg{flex-shrink:0}
+.targetButton:hover{color:#174297;text-decoration:underline}
+.targetButton[aria-expanded=true] svg:last-child{transform:rotate(180deg)}
+.targetMenu{min-width:0;width:100%;flex-basis:100%;padding:12px 14px 6px;background:#f7faff;border:1px solid #dae5f8;border-radius:8px;color:#243b5b}
+.targetList{max-height:265px;overflow:auto;margin-top:8px}
+.targetOption{width:100%;display:flex;align-items:center;text-align:left;gap:9px;border-radius:5px;padding:7px 10px}
+.targetOption>span{flex:1}
+.targetOption>b{font-size:11px;color:#245fe4}
+.targetOption[data-choice=o]{font-weight:600}
+.targetOption[data-choice=kr]{padding-left:34px}
+.targetOption:hover,.targetOption[aria-pressed=true]{background:#e9f0ff;color:#194dbe}
+
+.editor .labels[data-personal=true],.editor .line[data-personal=true]{grid-template-columns:minmax(0,1fr) minmax(180px,24%) 16px}
+.rowTarget,.line[data-personal=true]>div:last-child:has(.rowTarget){display:contents}
+.rowTarget .targetButton{grid-column:2;grid-row:1;align-self:center}
+.rowTarget .targetMenu{grid-column:1/-1;grid-row:2}
+.line[data-personal=true]>div:last-child:has(.rowTarget)>button{grid-column:3;grid-row:1;align-self:center}
+@media(max-width:960px){
+ .defaultTarget{margin-left:0}
+ .editor .card .line[data-personal=true]{grid-template-columns:minmax(0,1fr) auto}
+ .rowTarget .targetButton{grid-column:1;grid-row:2;margin-left:36px}
+ .line[data-personal=true]>div:last-child:has(.rowTarget)>button{grid-column:2;grid-row:2}
+ .rowTarget .targetMenu{grid-row:3}
+}

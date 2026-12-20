@@ -1,3 +1,4 @@
+import { approvedOwner, decemberGrants } from "./december-grants";
 import { activePeriod, isHandedOff, monthKey, type Entry, type Q4Plan } from "../../app/engineering/model";
 import type { AdminConfig, AdminUser } from "../admin/config";
 import type { UserAccess } from "../admin/permissions";
@@ -15,7 +16,11 @@ const matches = (user: AdminUser, owner: string) =>
 
 export function liveOwner(access: UserAccess, config: AdminConfig, data: Q4Plan): string {
   const period = config.periods.find(item => item.id === activePeriod);
-  if (access.source === "admin-token" || !allowsProgressUpdates(period?.status)) return "";
+  if (access.source === "admin-token") return "";
+  if (!period) return approvedOwner(access,config,data,decemberGrants());
+  if (!allowsProgressUpdates(period.status)) return "";
+  const grants=decemberGrants();
+  if(grants) return approvedOwner(access,config,data,grants);
   // Only configured identities can grant write access. Session names and partial matches are not aliases.
   const accounts = config.users.filter(user => normalize(user.email) === normalize(access.email));
   if (accounts.length !== 1 || !accounts[0].enabled) return "";

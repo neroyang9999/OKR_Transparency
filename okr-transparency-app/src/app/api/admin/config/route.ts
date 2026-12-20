@@ -1,3 +1,4 @@
+import {workspaceEnabled} from "@/lib/quarter-access"
 import { NextResponse, type NextRequest } from "next/server";
 import { AdminConfigConflictError, readAdminConfig, validateAdminConfigUpdate, writeAdminConfig, type AdminConfig } from "@/lib/admin/config";
 import { canManageAdmin, resolveRequestAccess } from "@/lib/admin/permissions";
@@ -37,6 +38,7 @@ export async function PUT(request: NextRequest) {
     if (expectedRevision !== currentConfig.revision) throw new AdminConfigConflictError(currentConfig.revision);
     const errors = validateAdminConfigUpdate(config, access?.email ?? "");
     if (errors.length > 0) return NextResponse.json({ error: errors[0], errors }, { status: 422 });
+    if(workspaceEnabled() && config.periods.some(p=>!currentConfig.periods.some(c=>c.id===p.id))) return NextResponse.json({error:"请在周期管理创建季度"},{status:422})
     const savedConfig = await writeAdminConfig(config, access?.displayName ?? "Admin", expectedRevision);
     return NextResponse.json({ config: savedConfig });
   } catch (error) {

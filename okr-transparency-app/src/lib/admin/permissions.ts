@@ -1,3 +1,5 @@
+import {localRuntime} from "../local-runtime";
+import {cookies} from "next/headers";
 import type { NextRequest } from "next/server";
 import { isAuthorized } from "../admin-auth";
 import { isIapAuthenticationRequired, verifyIapJwt } from "../iap-auth";
@@ -30,6 +32,7 @@ export type TeamEditPolicy = {
 };
 
 export async function resolveRequestAccess(request: NextRequest, config: AdminConfig): Promise<UserAccess | null> {
+  if (localRuntime()) return getAccessForSessionUser(config,await localUser());
   const iapRequired = isIapAuthenticationRequired();
   const iapUser = await getIapSessionUser(request.headers);
   if (iapRequired && !iapUser) return null;
@@ -61,6 +64,7 @@ export async function resolveRequestAccess(request: NextRequest, config: AdminCo
 }
 
 export async function getCurrentSessionUser(): Promise<SessionUser | null> {
+  if (localRuntime()) return localUser();
   const iapUser = await getCurrentIapSessionUser();
   if (iapUser) return iapUser;
   if (isIapAuthenticationRequired()) return null;
@@ -341,4 +345,9 @@ async function getCurrentIapSessionUser(): Promise<SessionUser | null> {
   } catch {
     return null;
   }
+}
+
+async function localUser():Promise<SessionUser|null>{
+  const {identity}=await import("@lab/store.mjs")
+  return identity((await cookies()).get("okr-local")?.value)
 }

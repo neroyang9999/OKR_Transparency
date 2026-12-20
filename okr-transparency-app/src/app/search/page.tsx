@@ -1,3 +1,7 @@
+import {workspaceEnabled} from "@/lib/quarter-access";
+import {HistoricalPicker} from "@/components/quarter-calendar";
+import Workspace from "@lab/Workspace";
+import {opensWorkspace} from "@/lib/quarter-workspace";
 import { AppShell } from "@/components/app-shell";
 import { LoginPanel } from "@/components/login-panel";
 import { OkrRecordCard } from "@/components/okr-record-card";
@@ -16,6 +20,7 @@ export default async function SearchPage({
 }: {
   searchParams: Promise<{ q?: string; team?: string; confidence?: string; type?: string; lang?: string; period?: string }>;
 }) {
+  if (await opensWorkspace(await searchParams as {period?:string},true)) return <Workspace/>;
   const params = await searchParams;
   const pageAccess = await getPageAccess(params.period);
   if (!pageAccess.access) {
@@ -57,7 +62,7 @@ export default async function SearchPage({
           placeholder={t(lang, "searchPlaceholder")}
           className="h-10 rounded-md border border-border px-3 text-sm outline-none focus:border-blue-400"
         />
-        <select name="period" defaultValue={selectedPeriod} aria-label={lang === "en" ? "Period" : "周期"} className="h-10 rounded-md border border-border px-3 text-sm">
+        {workspaceEnabled()?<><input type="hidden" name="period" value={selectedPeriod}/><HistoricalPicker selected={selectedPeriod} path="/search" lang={lang} team={params.team}/></>:<select name="period" defaultValue={selectedPeriod} aria-label={lang === "en" ? "Period" : "周期"} className="h-10 rounded-md border border-border px-3 text-sm">
           {periods.map((period) => (
             <option key={period.id} value={period.id}>
               {period.status === "setting" || period.status === "closing" || period.status === "planned"
@@ -65,7 +70,7 @@ export default async function SearchPage({
                 : period.shortLabel}
             </option>
           ))}
-        </select>
+        </select>}
         <select name="team" defaultValue={params.team ?? ""} className="h-10 rounded-md border border-border px-3 text-sm">
           <option value="">{t(lang, "allTeams")}</option>
           {data.stats.teams.map((team) => <option key={team} value={team}>{team}</option>)}

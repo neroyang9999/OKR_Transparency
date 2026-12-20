@@ -1,3 +1,5 @@
+import Workspace from "@lab/Workspace";
+import {opensWorkspace} from "@/lib/quarter-workspace";
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, BriefcaseBusiness, ShieldCheck, Target, Users } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
@@ -13,6 +15,7 @@ export default async function MyKrSetupPage({
 }: {
   searchParams: Promise<{ lang?: string; period?: string }>;
 }) {
+  if (await opensWorkspace(await searchParams as {period?:string},true)) return <Workspace/>;
   const [query, pageAccess] = await Promise.all([searchParams, getPageAccess()]);
   const lang = normalizeLang(query.lang ?? pageAccess.adminConfig.settings.defaultLanguage);
   if (!pageAccess.access) {
@@ -27,14 +30,14 @@ export default async function MyKrSetupPage({
   const copy = copies[lang];
   // A quarter being drafted and the one in progress both take OKRs; the newest is what people usually came for.
   const editablePeriods = sortNewestFirst(periodsForViewer(adminConfig, access.role).filter((item) => allowsOkrEdits(item.status)));
-  const period = editablePeriods.find((item) => item.id === query.period) ?? editablePeriods[0];
-  const periodId = period?.id ?? adminConfig.defaultPeriodId;
+  const period = query.period ? editablePeriods.find((item) => item.id === query.period) : editablePeriods[0];
+  const periodId = period?.id ?? query.period ?? adminConfig.defaultPeriodId;
   const teams = buildMyKrEntryTeams(adminConfig, access);
   const periodLocked = !period;
 
   return (
-    <AppShell active="myActions">
-      <Link href={hrefWithLang("/my", lang)} className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-950">
+    <AppShell active="myActions" teamScope={{period:periodId}}>
+      <Link href={hrefWithLang("/my?period="+encodeURIComponent(periodId), lang)} className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-950">
         <ArrowLeft className="h-4 w-4" />{copy.back}
       </Link>
 
@@ -63,7 +66,7 @@ export default async function MyKrSetupPage({
               ))}
             </div>
           ) : (
-            <Badge tone="blue">{period?.shortLabel ?? periodId}</Badge>
+            <Badge tone="blue">{period?.shortLabel ?? periodId.toUpperCase().replace('-', ' ')}</Badge>
           )}
         </div>
       </section>

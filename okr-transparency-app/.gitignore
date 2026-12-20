@@ -22,3 +22,17 @@ data/okr-snapshot-versions.json
 data/*.tmp
 coverage
 tsconfig.tsbuildinfo
+
+/db/
+/qa/*.png
+/qa/*.log
+/qa/*.err
+/qa/*.json
+/local/source.json
+/local/seed.js
+
+/qa/
+/LOCAL_REVIEW.md
+/serve.cjs
+
+/december-grants.json

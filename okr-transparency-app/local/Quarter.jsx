@@ -1,0 +1,49 @@
+import {canActivate,periodCaption} from './calendar.mjs'
+import React,{useState} from 'react'
+import {QuarterPicker} from '@/app/engineering/quarter-picker'
+import {routeMap} from './local'
+import {byId} from './model.mjs'
+
+export function QuarterControl({ctx}){
+  const choices=ctx.calendar.periods.map(row=>{
+    const board=ctx.master||row.source==='engineering'
+    const path=board?'/engineering':routeMap[ctx.page]
+    const q=new URLSearchParams({period:row.id})
+    if(ctx.english)q.set('lang','en')
+    return {id:row.id,href:path+'?'+q,stage:row.source==='workspace'?row.status:undefined,
+      caption:board?undefined:row.source==='team'&&row.teamStatus==='active'?(ctx.english?'Team open':'团队开放'):periodCaption(row,ctx.english)}
+  })
+  return <QuarterPicker current={ctx.period} choices={choices} english={ctx.english} compact={!ctx.master} onSwitch={ctx.switchQuarter}/>
+}
+
+export default function Quarter({ctx}){
+  const {period,periods,canPlan,teams,switchQuarter,english}=ctx
+  const last=periods.at(-1)
+  const next=Number(last.at(-1))%4+1
+  const [year,setYear]=useState(Number(last.slice(0,4))+Number(next===1))
+  const [q,setQ]=useState(next)
+  const id=year+'-q'+q
+  const permitted=canActivate(ctx.calendar.periods.find(p=>p.id===period),ctx.calendar.periods)
+  const lead=byId(teams,'eng')?.lead
+  return <div className="stack">
+    <p>{english?'Engineering lead':'工程负责人'} · <b>{lead}</b></p>
+    {canPlan&&!ctx.db.archive&&ctx.db.stage!=='locked'&&<div className="row">
+      <span>{ctx.periodLabel} · {ctx.phaseLabel}</span>
+      <button className="btn small" disabled={ctx.db.stage==="setting"&&!permitted} title={ctx.db.stage==="setting"&&!permitted?(english?"Publish the master before starting this quarter":"请先发布总表并核对周期顺序"):undefined} onClick={ctx.advance}>{{setting:'开始执行',active:'进入收尾',closing:'归档季度'}[ctx.db.stage]}</button>
+    </div>}
+    {canPlan&&!ctx.db.archive&&ctx.db.stage==='locked'&&<button className="link" onClick={()=>ctx.advance('closing')}>{english?'Reopen for final updates':'重新开放收尾'}</button>}
+    {canPlan&&!ctx.db.archive&&ctx.db.stage==='closing'&&permitted&&<button className="link" onClick={()=>ctx.advance('active')}>{english?'Resume quarter':'恢复执行'}</button>}
+    {canPlan?<div className="box stack">
+      <h3>{english?'New quarter':'新建季度总表'}</h3>
+      <p>{english?'Publish the plan and start the quarter. The previous active quarter will move to closing.':'发布计划后点击「开始执行」。上一执行季度将自动转入收尾。'}</p>
+      <div className="row">
+        <label className="field">{english?'Year':'年份'}<input aria-label="年份" type="number" min="2000" max="9999" value={year} onChange={e=>setYear(e.target.value)}/></label>
+        <label className="field">{english?'Quarter':'季度'}<select aria-label="新季度" value={q} onChange={e=>setQ(Number(e.target.value))}>
+          {[1,2,3,4].map(n=><option value={n} key={n}>Q{n}（{3*n-2}–{3*n} 月）</option>)}
+        </select></label>
+      </div>
+      {periods.includes(id)&&<p className="warning-line">该季度已有总表，请在页面标题旁切换。</p>}
+      <button className="btn primary" disabled={!/^[2-9]\d{3}$/.test(String(year))||periods.includes(id)} onClick={()=>switchQuarter(id,true)}>{english?'Create quarter':'创建季度总表'}</button>
+    </div>:<p className="hint">{english?'The engineering lead or an administrator can create a quarter. Independent team plans are supported.':'如需新季度，请由工程负责人或授权管理员在工程总表创建。团队不承接总表也可以单独制定 OKR。'}</p>}
+  </div>
+}

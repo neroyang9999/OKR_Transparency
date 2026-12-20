@@ -1,0 +1,261 @@
+import {current,draftKey} from './client'
+import React from "react";
+import { ArrowDownUp, ArrowRight, ArrowUpRight, ChartNoAxesColumn, ChevronDown, GitBranch } from "lucide-react";
+import s from "@/app/my/actions.module.css";
+import { Badge } from "@/components/ui/badge";
+import { teamColor, teamInitials } from "@/lib/team-colors";
+import { byId, due, filed, needsTeam, planKey, required, scopeTeam, watch } from "./model.mjs";
+import { ProgressPicker, progressSummary, ResultLine } from "./Progress";
+
+export default function MyActions({ ctx }) {
+  const { actor, rows, teams, month, candidates, drafts, english, open, openGoal, go } = ctx;
+  const manager=ctx.manager&&current().simulated;
+  const tab=ctx.filter.actionTab, setTab=actionTab=>ctx.setFilter({actionTab});
+  const recent=!!ctx.filter.recent, setRecent=recent=>ctx.setFilter({recent});
+  const text = (zh: string, en: string) => english ? en : zh;
+  const name = manager ? text("管理视角", "Management") : actor;
+  const monthName = ctx.monthLabel;
+  const monthLabel = monthName(month);
+  const mine = manager ? rows : [...rows.filter(g => g.owner===actor||g.editors.includes(actor)), ...ctx.personalRows];
+  const waiting = teams.flatMap(team=>{
+    const list:{key:string;team:typeof team;personal:boolean;month:number}[]=[]
+    for(const personal of [false,true]){
+      if(personal ? manager : !ctx.canPlan&&team.lead!==actor)continue
+      const key=draftKey(personal?'personal':'team',team.id)
+      try{
+        const draft=current().drafts[key]?.body
+        if(draft?.groups?.length&&(!personal||draft.groups.some(o=>o.rows.some(r=>r.team===team.id))))list.push({key,team,personal,month:draft.month||month})
+      }catch{}
+    }
+    return list
+  })
+  const teamName = g => needsTeam(g) ? text("待确认团队", "Unassigned") : byId(teams, g.team)?.name || text("个人", "Personal");
+  const leads = teams.filter(team => team.id !== "eng" && (manager || team.lead === actor));
+  const tl = !manager && leads.length > 0;
+  const planner = ctx.canPlan && !manager && !tl;
+  const publicCount = rows.filter(g => needsTeam(g) && !g.suggest && !candidates.some(c => c.match === g.id)).length;
+  const claims = rows.flatMap(g => {
+    const draft = candidates.find(c => c.match === g.id && leads.some(t => t.id === c.home));
+    const unit = draft?.home || g.suggest;
+    return draft || (needsTeam(g) && leads.some(t => t.id === unit)) ? [{ ...g, unit, draft }] : [];
+  });
+  const aligned = rows.filter(g => g.supports.some(id => mine.some(target => target.id === id)));
+  const issueText = (g, kind, label) => g.issues.filter(i=>i.kind===kind).map(i=>monthName(i.month)+label+i.text).join("；");
+  const riskText = g => issueText(g,"risk",text(" 风险 · ", " Risk · "));
+  const decisionText = g => issueText(g,"decision",text(" 待决策 · ", " Decision · "));
+  // An editor may help submit a report without owning the result.
+  const members = tl ? rows.filter(g => g.owner !== actor && leads.some(t => t.id === scopeTeam(g))
+    && (due(g) || watch(g))) : [];
+  const people = new Set(members.map(g => g.owner)).size;
+  const expected = mine.filter(required);
+  const pending = expected.filter(due);
+  const overview = manager || planner;
+  const mineToFill = tl ? pending.filter(g => g.owner===actor) : pending;
+  const ownIssues = mine.filter(g => watch(g) && (!tl || g.owner===actor));
+  const filters = [
+    { id:"followup", label:overview ? text("待跟进","Follow-up") : text("待我更新","My updates"), items:overview ? rows.filter(watch) : mineToFill },
+    ...(planner ? [{id:"updates", label:text("待我更新","My updates"), items:pending}] : []),
+    ...(tl ? [{id:"members", label:text("跟进组员","Team follow-up"), items:members}] : []),
+    ...(!overview && (!tl || ownIssues.length) ? [{id:"issues", label:text("仍需处理","Open issues"), items:ownIssues}] : []),
+    ...(ctx.publishedPersonal.length?[{id:'memberGoals',label:text('组员目标','Member OKRs'),items:ctx.publishedPersonal}]:[]),
+    ...(ctx.editable && leads.length ? [{id:"claim", label:text("待我确认","Assignments"), items:claims}] : []),
+    ...(waiting.length ? [{id:"draftPlans",label:text("待发布","Drafts"),items:waiting}] : []),
+    { id:"owned", label:manager ? text("全部 KR","All KRs") : text("我的 KR","My KRs"), items:mine }
+  ];
+  const recommended = tl && !overview && !mineToFill.length ? (members.some(watch) ? "members" : claims.length ? "claim" : ownIssues.length ? "issues" : members.length ? "members" : "followup") : "followup";
+  const active = filters.find(f => f.id === (tab || recommended)) || filters[0];
+  const claim = active.id === "claim";
+  const briefing = (manager || planner) && active.id === "followup";
+  const personal = tl && !planner && active.id === "followup";
+  const teamFollowup = active.id === "members";
+  const tracking = active.id==="memberGoals" || briefing || teamFollowup || active.id==="issues";
+  const issues = active.items.flatMap(g=>g.issues);
+  const publicPending = rows.filter(due);
+  const date = g => g.last?.at || g.last?.month || 0;
+  function priority(g) {
+    if (!tracking) return personal && g.review ? -1 : -Number(watch(g));
+    return g.decision ? 0 : g.risk ? 1 : g.review ? 2 : 3;
+  }
+  const tasks = active.id==="draftPlans"?[]:[...active.items].sort((a,b) => recent ? date(b)-date(a) :
+    priority(a)-priority(b) || (teamFollowup ? a.owner.localeCompare(b.owner) : 0));
+  // The first occurrence gives the person's rank, even when sorting by recent activity.
+  const groups = new Map<string, typeof members>();
+  if (teamFollowup) for (const g of tasks) {
+    const group = groups.get(g.owner);
+    if (group) group.push(g);
+    else groups.set(g.owner, [g]);
+  }
+  const filled = expected.filter(filed).length;
+  const coverage = expected.length ? Math.round(100*filled/expected.length) : 0;
+
+  return <div className={s.desk}>
+    <header className={s.header}>
+      <span className={s.avatar} aria-hidden>{teamInitials(name)}</span>
+      <div className={s.profile}>
+        <h1>{text("我的行动","My actions")}</h1>
+        <p>{[name, ...(manager ? ["Engineering"] : leads.map(t => t.name))].join(" · ")}</p>
+      </div>
+      <div className={s.links}>
+        {ctx.periodControl}
+        {(ctx.canPlan||tl)&&<button className="text-sm text-slate-600 hover:text-blue-700" onClick={()=>open('teamReview')}>{text('团队发布情况','Team publishing')}</button>}
+        <ProgressPicker ctx={ctx} className="h-9 cursor-pointer rounded-md border border-slate-200 bg-white px-2 text-sm font-medium hover:text-blue-600"/>
+        {!manager && ctx.editable && ctx.memberUnits.length>0 && <button className="inline-flex h-9 items-center rounded-md bg-blue-600 px-3 text-sm font-medium text-white hover:bg-blue-700"
+          onClick={()=>open("personal")}>{text("新增个人 OKR","New personal OKR")}</button>}
+        <a href="#master" onClick={e => { e.preventDefault(); go("master"); }}>{text("工程总表","Engineering OKRs")}<ArrowUpRight size={15}/></a>
+        {ctx.priorIssues?.length > 0 && <button className="inline-flex items-center gap-1 text-sm text-amber-800 hover:underline"
+          onClick={()=>open("prior")}>{text("往季未解决 "+ctx.priorIssues.length+" 项", "Open from prior quarters ("+ctx.priorIssues.length+")")}<ArrowUpRight size={15}/></button>}
+        {claim && tl && publicCount > 0 ? <a href="#pick" onClick={e => {e.preventDefault();open("pick","",{unit:leads.find(t=>t.id===ctx.team?.id)?.id || leads[0].id});}}>
+          {text("从总表承接 · 公共池","From master · Available")} {publicCount}<ArrowUpRight size={15}/></a>
+          : teamFollowup ? <a href="#team" onClick={e => {e.preventDefault();go("team",{team:leads[0].id});}}>{text("团队进展","Team progress")}<ArrowUpRight size={15}/></a>
+          : ctx.reportable&&expected.some(g=>!g.accepted&&(!personal || g.owner===actor)) && <a href="#batch" onClick={e => { e.preventDefault(); open("batch","",{ownOnly:personal}); }}>{text("批量更新","Batch update")}<ArrowUpRight size={15}/></a>}
+      </div>
+    </header>
+    <details className={s.more}>
+      <summary>{text("概览与对齐","Overview & alignment")}<ChevronDown size={15}/></summary>
+      <aside className={s.sidebar}>
+        <section className={s.panel}>
+          <h2><ChartNoAxesColumn size={18}/>{text("季度概览","Quarter overview")}<span>{ctx.periodLabel}</span></h2>
+          <div className={s.overview}>
+            <div>{monthLabel} · {text("KR 月度更新率","Reporting coverage")}</div>
+            <div className={s.coverage}>
+              <strong>{expected.length ? coverage+"%" : "—"}</strong>
+              <span>{expected.length ? text("本月已更新","Updated this month")+" "+filled+"/"+expected.length : text("本月无需更新","No updates due")}</span>
+            </div>
+            <div className={s.track} aria-hidden><span style={{width:coverage+"%"}}/></div>
+            <dl>
+              <div data-state="Yellow"><dt className="okr-stage">{text("待更新","Due")}</dt><dd>{pending.length}</dd></div>
+              {mine.length > expected.length && <div data-state="Green"><dt className="okr-stage">{text("已验收，免更新","Accepted, no update due")}</dt><dd>{mine.length-expected.length}</dd></div>}
+              <div data-state="Red"><dt className="okr-stage">{text("需关注","Needs attention")}</dt><dd>{mine.filter(watch).length}</dd></div>
+            </dl>
+          </div>
+        </section>
+        <section className={s.panel}>
+          <h2><GitBranch size={18}/>{text("与我对齐","Aligned to me")}<small>{aligned.length}</small></h2>
+          <div className="divide-y divide-border">
+            {aligned.map(g => <article key={g.id} className="px-5 py-4">
+              <button className="text-left text-sm font-semibold leading-6 text-slate-950 hover:text-blue-700" onClick={() => openGoal(g.id)}>{teamName(g)} · {g.title}</button>
+              <p className="mt-1 text-xs leading-5 text-muted-foreground">{text("支持","Supports")} {mine.filter(x => g.supports.includes(x.id)).map(x=>x.title).join(" / ")}</p>
+            </article>)}
+          </div>
+          <a className={s.map} href="#map" onClick={e => { e.preventDefault(); go("map"); }}>{text("查看完整对齐视图","Open alignment map")}<ArrowRight size={15}/></a>
+        </section>
+      </aside>
+    </details>
+    <section className={s.panel} aria-label={text("我的待办","Tasks")}>
+      <div className={s.toolbar}>
+        <nav className={s.filters} aria-label={text("筛选待办","Filter tasks")}>
+          {filters.map(f => <a key={f.id} href={"#"+f.id} onClick={e => {e.preventDefault(); setTab(f.id);}} aria-current={active.id===f.id?"page":undefined}>
+            {f.label} <span>{f.id==="members"
+              ? text(`${people} 人 · ${members.length} 项`, `${people} ${people===1?"person":"people"} · ${members.length} ${members.length===1?"KR":"KRs"}`)
+              : f.items.length}</span>
+          </a>)}
+        </nav>
+        <button className={s.sort} onClick={()=>setRecent(!recent)}><ArrowDownUp size={15}/>{recent ? text("最近活动","Last activity") : text("按优先级","Priority")}</button>
+      </div>
+      {tracking && active.id!=="memberGoals" && !teamFollowup && !!tasks.length && <div className="border-b border-border px-5 py-2 text-sm text-slate-600">
+        {briefing ? text("全工程","Engineering") : text("我负责的事项","My open items")} · {tasks.length} KR
+        {!!issues.length && <> · {text("风险 ","Risks ")}{issues.filter(i=>i.kind==="risk").length} · {text("待决策 ","Decisions ")}{issues.filter(i=>i.kind==="decision").length}</>}
+        {tasks.some(g=>g.review) && <> · {text("待复核 ","Review ")}{tasks.filter(g=>g.review).length}</>}
+      </div>}
+      {active.id==="draftPlans"?waiting.map(item=><button key={item.key} className="flex w-full items-center justify-between border-b border-border px-5 py-4 text-sm" onClick={()=>{
+        if(!ctx.editable){ctx.open('held','',{saved:current().drafts[item.key].body});return}
+        if(item.team.lead!==actor&&!manager&&!item.personal){ctx.open('held','',{saved:current().drafts[item.key].body});return}
+        ctx.setMonth(item.month)
+        ctx.setPlanning({unit:item.team.id,personal:item.personal})
+        window.scrollTo(0,0)
+      }}>
+        <span>{item.personal?text("个人 OKR","Personal OKRs"):item.team.name} · {ctx.periodLabel} · {monthName(item.month)}</span>
+        <span className="text-blue-700">{text("查看草稿","Review draft")}</span>
+      </button>):!tasks.length && <div className="px-5 py-7 text-center text-sm text-muted-foreground">{briefing
+        ? text("暂无待决策、风险或待复核事项。","No decisions, risks or reviews to follow up.")
+        : !overview && active.id==="followup" ? <>{text("本月没有需要你填写的 KR。","No updates due from you this month.")}
+          {!!ownIssues.length && <button className="ml-2 text-blue-700" onClick={()=>setTab("issues")}>{text("查看仍需处理的事项","View open issues")}</button>}</>
+        : teamFollowup ? text("本月没有需要跟进的组员事项。","No team follow-up needed this month.")
+        : text("当前没有待办事项。","No tasks in this view.")}</div>}
+      <section>{teamFollowup ? [...groups].map(([owner, items]) => {
+        const ordered = items.sort((a,b) => priority(a)-priority(b));
+        const first = ordered[0];
+        const openItems = ordered.flatMap(g=>g.issues);
+        const decisions = openItems.filter(i => i.kind==="decision").length;
+        const risks = openItems.filter(i => i.kind==="risk").length;
+        const reviews = ordered.filter(g => g.review).length;
+        const dueCount = ordered.filter(due).length;
+        return <details key={owner} data-owner={owner} className="group border-b border-border last:border-b-0">
+          <summary className={s.row+" cursor-pointer list-none [&::-webkit-details-marker]:hidden"}>
+            <span className={s.avatar} aria-hidden style={{backgroundColor:teamColor(byId(teams,first.team)?.color || "blue")}}>{teamInitials(owner)}</span>
+            <div>
+              <h3>{owner}
+                {!!decisions && <Badge tone="blue">{text("待决策","Decision")} {decisions}</Badge>}
+                {!!risks && <Badge tone="red">{text("风险","Risks")} {risks}</Badge>}
+                {!!reviews && <Badge tone="yellow">{text("待复核","Review")} {reviews}</Badge>}
+              </h3>
+              <p className={s.reason+" group-open:hidden"}>{first.title}
+                {first.decision ? " · "+decisionText(first) : first.risk ? " · "+riskText(first) : first.review ? text(" · 验收标准已调整"," · Criteria changed") : first.last && " · "+progressSummary(first,ctx).result}
+              </p>
+            </div>
+            <div className={s.meta}>
+              <span>{text(`${items.length} 条 KR`,`${items.length} ${items.length===1?"KR":"KRs"}`)}</span>
+              <span>{dueCount ? text(`${monthLabel}待更新 ${dueCount} 项`,`${dueCount} pending`) : text("本月无待更新项","No updates due")}</span>
+            </div>
+            <span className={s.action+" gap-1"}>
+              <span className="group-open:hidden">{text("展开","Expand")}</span>
+              <span className="hidden group-open:inline">{text("收起","Collapse")}</span>
+              <ChevronDown className="group-open:rotate-180" size={15}/>
+            </span>
+          </summary>
+          <div className="border-t border-border bg-slate-50/60 sm:pl-10">{ordered.map(renderTask)}</div>
+        </details>;
+      }) : tasks.map(renderTask)}</section>
+      {briefing && <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-3 text-sm text-slate-600">
+        <span>{monthLabel} · {english
+          ? `${publicPending.length} pending updates, including ${publicPending.filter(g=>g.master).length} on the master`
+          : `待更新 ${publicPending.length} 项，其中总表 ${publicPending.filter(g=>g.master).length} 项`}</span>
+        <button className="inline-flex items-center gap-1 font-medium text-blue-700 hover:underline" onClick={()=>open("overview")}>
+          {text("按团队查看","View by team")}<ArrowUpRight size={15}/>
+        </button>
+      </div>}
+    </section>
+  </div>;
+
+  function renderTask(g) {
+        const team = byId(teams,claim?g.unit:g.team);
+        const label = claim ? team?.name || teamName(g) : teamName(g);
+        const {result,status,score:value}=progressSummary(g,ctx);
+        const detail = !ctx.reportable || tracking || (!claim && (g.accepted || (watch(g) && !due(g))));
+        const editing = !detail && !claim && ctx.editing===g.id;
+        return <React.Fragment key={g.id}><article className={s.row} data-id={g.id} data-personal={!!g.personal}>
+          <span className={s.avatar} aria-hidden style={{backgroundColor:teamColor(team?.color || ["blue","violet","emerald","amber","rose","slate"][teams.indexOf(team)%6])}}>{teamInitials(label)}</span>
+          <div>
+            <h3>
+              <a href={"#"+g.id} onClick={e=>{e.preventDefault();openGoal(g.id);}}>{g.title}</a>
+              {g.review && <Badge tone="yellow">{text("待复核","Review")}</Badge>}
+              {g.decision && <Badge tone="blue">{text("待决策","Decision")}</Badge>}
+              {g.risk && <Badge tone="red">{text("有风险","At risk")}</Badge>}
+              {g.personal ? <Badge tone="blue">{text("个人 KR · 本人与直属 TL","Personal KR · Owner and TL")}</Badge> :
+                !manager && active.id==="owned" && <Badge tone="gray">{g.owner===actor
+                  ? text("团队 KR · 主责","Team KR · Owner") : text("团队 KR · 协作更新","Team KR · Contributor")}</Badge>}
+            </h3>
+            <p>{label} / {g.boardGroup||g.group}{g.master && !claim && " · "+(needsTeam(g)||g.team==="eng"?text("工程总表","Master"):text("总表共用","Shared with master"))}</p>
+            {g.personal&&g.alignedObjectiveId&&<p>{text("对齐团队 O","Team objective")} · <span className="text-blue-700">{rows.find(r=>r.team===g.team&&r.objectiveId===g.alignedObjectiveId)?.group||text("原目标已变更","Target changed")}</span></p>}
+            {g.supports.map(id=>{
+              const target=byId(rows,id);
+              return target && <p key={id}>{g.personal?text("对齐","Aligned to"):text("独立支持","Supports")} · <button className="text-left text-blue-700 hover:underline"
+                onClick={()=>openGoal(id)}>{target.team!==g.team && teamName(target)+" · "}{target.title}</button></p>;
+            })}
+            {!editing && <ResultLine g={g} ctx={ctx} result={result}/>}
+            {!editing && g.decision && <p className={s.reason}>{decisionText(g)}</p>}
+            {!editing && g.risk && <p className={s.reason}>{riskText(g)}</p>}
+          </div>
+          <div className={s.meta}>
+            <div className={s.progress}>
+              <span>{claim ? text("待确认","To review") : status}</span>
+              {!claim && filed(g) && value!=null && <span className={s.track+" ml-2"} aria-hidden><span style={{width:value+"%"}}/></span>}
+            </div>
+            {!teamFollowup && <span>{g.owner||text("待团队承接","Unassigned")}</span>}
+          </div>
+          <button className={s.action} data-urgent={watch(g)} aria-expanded={!detail&&!claim?editing:undefined} onClick={()=>detail?openGoal(g.id):claim?open("claim",g.id,{unit:g.unit,draft:g.draft?.id}):ctx.editRow(g.id)}>
+            {detail ? (g.issues.length?text("处理事项","View issues"):text("查看详情","View details")) : claim ? (g.draft?text("核对草案","Check draft"):text("承接","Accept")) : editing?text("收起","Collapse"):drafts[g.id]?text("续填","Resume"):g.review?text("复核","Review"):g.report?text("修正","Edit"):text("填写","Update")}
+          </button>
+        </article>{editing && ctx.progressRow(g.id)}</React.Fragment>;
+  }
+}

@@ -1,3 +1,5 @@
+import Workspace from "@lab/Workspace";
+import {opensWorkspace} from "@/lib/quarter-workspace";
 import Link from "next/link";
 import {
   ChevronDown,
@@ -43,6 +45,7 @@ export default async function HomePage({
 }: {
   searchParams: Promise<{ team?: string; period?: string; lang?: string; mode?: string; member?: string; detail?: string; master?: string; refTeam?: string }>;
 }) {
+  if (await opensWorkspace(await searchParams as {period?:string},true)) return <Workspace/>;
   const { team, period, lang: rawLang, mode, member, detail, master, refTeam } = await searchParams;
   const pageAccess = await getPageAccess(period);
   const { adminConfig, sessionUser, access } = pageAccess;

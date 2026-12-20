@@ -1,5 +1,7 @@
 "use client";
 
+import {HistoricalPicker} from "./quarter-calendar";
+import {useAppIdentity} from "./auth-provider";
 import Link from "next/link";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { guardNavigation } from "@/app/engineering/month-editor";
@@ -25,6 +27,8 @@ export function PeriodSwitcher({
   periodsOverride?: Period[];
   compact?: boolean;
 }) {
+  const identity=useAppIdentity();
+  if(identity.localWorkspace&&!mode&&!selectedMemberEmail)return <HistoricalPicker path="/" selected={selectedPeriod} lang={lang} team={selectedTeam}/>;
   const availablePeriods = periodsOverride ?? periods;
   if (compact) {
     return (

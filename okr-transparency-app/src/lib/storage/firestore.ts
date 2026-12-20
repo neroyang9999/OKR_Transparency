@@ -37,6 +37,11 @@ export async function readFirestoreDocumentWithMetadata<T>(documentPath: string)
 }
 
 export async function writeFirestoreDocument(documentPath: string, value: Record<string, unknown>, options: FirestoreWriteOptions = {}) {
+  // The emulator drops the timestamp precondition from PATCH queries. A JSON
+  // commit keeps the original compare-and-set without relaxing conflict checks.
+  if (process.env.OKR_INTEGRATION === "loopback" && options.updateTime) {
+    return (await commitBatch([{path:documentPath,value,currentDocument:options}])) ?? "";
+  }
   const params = new URLSearchParams();
   if (options.updateTime) params.set("currentDocument.updateTime", options.updateTime);
   if (options.exists !== undefined) params.set("currentDocument.exists", String(options.exists));
@@ -54,11 +59,15 @@ export async function writeFirestoreDocument(documentPath: string, value: Record
 }
 
 /** Firestore commits the whole batch or rejects it, including the snapshot precondition. */
-export async function commitFirestoreDocuments(updates: {
+type DocumentUpdate = {
   path: string;
   value: Record<string, unknown>;
   currentDocument?: FirestoreWriteOptions;
-}[]) {
+}
+export async function commitFirestoreDocuments(updates: DocumentUpdate[]):Promise<void>{
+  await commitBatch(updates)
+}
+async function commitBatch(updates: DocumentUpdate[]) {
   const prefix = `projects/${await getProjectId()}/databases/${process.env.FIRESTORE_DATABASE_ID || "(default)"}/documents/`;
   const writes = updates.map(({path, value, currentDocument}) => ({
     update: {name: prefix + path, fields: encodeFirestoreFields(value)}, currentDocument
@@ -70,6 +79,10 @@ export async function commitFirestoreDocuments(updates: {
     if (body?.error?.status === "FAILED_PRECONDITION") throw new FirestorePreconditionError();
   }
   await assertOk(response, "commit");
+  if(process.env.OKR_INTEGRATION === "loopback") {
+    const body=await response.json() as {writeResults?:{updateTime:string}[]};
+    return body.writeResults?.[0]?.updateTime;
+  }
 }
 
 export async function deleteFirestoreDocument(documentPath: string) {
@@ -188,9 +201,12 @@ function decodeFirestoreValue(value: FirestoreValue): unknown {
 }
 
 async function firestoreFetch(documentOrCollectionPath: string, init: RequestInit = {}) {
-  const [projectId, accessToken] = await Promise.all([getProjectId(), getAccessToken()]);
+  const emulated = process.env.OKR_INTEGRATION === "loopback";
+  if (emulated && (process.env.K_SERVICE || process.env.IAP_EXPECTED_AUDIENCE)) throw Error("Local storage is disabled on Cloud Run");
+  const [projectId, accessToken] = emulated ? [await getProjectId(), "owner"] : await Promise.all([getProjectId(), getAccessToken()]);
   const databaseId = encodeURIComponent(process.env.FIRESTORE_DATABASE_ID || "(default)");
-  const documentsUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${databaseId}/documents`;
+  const host=emulated ? "http://127.0.0.1:"+(process.env.OKR_LAB_TEST==="1" ? "38793":"38792") : "https://firestore.googleapis.com";
+  const documentsUrl = `${host}/v1/projects/${encodeURIComponent(projectId)}/databases/${databaseId}/documents`;
   // Method calls such as ":runQuery" hang off the documents root itself, with no
   // separating slash and no escaping of the leading colon.
   const path = documentOrCollectionPath.startsWith(":")
@@ -199,10 +215,11 @@ async function firestoreFetch(documentOrCollectionPath: string, init: RequestIni
       .split("/")
       .map((segment) => segment.includes("?") ? segment : encodeURIComponent(segment))
       .join("/")}`;
-  const url = `${documentsUrl}${path}`;
+  const url = documentsUrl + (emulated ? path.replaceAll("+","%20") : path);
 
   return fetch(url, {
     ...init,
+    ...(emulated ? {cache:"no-store" as const, redirect:"error" as const}:{}),
     headers: {
       "authorization": `Bearer ${accessToken}`,
       "content-type": "application/json",
@@ -212,6 +229,7 @@ async function firestoreFetch(documentOrCollectionPath: string, init: RequestIni
 }
 
 async function getProjectId() {
+  if (process.env.OKR_INTEGRATION === "loopback") return process.env.OKR_LAB_TEST==="1"?"demo-okr-period-qa":"demo-okr-period-local";
   const explicitProjectId = process.env.FIRESTORE_PROJECT_ID || process.env.GOOGLE_CLOUD_PROJECT || process.env.GCLOUD_PROJECT;
   if (explicitProjectId) return explicitProjectId;
 
