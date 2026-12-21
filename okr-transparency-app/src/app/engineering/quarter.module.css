@@ -146,6 +146,7 @@
   grid-template-columns:var(--core-cols) 12% minmax(0,1fr) 14px;
 }
 .sheet[data-updates=true] .objective span:last-child {display:flex;align-items:center}
+.sheet[data-updates=true] .goal {white-space:pre-line}
 .average {font-size:14px;min-width:68px;text-align:right;color:#324961;font-weight:600}
 .adjustment {font-size:11.5px;font-weight:450;color:#687b92;white-space:nowrap;margin-left:8px}
 .score,.progress {display:flex;align-items:center;gap:9px}

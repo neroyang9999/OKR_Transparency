@@ -77,7 +77,8 @@ describe("team navigation", () => {
     useAppIdentity.mockReturnValueOnce({ preview: false, engineering: true, mode: "iap", email: "test@example.org" });
     const html = renderToStaticMarkup(<AppShell active="overview">Test</AppShell>);
     const nav = html.split("<nav")[1].split("</nav>")[0];
-    expect(nav).toContain('href="/engineering?period=2026-q4"');
+    expect(nav).toContain('href="/engineering"');
+    expect(html).not.toMatch(/工程月报|tab=monthly/);
     expect(nav).toContain("工程总表");
     expect(html).toContain("test@example.org");
     expect(html).not.toMatch(/本地预览|本地示例|模拟进展|Local preview|Local sample|Q1 demo/);
@@ -94,7 +95,10 @@ describe("team navigation", () => {
   it.each(["2026-q4", "2027-q1", "2026-q2"])("isolates the %s engineering master from team data", period => {
     visit("/engineering", "period=" + period + "&team=QA&lang=en");
     const html = renderToStaticMarkup(<AppShell active="engineering">Test</AppShell>);
-    for (const path of ["/", "/map", "/search"]) expect(html).toContain(`href="${path}?lang=en"`);
+    expect(html).toContain('href="/?view=team&amp;lang=en"');
+    expect(html).toContain('href="/engineering?lang=en"');
+    expect(html).not.toContain("Monthly progress");
+    for (const path of ["/map", "/search"]) expect(html).toContain(`href="${path}?lang=en"`);
   });
 
   it("carries a confirmed shared quarter from engineering without copying the master team", () => {
@@ -113,7 +117,7 @@ describe("team navigation", () => {
   it("keeps the default team link free of Master, preview and editor parameters", () => {
     visit("/engineering", "tab=monthly&month=11&edit=a&group=Application");
     const html = renderToStaticMarkup(<AppShell active="engineering">Test</AppShell>);
-    expect(html).toContain('href="/">');
+    expect(html).toContain('href="/?view=team"');
     expect(html).not.toContain("master=");
   });
 
@@ -149,7 +153,7 @@ describe("team navigation", () => {
     vi.stubGlobal("document", { querySelector: () => ({}) });
     vi.stubGlobal("window", { confirm });
     const paths = [
-      "/my", "/engineering?period=2026-q4", "/teams?team=QA&period=2026-q3",
+      "/my", "/engineering", "/teams?team=QA&period=2026-q3",
       "/?team=QA&period=2026-q3&mode=edit&lang=en", "/?team=AI&period=2026-q3",
       "/?team=QA&period=2026-q2&mode=edit"
     ];

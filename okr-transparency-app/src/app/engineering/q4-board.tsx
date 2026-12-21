@@ -1,19 +1,20 @@
 "use client";
-import {useAppIdentity} from "@/components/auth-provider";
 
 import { useEffect, useEffectEvent, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronDown, ExternalLink, FilePenLine, Minimize2, Presentation } from "lucide-react";
 import { MemberName } from "../../components/member-name";
 import { Overlay } from "./board";
-import { activePeriod, isHandedOff, monthKey, monthLabel, quarterStatus, type Entry, type Kr, type Q4Plan } from "./model";
+import { activePeriod, isHandedOff, monthKey, monthLabel, type Entry, type Kr, type Q4Plan } from "./model";
+import { periodStageLabel } from "../../lib/period-stages";
+import type { AdminPeriodStatus } from "../../lib/admin/config";
 import { changeLabel, Monthly } from "./monthly";
 import { confirmLeave, useMonthEntries } from "./month-editor";
 import { localizedQ4 } from "./q4-english";
 import { latestReports } from "./latest-report";
 import { QuarterPlan } from "./quarter";
 import type { ArchiveTeam } from "../../lib/engineering/archive";
-import { Wording } from "./wording";
+import { Wording, wording } from "./wording";
 import { QuarterPicker, type QuarterChoice } from "./quarter-picker";
 import s from "./board.module.css";
 
@@ -23,7 +24,7 @@ type Props = {
   choices: QuarterChoice[];
   initialPerson: string;
   english: boolean;
-  source: string;
+  stage?: AdminPeriodStatus;
   master?: ArchiveTeam;
 };
 
@@ -31,7 +32,7 @@ function rememberPerson(name: string) {
   document.cookie = "okr-q4-person=" + encodeURIComponent(name) + "; Path=/; SameSite=Lax";
 }
 
-export function Q4Board({data: initial, choices, initialPerson, english, source, master, production = false}: Props) {
+export function Q4Board({data: initial, choices, initialPerson, english, stage = "active", master, production = false}: Props) {
   const router = useRouter();
   const params = useSearchParams();
   const monthly = params.get("tab") === "monthly";
@@ -39,13 +40,25 @@ export function Q4Board({data: initial, choices, initialPerson, english, source,
   const month = params.get("month") === "10" ? 10 : params.get("month") === "12" ? 12
     : monthly ? 11 : lastMonth;
   const [previewPerson, setPerson] = useState(initialPerson);
-  const {localWorkspace}=useAppIdentity();
   const person = production ? initialPerson : previewPerson;
   const [mine, setMine] = useState(false);
   const meeting = monthly && params.get("meeting") === "1";
   const { entries: rawEntries, saveEntry, stale } = useMonthEntries(activePeriod, initial.entries, meeting, english, production);
   const sourceData = { ...initial, entries: rawEntries };
   const data = localizedQ4(sourceData, english);
+  // Monthly reports may use a revised target. Only the plan uses the full master wording.
+  const planGroups = monthly ? data.groups : data.groups.map((group, i) => {
+    const objective = master?.objectives[i];
+    if (!objective) return group;
+    return {
+      ...group, cn: wording(objective.title, objective.summary, false), en: wording(objective.title, objective.summary, true),
+      rows: group.rows.map((kr, j) => {
+        const result = objective.results[j];
+        if (!result || result.owner !== kr.owner) return kr;
+        return { ...kr, goal: wording(result.text, result.summary, english) };
+      })
+    };
+  });
   const { entries } = data;
   const latest = latestReports(data);
   const [detailId, setDetail] = useState<string | null>(null);
@@ -150,11 +163,8 @@ export function Q4Board({data: initial, choices, initialPerson, english, source,
         </div>
       </> : <>
         <QuarterPicker current={activePeriod} choices={choices} english={english}/>
-        <span className={s.phase}>{production&&!person?(english?'Read only':'只读'):localWorkspace?(english?'Engineering report':'工程月报'):quarterStatus(activePeriod,english)}</span>
+        <span className={s.phase}>{periodStageLabel(stage, english ? "en" : "zh")}</span>
         <div className={s.right}>
-          {!monthly && <a className={s.source} href={source} target="_blank" rel="noopener noreferrer">
-            {english ? "Master document" : "原始文档"}<ExternalLink size={14}/>
-          </a>}
           {(!monthly || !published) && (!production || due.length > 0) && <button className={s.outline} disabled={!due.length} onClick={() => fill(due.find(kr => !entries[monthKey(kr.id,12)]) ?? due[0])}>
             <FilePenLine size={16}/>{english ? "Update Dec" : "填报 12 月"}
           </button>}
@@ -165,7 +175,7 @@ export function Q4Board({data: initial, choices, initialPerson, english, source,
     {monthly && !meeting && <div className={s.toolbar} data-report={true}>
       {tabs}
         {!published && <span className={s.subtitle}>{!production ? (english ? "Local updates" : "本地填报")
-          : !person ? (english ? "Read only" : "只读") : null}</span>}
+          : !due.length ? (english ? "No December updates available for your account" : "当前账号暂无可填报的 12 月 KR") : null}</span>}
         {published && <a href={data.reports[month]} className={s.source} target="_blank" rel="noopener noreferrer">
           {english ? "Source report" : "月报原文"}<ExternalLink size={13}/>
         </a>}
@@ -184,7 +194,7 @@ export function Q4Board({data: initial, choices, initialPerson, english, source,
       onDetail={setDetail}/>
       : <>
         {stale && <p role="alert" className={s.revisionNote}>{english ? "Refresh failed. Showing the last available data." : "刷新失败，当前显示上次读取的数据。"}</p>}
-        <QuarterPlan tabs={tabs} groups={data.groups} updates={{latest, changes:data.changes}} english={english} onDetail={setDetail}/>
+        <QuarterPlan tabs={tabs} groups={planGroups} updates={{latest, changes:data.changes}} english={english} onDetail={setDetail}/>
       </>}
     {message && <div role="status" className={s.toast}>{message}</div>}
     {detail && <Q4Detail english={english} kr={detail} data={data} rawEntries={rawEntries} month={monthly ? month : latest[detail.id]?.month ?? 11} person={person}

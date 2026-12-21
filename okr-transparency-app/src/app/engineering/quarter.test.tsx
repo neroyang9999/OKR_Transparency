@@ -26,7 +26,22 @@ describe("Engineering quarterly tables", () => {
     entries:{"1-1@11":nov,"1-2@11":{...nov,score:55,note:"Reviewed four samples"}}
   };
   const render = (plan: Q4Plan) => renderToStaticMarkup(<Q4Board data={plan} choices={[]} production
-    initialPerson="" english source="example" />);
+    initialPerson="" english />);
+  it("separates the phase from personal updates and uses full bilingual plan criteria", () => {
+    const master = {name:"Engineering", objectives:[{title:"Full objective", summary:"完整目标", results:[
+      {owner:"Test", text:"At least 50 books", summary:"至少 50 本书"}
+    ]}]};
+    const html = renderToStaticMarkup(<Q4Board data={q4} choices={[]} production master={master} initialPerson="" english={false}/>);
+    expect(html).toContain("进行中");
+    expect(html).toContain("完整目标");
+    expect(html).toContain("至少 50 本书");
+    expect(html).not.toMatch(/只读|填报 12 月|原始文档/);
+    const en = renderToStaticMarkup(<Q4Board data={q4} choices={[]} production master={master} initialPerson="Test" english stage="closing"/>);
+    expect(en).toContain("Closing");
+    expect(en).toContain("Update Dec");
+    expect(en).toContain("At least 50 books");
+    expect(en).not.toContain("Master document");
+  });
   it("renders confirmed monthly updates without the team browser or references", () => {
     const html = render(q4);
     expect(html).toContain("Latest progress");

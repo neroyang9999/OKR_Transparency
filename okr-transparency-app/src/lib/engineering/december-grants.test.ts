@@ -14,6 +14,7 @@ describe("December engineering sign-off",()=>{
  const config={users:[{email,enabled:true}]} as AdminConfig
  it("requires an approved IAP identity, exact scope and an active account",()=>{
   expect(approvedOwner(user,config,plan,allow)).toBe("A")
+  expect(approvedOwner({...user,source:"google"},config,plan,allow)).toBe("")
   expect(approvedOwner({...user,source:"admin-token"},config,plan,allow)).toBe("")
   expect(approvedOwner({...user,email:"another@example.org"},config,plan,allow)).toBe("")
   expect(approvedOwner(user,{users:[{email,enabled:false}]} as AdminConfig,plan,allow)).toBe("")

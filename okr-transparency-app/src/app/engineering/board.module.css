@@ -51,9 +51,7 @@
 .planLabel{position:relative;display:flex;align-self:stretch;align-items:center;min-height:40px;color:var(--blue);font-size:clamp(14px,1.03vw,16px);font-weight:650;white-space:nowrap}
 .fullTarget{margin:12px 0;font-size:14px;line-height:1.6}
 .fullTarget>summary{margin-bottom:5px}
-.hero .right>.source{margin-right:6px}
 @media(max-width:1120px){.board[data-quarter=q4] .stats{display:none}}
-@media(max-width:760px){.hero .right>.source{font-size:12px;margin-right:0}}
 .tabs button{align-self:stretch;position:relative;white-space:nowrap;color:var(--muted);font-size:clamp(14px,1.03vw,16px)}
 .tabs button:hover{color:var(--blue)}
 .tabs button[aria-pressed=true]{font-weight:650;color:var(--blue)}

@@ -12,6 +12,7 @@ export type SessionUser = {
   email: string;
   name: string;
   image?: string;
+  source?: "iap";
 };
 
 export type UserAccess = {
@@ -93,7 +94,7 @@ function getDevelopmentSessionUser(): SessionUser | null {
   };
 }
 
-export function getAccessForSessionUser(config: AdminConfig, user: SessionUser | null, source: "google" | "iap" = "google"): UserAccess | null {
+export function getAccessForSessionUser(config: AdminConfig, user: SessionUser | null, source: "google" | "iap" = user?.source ?? "google"): UserAccess | null {
   const email = normalizeToken(user?.email ?? "");
   if (!email) return null;
 
@@ -334,7 +335,8 @@ async function getIapSessionUser(headers: Headers): Promise<SessionUser | null> 
   if (!identity) return null;
   return {
     email: identity.email,
-    name: identity.email
+    name: identity.email,
+    source: "iap"
   };
 }
 

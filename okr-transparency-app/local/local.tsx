@@ -41,7 +41,7 @@ function follow(ctx,href){
 }
 export default function Link({href,prefetch,onNavigate,replace,scroll,children,onClick,...props}:React.ComponentProps<typeof NativeLink> & {href:string}){
   const ctx=useContext(Local)
-  if(!ctx||href?.startsWith("/admin"))return <NativeLink href={href} {...props} prefetch={prefetch} replace={replace} scroll={scroll} onClick={onClick} onNavigate={onNavigate}>{children}</NativeLink>
+  if(!ctx||href?.startsWith("/admin")||/^\/engineering(?:\?lang=en)?$/.test(href))return <NativeLink href={href} {...props} prefetch={prefetch} replace={replace} scroll={scroll} onClick={onClick} onNavigate={onNavigate}>{children}</NativeLink>
 
   function navigate(e){
     if(onClick)onClick(e)

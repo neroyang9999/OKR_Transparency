@@ -2,8 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import type { AdminConfig } from "./config";
 import { isIapAuthenticationRequired, verifyIapJwt } from "../iap-auth";
-import { authorizeDraftChange, authorizePublish, canEditTeamOwner, getAccessForSessionUser, getTeamEditPolicy, resolveRequestAccess, validateOkrEditablePeriod, validateProgressPeriod } from "./permissions";
+import { authorizeDraftChange, authorizePublish, canEditTeamOwner, getAccessForSessionUser, getCurrentSessionUser, getTeamEditPolicy, resolveRequestAccess, validateOkrEditablePeriod, validateProgressPeriod } from "./permissions";
 import type { OkrDraft } from "../okr/edit-types";
+
+vi.mock("next/headers", () => ({
+  headers: async () => new Headers({ "x-goog-iap-jwt-assertion": "signed.jwt.value" })
+}));
 
 vi.mock("../iap-auth", () => ({
   isIapAuthenticationRequired: vi.fn(() => false),
@@ -128,6 +132,14 @@ describe("role-based OKR permissions", () => {
       role: "team_leader",
       source: "iap"
     });
+  });
+
+  it("preserves verified IAP access for pages and monthly submissions", async () => {
+    vi.mocked(isIapAuthenticationRequired).mockReturnValue(true);
+    vi.mocked(verifyIapJwt).mockResolvedValueOnce({ email: "lead@company.com", subject: "test" });
+    expect(getAccessForSessionUser(config, await getCurrentSessionUser())?.source).toBe("iap");
+    expect(await getCurrentSessionUser()).toBeNull();
+    expect(getAccessForSessionUser(config, {email:"lead@company.com", name:"Lead"})?.source).toBe("google");
   });
 
   it("resolves route access only from a verified IAP JWT", async () => {
