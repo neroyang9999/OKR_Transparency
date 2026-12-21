@@ -64,6 +64,21 @@ it("keeps all records and wording inside KR details, without filling a missing f
   expect(en).toContain("View original");
 });
 
+it("shows the summary in the list and separates reported values, explanations and scores in details", () => {
+  const data = structuredClone(example);
+  const final = data.teams[0].items[0].entries[2]!;
+  Object.assign(final, { actual:"5 units", actualTranslation:"5 台", analysis:"Down from 7 to 5", analysisTranslation:"从 7 台降至 5 台" });
+  const list = board("2026-q2","",data,teams);
+  expect(list).toContain("六月记录");
+  expect(list).not.toContain("从 7 台降至 5 台");
+  const zh = board("2026-q2","detail=O1-KR1",data,teams).split("<aside>")[1];
+  for (const text of ["0%", "实绩", "5 台", "5 units", "偏差说明", "从 7 台降至 5 台", "Down from 7 to 5"]) expect(zh).toContain(text);
+  expect(zh).not.toContain("六月记录");
+  const en = board("2026-q2","detail=O1-KR1&lang=en",data,teams);
+  expect(en).toContain("Down from 7 to 5");
+  expect(en).not.toContain("从 7 台降至 5 台");
+});
+
 it.each(["zh","en"])("keeps the active Q4 plan's bilingual rows and source wording in %s", lang => {
   const html = board("2026-q4","group=Example&lang="+lang,null,teams);
   expect(html).toContain("KR3");
@@ -88,7 +103,10 @@ it.skipIf(!existsSync(".local-preview/history-translations.json"))("covers both 
     const data = await readPastProgress(period, teams);
     for (const team of data?.teams ?? []) for (const item of team.items) {
       check(item.goal, item.goalTranslation);
-      for (const e of item.entries) if (e) check(e.target,e.targetTranslation);
+      for (const e of item.entries) if (e) {
+        check(e.target,e.targetTranslation);
+        check(e.analysis,e.analysisTranslation);
+      }
     }
   }
 });

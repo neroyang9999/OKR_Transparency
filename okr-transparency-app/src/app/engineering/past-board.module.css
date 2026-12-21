@@ -43,8 +43,11 @@ h3 .code {font-size:13px;color:#50627b}
 .table .row:focus-visible {outline-offset:-2px}
 .name {align-items:baseline;gap:10px;font-weight:600}
 .table[data-titles=false] .name {font-weight:450}
-.target {color:#344860}
-.target,.outcome span {overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.target {color:#344860;white-space:pre-line}
+.outcome span {white-space:pre-line}
+.field {margin-top:8px;line-height:1.55;overflow-wrap:anywhere}
+.field > b {display:block;font-size:12px;color:var(--muted)}
+.table .outcome span {min-width:0}
 .outcome,.owner {color:#485d75;font-size:13px}
 .score {display:grid;justify-items:start;gap:2px}
 .value {gap:9px;width:100%;max-width:130px}
