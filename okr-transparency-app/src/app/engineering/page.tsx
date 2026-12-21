@@ -1,7 +1,7 @@
 
 import Workspace from "@lab/Workspace";
 import {opensWorkspace,getCalendar} from "@/lib/quarter-workspace";
-import { ExternalLink, LockKeyhole } from "lucide-react";
+import { LockKeyhole } from "lucide-react";
 import { cookies } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
@@ -10,6 +10,7 @@ import { quarterChoices, readArchive, readPastProgress, reportedActuals } from "
 import { localQ4Plan, readQ4Months } from "@/lib/engineering/month-store";
 import { engineeringLive, englishCopy, plan, previewEnabled } from "@/lib/engineering/preview";
 import { liveOwner, readLiveMonths } from "@/lib/engineering/live-months";
+import { openLatestPlan } from "@/lib/engineering/landing";
 import { previewSession } from "@/lib/engineering/session";
 import { memberLinks } from "@/lib/okr/member-links";
 import { periodsForViewer } from "@/lib/period-stages";
@@ -32,10 +33,12 @@ export async function generateMetadata({searchParams}: Props) {
 }
 
 export default async function EngineeringPage({ searchParams }: Props) {
-  if (await opensWorkspace(await searchParams as {period?:string},false)) return <Workspace/>;
+  const q = await searchParams;
+  await openLatestPlan(q);
+  if (await opensWorkspace(q,false)) return <Workspace/>;
   const production = engineeringLive();
   if (!previewEnabled() && !production) notFound();
-  const [{access, adminConfig},q] = await Promise.all([getPageAccess(), searchParams]);
+  const {access, adminConfig} = await getPageAccess();
   if (!access) notFound();
 
   const archive = await readArchive();
@@ -76,9 +79,7 @@ export default async function EngineeringPage({ searchParams }: Props) {
         <div className={s.hero}>
           <h1>{english ? "Engineering OKRs" : "工程总表"}</h1>
           <QuarterPicker current={selected} choices={choices} english={english} />
-          <a className={s.source} href={snapshot.source} target="_blank" rel="noopener noreferrer">
-            {english ? "Report unavailable · Open Master" : "月报暂不可用 · 查看 Master 原表"}<ExternalLink size={14}/>
-          </a>
+          <span className={s.subtitle}>{english ? "Report unavailable" : "月报暂不可用"}</span>
         </div>
       </AppShell>;
       const entries = production ? await readLiveMonths(reports) : await readQ4Months(reports);
@@ -92,7 +93,8 @@ export default async function EngineeringPage({ searchParams }: Props) {
       }
       const actuals = await reportedActuals(reports.actuals, english);
       return <AppShell active="engineering" teamScope={teamScope}>
-        <Q4Board data={{...reports,groups:linkedGroups(reports.groups),entries,actuals,...englishCopy(english, "q4")}} production={production} initialPerson={person} english={english} choices={choices} source={snapshot.source}
+        <Q4Board data={{...reports,groups:linkedGroups(reports.groups),entries,actuals,...englishCopy(english, "q4")}} production={production} initialPerson={person} english={english} choices={choices}
+          stage={adminConfig.periods.find(p => p.id === selected)?.status}
           master={snapshot.teams.find(team => team.name === "Engineering")}/>
       </AppShell>;
     }

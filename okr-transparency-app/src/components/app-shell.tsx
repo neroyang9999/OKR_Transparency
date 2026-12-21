@@ -15,8 +15,6 @@ import { hrefWithLang, normalizeLang, t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import styles from "./preview-nav.module.css";
 
-const defaultBoard = "/engineering?period=" + activePeriod;
-
 export function AppShell({
   children,
   active,
@@ -33,9 +31,6 @@ export function AppShell({
   const ctx=useContext(Local);
   const identity = useAppIdentity();
   const {calendar}=useCalendar(!ctx);
-  const requested=teamScope?.period||searchParams.get("period");
-  const linked=calendar?.periods.find(p=>p.id===requested&&p.hasBoard);
-  const boardHref = ctx ? "/engineering?period="+ctx.period : linked?"/engineering?period="+linked.id:defaultBoard;
   const lang = ctx ? (ctx.english?"en":"zh") : normalizeLang(searchParams.get("lang") ?? undefined);
   const { data: session } = useSession();
   const currentEmail = identity.mode === "iap" ? identity.email : session?.user?.email;
@@ -48,8 +43,7 @@ export function AppShell({
   const teamPeriodHint = onBoard && teamScope && teamScope.period !== (searchParams.get("period") || activePeriod)
     ? " · " + quarterLabel(teamScope.period) : "";
   const activeNav = inTeamView || active === "teams" ? "overview" : active;
-  const home = hrefWithLang(engineering ? boardHref : "/", lang);
-  const report = hrefWithLang(boardHref + "&tab=monthly", lang);
+  const home = hrefWithLang(engineering ? "/engineering" : "/", lang);
   const accountLabel = ctx?.actor || (preview ? (zh ? "本地预览" : "Local preview") : currentEmail || (zh ? "账户" : "Account"));
 
   // Only the standalone master has a separate scope. Q1 drill-downs are team pages.
@@ -62,7 +56,7 @@ export function AppShell({
     if (period) scope.set("period", period);
   }
   if(ctx?.tab==="monthly"){scope.set("month",String(ctx.calendarMonth(ctx.month)));scope.set("tab","monthly")}
-  const scopedHref = (path: string) => hrefWithLang(`${path}?${scope}`, lang);
+  const scopedHref = (path: string) => hrefWithLang(path === "/" && engineering && !scope.size ? "/?view=team" : `${path}?${scope}`, lang);
   const searchHref = scopedHref("/search");
   const navItems = [
     { href: home, id: "engineering", label: zh ? "工程总表" : "Engineering", icon: Table2 },
@@ -73,7 +67,7 @@ export function AppShell({
 
   // Tabs use history.replaceState on the board. Explicit links back to that route must reset its local state.
   function navigate(href: string) {
-    if (!onBoard || (href !== home && href !== report)) return guardNavigation(!zh);
+    if (!onBoard || href !== home) return guardNavigation(!zh);
     return (event: { preventDefault(): void }) => {
       // The form's beforeunload handler guards full reloads.
       event.preventDefault();
@@ -144,9 +138,7 @@ export function AppShell({
                   {ctx && [["period","季度管理","Quarters"],...(preview?[["identity","切换模拟身份","Switch local role"]]:[]),...(ctx.manager&&ctx.editable?[["org","组织与交接","Organization"]]:[]),["log","变更历史","History"],["guide","如何填写 OKR","Guide"]].map(([id,cn,en])=><button key={id} onClick={e=>{e.currentTarget.closest("details")?.removeAttribute("open");ctx.open(id)}}>{zh?cn:en}</button>)}
                   {ctx?.manager&&<Link href="/admin" prefetch={false}>{zh?"管理后台":"Admin"}</Link>}
                   {calendar?.defaultId&&!ctx&&<a href={"/engineering?period="+calendar.defaultId+(zh?"":"&lang=en")}>{zh?"返回季度工作区":"Quarter workspace"}</a>}
-                  {engineering ? (
-                    <Link prefetch={false} href={report} onNavigate={navigate(report)}>{zh ? "工程月报" : "Monthly progress"}</Link>
-                  ) : identity.mode === "authjs" && (
+                  {!engineering && identity.mode === "authjs" && (
                     currentEmail
                       ? <button type="button" onClick={() => void signOut()}>{zh ? "退出登录" : "Sign out"}</button>
                       : <button type="button" onClick={() => void signIn("google")}>{zh ? "登录" : "Sign in"}</button>
