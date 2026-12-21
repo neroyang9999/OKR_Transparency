@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { readAdminConfig, type AdminConfig } from "./config";
+import { teamQuarterConfig } from "../team-quarters";
 import { resolveRequestAccess, type UserAccess } from "./permissions";
 
 type ApiAccess =
@@ -17,5 +18,5 @@ export async function requireApiAccess(request: NextRequest): Promise<ApiAccess>
     };
   }
 
-  return { ok: true, config, access };
+  return { ok: true, config: await teamQuarterConfig(config), access };
 }

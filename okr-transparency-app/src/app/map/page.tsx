@@ -1,5 +1,4 @@
-import {workspaceEnabled} from "@/lib/quarter-access";
-import {HistoricalPicker} from "@/components/quarter-calendar";
+import {ActionQuarterPicker} from "../my/quarter-picker";
 import Workspace from "@lab/Workspace";
 import {opensWorkspace} from "@/lib/quarter-workspace";
 import { AppShell } from "@/components/app-shell";
@@ -8,7 +7,7 @@ import { OkrAlignmentMap } from "@/components/okr-alignment-map";
 import { loadPersonNames } from "@/lib/admin/person-names";
 import { memberLinks } from "@/lib/okr/member-links";
 import { resolveTeamOwner, teamOwnerDisplayNames } from "@/lib/admin/team-owners";
-import { getPageAccess } from "@/lib/admin/page-access";
+import { getTeamPageAccess } from "@/lib/team-quarters";
 import { readPeriodRecords } from "@/lib/okr/drafts";
 import { hrefWithLang, normalizeLang, t, type Lang } from "@/lib/i18n";
 import { periodLabel } from "@/lib/periods";
@@ -24,9 +23,9 @@ export default async function MapPage({
 }: {
   searchParams: Promise<{ lang?: string; period?: string; team?: string }>;
 }) {
-  if (await opensWorkspace(await searchParams as {period?:string},true)) return <Workspace/>;
+  if (await opensWorkspace(await searchParams)) return <Workspace/>;
   const params = await searchParams;
-  const pageAccess = await getPageAccess(params.period);
+  const pageAccess = await getTeamPageAccess(params.period);
   if (!pageAccess.access) {
     return (
       <AppShell active="okrMap" hideNavigation>
@@ -61,8 +60,9 @@ export default async function MapPage({
             {t(lang, "mapSubtitle")}
           </p>
         </div>
+        {pageAccess.quarters ? <ActionQuarterPicker path="/map" selected={selectedPeriod} periods={pageAccess.quarters} lang={lang} team={teamScope.selectedTeam}/> :
         <div className="flex h-10 items-center rounded-md border border-border bg-white shadow-subtle short:h-9">
-          {workspaceEnabled()?<HistoricalPicker path="/map" selected={selectedPeriod} lang={lang} team={teamScope.selectedTeam}/> : configuredPeriods.map((period) => (
+          {configuredPeriods.map((period) => (
             <Link
               key={period.id}
               href={mapHref({ period: period.id, team: teamScope.selectedTeam, lang })}
@@ -78,7 +78,7 @@ export default async function MapPage({
               </span>
             </Link>
           ))}
-        </div>
+        </div>}
       </div>
       {teamScope.topLevelTeams.length > 0 && (
         <div className="mb-5 space-y-2 rounded-lg border border-border bg-white p-3 shadow-subtle short:mb-3 short:p-2">
@@ -136,7 +136,10 @@ export default async function MapPage({
           )}
         </div>
       )}
-      <OkrAlignmentMap model={model} period={selectedPeriod} lang={lang} />
+      {teamScope.records.length ? <OkrAlignmentMap model={model} period={selectedPeriod} lang={lang} /> :
+        <div className="rounded-lg border border-border bg-white px-5 py-16 text-center text-sm text-muted-foreground">
+          {lang === "en" ? "No published OKRs in this view for the selected quarter." : "本季度所选范围内暂无已发布的 OKR。"}
+        </div>}
     </AppShell>
   );
 }

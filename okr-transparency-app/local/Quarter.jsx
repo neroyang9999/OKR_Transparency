@@ -1,19 +1,20 @@
-import {canActivate,periodCaption} from './calendar.mjs'
+import {canActivate} from './calendar.mjs'
 import React,{useState} from 'react'
 import {QuarterPicker} from '@/app/engineering/quarter-picker'
+import {ActionQuarterPicker} from '@/app/my/quarter-picker'
 import {actionQuarterCaption} from '@/app/my/quarter'
 import {routeMap} from './local'
 import {byId} from './model.mjs'
 
 export function QuarterControl({ctx}){
+  if(ctx.page==='my')return <ActionQuarterPicker selected={ctx.period} periods={ctx.calendar.periods}
+    lang={ctx.english?'en':'zh'} switchQuarterAction={ctx.switchQuarter}/>
   const choices=ctx.calendar.periods.map(row=>{
-    const board=ctx.master||ctx.page!=='my'&&row.source==='engineering'
-    const path=board?'/engineering':routeMap[ctx.page]
+    const path=routeMap[ctx.page]
     const q=new URLSearchParams({period:row.id})
     if(ctx.english)q.set('lang','en')
     return {id:row.id,href:path+'?'+q,stage:row.source==='workspace'?row.status:undefined,
-      caption:ctx.page==='my'?actionQuarterCaption(row,ctx.english):
-        board?undefined:row.source==='team'&&row.teamStatus==='active'?(ctx.english?'Team open':'团队开放'):periodCaption(row,ctx.english)}
+      caption:actionQuarterCaption(row,ctx.english)}
   })
   return <QuarterPicker current={ctx.period} choices={choices} english={ctx.english} compact={!ctx.master} onSwitch={ctx.switchQuarter}/>
 }

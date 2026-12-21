@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { teamQuarterConfig } from "@/lib/team-quarters";
 import { periodsForViewer } from "../../../lib/period-stages";
 import { requireApiAccess } from "../../../lib/admin/api-access";
 import { readAdminConfig } from "../../../lib/admin/config";
@@ -36,9 +37,10 @@ export async function GET(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   try {
-    const config = await readAdminConfig();
-    const access = await resolveRequestAccess(request, config);
+    const storedConfig = await readAdminConfig();
+    const access = await resolveRequestAccess(request, storedConfig);
     if (!access) return NextResponse.json({ error: "Login required" }, { status: 401 });
+    const config = await teamQuarterConfig(storedConfig);
 
     const body = await request.json() as {
       team?: string;

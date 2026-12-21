@@ -6,7 +6,7 @@ import { AppShell } from "@/components/app-shell";
 import { LoginPanel } from "@/components/login-panel";
 import { Badge } from "@/components/ui/badge";
 import { buildMyKrEntryTeams, type MyKrEntryTeam } from "@/lib/action-center-entry";
-import { getPageAccess } from "@/lib/admin/page-access";
+import { getTeamPageAccess } from "@/lib/team-quarters";
 import { hrefWithLang, normalizeLang, type Lang } from "@/lib/i18n";
 import { allowsOkrEdits, periodsForViewer, periodStageLabel, sortNewestFirst } from "@/lib/period-stages";
 
@@ -15,8 +15,8 @@ export default async function MyKrSetupPage({
 }: {
   searchParams: Promise<{ lang?: string; period?: string }>;
 }) {
-  if (await opensWorkspace(await searchParams as {period?:string},true)) return <Workspace/>;
-  const [query, pageAccess] = await Promise.all([searchParams, getPageAccess()]);
+  if (await opensWorkspace(await searchParams)) return <Workspace/>;
+  const [query, pageAccess] = await Promise.all([searchParams, getTeamPageAccess()]);
   const lang = normalizeLang(query.lang ?? pageAccess.adminConfig.settings.defaultLanguage);
   if (!pageAccess.access) {
     return (

@@ -1,4 +1,5 @@
 import {workspaceEnabled} from "@/lib/quarter-access";
+import {teamQuarterConfig} from "@/lib/team-quarters";
 import { NextResponse, type NextRequest } from "next/server";
 import { readAdminConfig, readAdminEvents } from "@/lib/admin/config";
 import { canManageAdmin, resolveRequestAccess } from "@/lib/admin/permissions";
@@ -17,14 +18,15 @@ export async function GET(request: NextRequest) {
   if (!config.settings.backupExportEnabled) return NextResponse.json({ error: "Backup export is disabled" }, { status: 403 });
 
   const enabledTeams = config.teams.filter((team) => team.enabled);
+  const teamPeriods = (await teamQuarterConfig(config)).periods;
   const [snapshot, notes, events, versions, feedback, periods, drafts] = await Promise.all([
     readOkrSnapshot(),
     readProgressNotes(),
     readAdminEvents(),
     listSnapshotVersions(200),
     readUserFeedback(),
-    Promise.all(config.periods.map(async (period) => ({ periodId: period.id, records: await readPeriodRecords(period.id) ?? [] }))),
-    Promise.all(config.periods.flatMap((period) => enabledTeams.map(async (team) => readDraft(team.name, period.id))))
+    Promise.all(teamPeriods.map(async (period) => ({ periodId: period.id, records: await readPeriodRecords(period.id) ?? [] }))),
+    Promise.all(teamPeriods.flatMap((period) => enabledTeams.map(async (team) => readDraft(team.name, period.id))))
   ]);
   const engineeringMonths = isFirestoreStorageEnabled()
     ? { "2026-q4": await readFirestoreDocument("engineeringMonths/2026-q4") } : {};

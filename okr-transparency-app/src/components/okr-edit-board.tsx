@@ -307,12 +307,12 @@ export function OkrEditBoard({ initialDraft, previousProgress = {}, unresolved =
           <h1 className="text-2xl font-semibold text-slate-950">{title ?? `${draft.team} OKR`}</h1>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
             <Badge tone="blue">{copy.editing}</Badge>
-            <span>{draft.periodId.toUpperCase()}</span>
+            {periods.length <= 2 && <span>{draft.periodId.toUpperCase()}</span>}
             <span>{draft.objectives.length} {copy.objectives}</span>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <PeriodSwitcher selectedPeriod={draft.periodId} selectedTeam={draft.team} selectedMemberEmail={ownerEmail} lang={lang} mode="edit" periodsOverride={periods} />
+          <PeriodSwitcher compact={periods.length > 2} selectedPeriod={draft.periodId} selectedTeam={draft.team} selectedMemberEmail={ownerEmail} lang={lang} mode="edit" periodsOverride={periods} />
           <StatusPill state={saveState} copy={copy} />
           <Link
             href={hrefWithLang(overviewHref(draft.team, draft.periodId, ownerEmail), lang)}

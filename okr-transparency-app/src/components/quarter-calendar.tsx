@@ -1,7 +1,7 @@
 "use client"
 import {useEffect,useState} from "react"
 import {useAppIdentity} from "./auth-provider"
-import {periodCaption} from "@lab/calendar.mjs"
+import {actionQuarterCaption} from "@/app/my/quarter"
 import type {AdminPeriodStatus} from "@/lib/admin/config"
 import type {Lang} from "@/lib/i18n"
 
@@ -42,8 +42,8 @@ export function HistoricalPicker({selected,lang,path,team}:{selected:string;lang
    if(!row)return
    const query=new URLSearchParams({period:row.id})
    if(en)query.set("lang","en")
-   if(team&&row.source!=="engineering")query.set("team",team)
-   if(path==="/search"&&row.source!=="engineering"){
+   if(team)query.set("team",team)
+   if(path==="/search"){
      const form=e.currentTarget.form
      const input=form?new FormData(form):new URLSearchParams(location.search)
      for(const k of ["q","team","confidence","type"]){
@@ -51,8 +51,8 @@ export function HistoricalPicker({selected,lang,path,team}:{selected:string;lang
        if(typeof value==="string"&&value)query.set(k,value)
      }
    }
-   location.assign((row.source==="engineering"?"/engineering":path)+"?"+query)
+   location.assign(path+"?"+query)
  }}>
- {calendar?calendar.periods.map(p=><option key={p.id} value={p.id}>{p.shortLabel} · {periodCaption(p,en)}</option>):<option value={selected}>{selected.toUpperCase().replace('-',' ')}</option>}
+ {calendar?calendar.periods.map(p=><option key={p.id} value={p.id}>{p.shortLabel} · {actionQuarterCaption(p,en)}</option>):<option value={selected}>{selected.toUpperCase().replace('-',' ')}</option>}
  </select>
 }
