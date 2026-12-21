@@ -93,7 +93,12 @@ export async function readPastProgress(periodId: string, teams: ArchiveTeam[]): 
     const [headings, translations] = await Promise.all([dictionary("history-english"), dictionary("history-translations")]);
     for (const team of data.teams) for (const item of team.items) {
       item.goalTranslation = translations[item.goal];
-      for (const e of item.entries) if (e?.target) e.targetTranslation = translations[e.target];
+      for (const e of item.entries) {
+        if (!e) continue;
+        if (e.target) e.targetTranslation = translations[e.target];
+        if (e.actual) e.actualTranslation = translations[e.actual];
+        if (e.analysis) e.analysisTranslation = translations[e.analysis];
+      }
     }
     const titles = data.teams.flatMap(team => [
       ...team.objectives.map(o => o.title),

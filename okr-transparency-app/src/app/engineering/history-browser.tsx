@@ -39,7 +39,7 @@ export function HistoryBrowser({ period, teams, selected, lang, past }: {
   const count = (team: ArchiveTeam) => team.objectives.reduce((n, o) => n + o.results.length, 0);
 
   return (
-    <div className="grid items-start gap-4 md:grid-cols-[260px_1fr]">
+    <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-[260px_1fr]">
       <aside className="rounded-xl border border-slate-200 bg-white p-3 md:sticky md:top-3 md:max-h-[calc(100vh-24px)] md:overflow-auto">
         <label className="mb-3 flex items-center gap-2 rounded-md border border-slate-200 px-3 py-2 text-sm text-slate-500 focus-within:border-blue-400">
           <Search size={16} />

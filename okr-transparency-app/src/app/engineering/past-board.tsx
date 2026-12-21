@@ -68,15 +68,20 @@ function RecordDetail({row, team, report, data, english, close}: Omit<Props,"vis
         {e && <>
           {e.change && <p className={h.caution}>{t("目标调整　","Target changed · ")}{title(e.change)}</p>}
           {e.review && e.review.zh !== review?.zh && <p className={h.caution}>{t(e.review.zh,e.review.en)}</p>}
-          {!english && e.note && <p>{e.note}</p>}
-          {e.actual && <p className={s.actual}>{t("实绩　","Actual · ")}{e.actual}</p>}
-          {english && e.analysis && <p>{e.analysis}</p>}
+          {e.actual && <div className={h.field}>
+            <b>{t("实绩","Actual")}</b>
+            <Wording original={e.actual} translation={e.actualTranslation} english={english}/>
+          </div>}
+          {!english && e.note && !e.analysisTranslation && <p>{e.note}</p>}
+          {e.analysis && <div className={h.field}>
+            <b>{t("偏差说明","Variance analysis")}</b>
+            <Wording original={e.analysis} translation={e.analysisTranslation} english={english}/>
+          </div>}
 
           {e.target && <details className={h.original}>
             <summary>{t("当月验收标准","Monthly criteria")}</summary>
             <Wording original={e.target} translation={e.targetTranslation} english={english}/>
           </details>}
-          {!english && e.analysis && <details className={h.original}><summary>偏差说明原文</summary><p>{e.analysis}</p></details>}
         </>}
       </section>
     )) : <p className={h.meta}>{t("暂无月度记录","No monthly records available")}</p>}
