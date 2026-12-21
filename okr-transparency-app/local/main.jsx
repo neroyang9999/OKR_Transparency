@@ -232,7 +232,7 @@ function App(){
     const info=current().calendar.periods.find(p=>p.id===id)
     if(!create&&info?.source!=='workspace'){
       if(!info)return
-      const path=info.source==='engineering'||page==='master'?'/engineering':routeMap[page]
+      const path=info.source==='engineering'&&page!=='my'?'/engineering':routeMap[page]
       const q=new URLSearchParams({period:id})
       if(english)q.set('lang','en')
       if(path==='/search'){if(search.q)q.set('q',search.q);if(search.kind&&search.kind!=='unset')q.set('type',search.kind);if(search.health&&search.health!=='unset')q.set('confidence',search.health)}

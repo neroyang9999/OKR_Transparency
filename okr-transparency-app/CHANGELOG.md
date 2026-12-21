@@ -4,6 +4,8 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
+- Keep My Actions follow-ups and counts scoped to one quarter, simplify quarter labels to Planning, In progress and Archived, and remove the Engineering report shortcut.
+
 ## v0.11.1 - 2026-12-21
 
 - Open the latest visible Engineering plan by default, show full bilingual Q4 criteria, preserve verified IAP identities for authorized December updates, and remove the master document and account-menu report shortcuts.
