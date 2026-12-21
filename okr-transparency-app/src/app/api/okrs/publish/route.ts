@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { teamQuarterConfig } from "@/lib/team-quarters";
 import { appendAdminEvent, readAdminConfig, type AdminConfig } from "@/lib/admin/config";
 import { DraftConflictError, publishDraft } from "@/lib/okr/drafts";
 import { ownerScopeForMember, ownerScopeForTeam } from "@/lib/okr/owner-scope";
@@ -7,9 +8,10 @@ import { authorizePublish, getTeamEditPolicy, resolveRequestAccess, validateOkrE
 
 export async function POST(request: NextRequest) {
   try {
-    const config = await readAdminConfig();
-    const access = await resolveRequestAccess(request, config);
+    const storedConfig = await readAdminConfig();
+    const access = await resolveRequestAccess(request, storedConfig);
     if (!access) return NextResponse.json({ error: "Login required" }, { status: 401 });
+    const config = await teamQuarterConfig(storedConfig);
 
     const body = await request.json() as { team?: string; periodId?: string; ownerEmail?: string; updatedAt?: string; editorVersion?: number };
     if (body.editorVersion !== 2 || !body.updatedAt) return NextResponse.json({

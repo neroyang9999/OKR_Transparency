@@ -1,11 +1,11 @@
 "use client";
 
 import {useCalendar} from "@/components/quarter-calendar";
-import {periodCaption} from "@lab/calendar.mjs"
+import {actionQuarterCaption} from "../my/quarter";
 import Link from "next/link";
 import { useRef, useState, useLayoutEffect } from "react";
 import { CalendarDays, Check, ChevronDown } from "lucide-react";
-import { activePeriod, quarterLabel, quarterStatus } from "./model";
+import { quarterHref, quarterLabel, quarterStatus } from "./model";
 import { confirmLeave } from "./month-editor";
 import s from "./board.module.css";
 
@@ -31,8 +31,9 @@ export function QuarterPicker({ current, choices, english, revision, onSwitch, c
   },[open])
   const trigger = useRef<HTMLButtonElement>(null);
   const {calendar}=useCalendar(open&&!onSwitch)
-  if(calendar&&!onSwitch)choices=[...calendar.periods.filter(p=>p.source==="workspace").map(p=>({id:p.id,stage:p.status,href:"/engineering?period="+p.id+(english?"&lang=en":"")})),...choices.filter(p=>!p.stage)]
-  const integrated=choices.some(choice=>choice.stage)
+  if(calendar&&!onSwitch)choices=[...calendar.periods.filter(p=>p.source==="workspace").map(p=>({
+    id:p.id,stage:p.status,caption:actionQuarterCaption(p,english),href:quarterHref(p.id,english)
+  })),...choices.filter(p=>!p.stage)]
   const label = english ? "Select quarter" : "选择季度";
   return (
     <div className={s.picker} data-compact={compact||undefined}
@@ -48,7 +49,7 @@ export function QuarterPicker({ current, choices, english, revision, onSwitch, c
         <CalendarDays size={16} />{quarterLabel(current)}<ChevronDown size={14} />
       </button>
       {open && <nav ref={menu} className={s.quarters} aria-label={label}>
-        {choices.map(({ id, href, stage, caption }) => (
+        {choices.map(({ id, href, caption }) => (
           <Link key={id} href={href} prefetch={false} aria-current={id === current ? "page" : undefined}
             onNavigate={event => {
               if(onSwitch){
@@ -62,7 +63,7 @@ export function QuarterPicker({ current, choices, english, revision, onSwitch, c
               setOpen(false);
             }}>
             <span>{quarterLabel(id)}</span>
-            <small>{caption ?? (stage ? periodCaption({status:stage,source:"workspace"},english) : integrated&&id===activePeriod ? (english?"Report":"工程月报") : quarterStatus(id,english,revision))}</small>
+            <small>{caption ?? quarterStatus(id,english,revision)}</small>
             {id === current && <Check size={15} />}
           </Link>
         ))}

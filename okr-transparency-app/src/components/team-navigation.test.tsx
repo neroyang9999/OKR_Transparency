@@ -19,7 +19,8 @@ vi.mock("next/navigation", () => ({
   usePathname: () => route.path, useSearchParams: () => route.params
 }));
 vi.mock("next-auth/react", () => ({ useSession: () => ({}) }));
-const useAppIdentity = vi.hoisted(() => vi.fn(() => ({ preview: true, engineering: false, mode: "iap", email: "test@example.org" })));
+const useAppIdentity = vi.hoisted(() => vi.fn((): {preview: boolean; engineering: boolean; mode: string; email: string; localWorkspace?: boolean} =>
+  ({ preview: true, engineering: false, mode: "iap", email: "test@example.org" })));
 vi.mock("@/components/auth-provider", () => ({ useAppIdentity }));
 vi.mock("@/lib/app-version", () => ({ APP_VERSION: "test" }));
 vi.mock("@/app/engineering/model", () => import("../app/engineering/model"));
@@ -69,6 +70,7 @@ function visit(path: string, query: string) {
 describe("team navigation", () => {
   afterEach(() => {
     links.clear();
+    useAppIdentity.mockReset();
     vi.unstubAllGlobals();
   });
 
@@ -107,11 +109,15 @@ describe("team navigation", () => {
     for (const path of ["/", "/map", "/search"]) expect(html).toContain(`href="${path}?period=2026-q3&amp;lang=en"`);
   });
 
-  it("labels a different team period instead of reusing the master quarter", () => {
-    visit("/engineering", "period=2026-q4");
-    const html = renderToStaticMarkup(<AppShell active="engineering" teamScope={{period:"2026-q3"}}>Test</AppShell>);
-    expect(html).toContain('href="/?period=2026-q3"');
-    expect(html).toContain("团队 OKR · 2026 Q3");
+  it.each(["/engineering", "/my", "/", "/map"])("keeps the selected quarter across all four links from %s", path => {
+    visit(path, "period=2026-q4&lang=en&mode=edit");
+    useAppIdentity.mockReturnValue({ ...useAppIdentity(), localWorkspace: true });
+    const html = renderToStaticMarkup(<AppShell active="overview" teamScope={{period:"2026-q4"}}>Test</AppShell>);
+    const nav = html.split("<nav")[1].split("</nav>")[0];
+    for (const target of ["/engineering", "/my", "/", "/map"]) {
+      expect(nav).toContain(`href="${target}?period=2026-q4&amp;lang=en"`);
+    }
+    expect(nav).not.toMatch(/2026 Q|mode=edit|2026-q3/);
   });
 
   it("keeps the default team link free of Master, preview and editor parameters", () => {

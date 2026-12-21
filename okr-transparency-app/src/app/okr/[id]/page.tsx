@@ -9,7 +9,7 @@ import { previewEnabled } from "@/lib/engineering/preview";
 import { LoginPanel } from "@/components/login-panel";
 import { ConfidenceBadge, Score, TypeBadge } from "@/components/okr-status";
 import { Badge } from "@/components/ui/badge";
-import { getPageAccess } from "@/lib/admin/page-access";
+import { getTeamPageAccess } from "@/lib/team-quarters";
 import { loadPersonNames } from "@/lib/admin/person-names";
 import { hrefWithLang, normalizeLang, t, translateText, type Lang } from "@/lib/i18n";
 import { getPopulatedOkrDetailFields } from "@/lib/okr/detail-fields";
@@ -28,7 +28,7 @@ export default async function OkrDetailPage({
 }) {
   const [{ id }, query] = await Promise.all([params, searchParams]);
   if(query.period && await opensWorkspace(query)) redirect("/?"+new URLSearchParams({period:query.period,detail:id,...(query.lang?{lang:query.lang}:{})}))
-  const pageAccess = await getPageAccess(query.period);
+  const pageAccess = await getTeamPageAccess(query.period);
   const lang = normalizeLang(query.lang);
   if (!pageAccess.access) {
     return (

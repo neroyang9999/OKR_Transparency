@@ -1,8 +1,11 @@
 import Workspace from "@lab/Workspace";
 import {opensWorkspace} from "@/lib/quarter-workspace";
+import { ActionQuarterPicker } from "./my/quarter-picker";
 import Link from "next/link";
 import {
   ChevronDown,
+  FileText,
+  Plus,
   CalendarDays,
   CircleDot,
   Link2
@@ -25,13 +28,13 @@ import styles from "./objectives.module.css";
 import { OkrEditBoard } from "@/components/okr-edit-board";
 import { type AdminConfig, type AdminTeam } from "@/lib/admin/config";
 import { loadPersonNames } from "@/lib/admin/person-names";
-import { getPageAccess } from "@/lib/admin/page-access";
+import { getTeamPageAccess } from "@/lib/team-quarters";
 import { getTeamEditPolicy } from "@/lib/admin/permissions";
 import type { OkrRecord } from "@/lib/okr/types";
 import { getOkrQualityStats } from "@/lib/okr/graph-validation";
 import { filterDraftByOwner, reconcileDraftProgress } from "@/lib/okr/edit-types";
 import { getAlignmentOptions } from "@/lib/okr/alignment-candidates";
-import { readDraft, readPeriodSnapshot, recordRevision } from "@/lib/okr/drafts";
+import { readDraft, readPeriodSnapshot, readStoredDraft, recordRevision } from "@/lib/okr/drafts";
 import { memberLinks } from "@/lib/okr/member-links";
 import { MemberName } from "@/components/member-name";
 import { memberScopedRecords, ownerScopeForTeam, ownerScopeForUser, teamScopedRecords } from "@/lib/okr/owner-scope";
@@ -48,10 +51,10 @@ export default async function HomePage({
 }) {
   const query = await searchParams;
   await openLatestPlan(query);
-  if (await opensWorkspace(query,true)) return <Workspace/>;
+  if (await opensWorkspace(query)) return <Workspace/>;
   const { team, period, lang: rawLang, mode, member, detail, master, refTeam } = query;
-  const pageAccess = await getPageAccess(period);
-  const { adminConfig, sessionUser, access } = pageAccess;
+  const pageAccess = await getTeamPageAccess(period);
+  const { adminConfig, sessionUser, access, quarters } = pageAccess;
   const lang = normalizeLang(rawLang ?? adminConfig.settings.defaultLanguage);
   const selectedTeam = normalizeTeam(team, adminConfig);
   const periods = periodsForViewer(adminConfig, access?.role);
@@ -135,6 +138,13 @@ export default async function HomePage({
 
   const rootIds = new Set(rootObjectives.map(record => record.okr_id));
   const krCount = selectedRecords.filter(record => record.kr && record.parent_id && rootIds.has(record.parent_id)).length;
+  const editHref = adminConfig.settings.showEditLinks && canEdit && okrEditable
+    ? hrefWithLang(buildOverviewHref({team: selectedTeam, period: selectedPeriod, member: selectedMember?.email, mode: "edit"}), lang)
+    : undefined;
+  const emptyDraft = !rootObjectives.length && !draft && editHref
+    ? await readStoredDraft(selectedTeam, selectedPeriod, adminConfig) : null;
+  const hasDraft = !!emptyDraft && filterDraftByOwner(emptyDraft, selectedOwnerAliases, selectedOwner, selectedOwnerScope)
+    .objectives.some(objective => objective.status === "draft");
   const heading = (
     <>
       <div className={styles.identity}>
@@ -143,7 +153,7 @@ export default async function HomePage({
           <h1 title={title}>{title}</h1>
           <div className={styles.meta}>
             {selectedMember && <span>{selectedTeam} · </span>}
-            {selectedPeriodInfo?.shortLabel ?? selectedPeriod} · {rootObjectives.length} {english ? "objectives" : "个目标"} · {krCount} {english ? "KRs" : "条 KR"}
+            {(!quarters || selectedMember) && <>{selectedPeriodInfo?.shortLabel ?? selectedPeriod} · </>}{rootObjectives.length} {english ? "objectives" : "个目标"} · {krCount} {english ? "KRs" : "条 KR"}
             {previewEnabled() && !mode && !selectedMember && !detail && (
               <TeamReference team={selectedTeam} lang={lang} master={master} requested={refTeam}
                 returnHref={hrefWithLang(buildOverviewHref({team:selectedTeam, period:selectedPeriod}), lang)}/>
@@ -151,6 +161,7 @@ export default async function HomePage({
           </div>
         </div>
       </div>
+      {quarters && !selectedMember ? <ActionQuarterPicker path="/" selected={selectedPeriod} periods={quarters} team={selectedTeam} lang={lang}/> : <>
       {periods.length <= 2 && (
         <div className={styles.periodTabs}>
           <PeriodSwitcher selectedPeriod={selectedPeriod} selectedTeam={selectedTeam} selectedMemberEmail={selectedMember?.email} lang={lang} periodsOverride={periods} />
@@ -159,8 +170,9 @@ export default async function HomePage({
       <div className={periods.length <= 2 ? styles.periodMenu : undefined}>
         <PeriodSwitcher compact selectedPeriod={selectedPeriod} selectedTeam={selectedTeam} selectedMemberEmail={selectedMember?.email} lang={lang} periodsOverride={periods} />
       </div>
-      {adminConfig.settings.showEditLinks && canEdit && okrEditable && (
-        <Link href={hrefWithLang(buildOverviewHref({team: selectedTeam, period: selectedPeriod, member: selectedMember?.email, mode: "edit"}), lang)}
+      </>}
+      {editHref && rootObjectives.length > 0 && (
+        <Link href={editHref}
           prefetch={false} className="inline-flex h-9 items-center rounded-md bg-blue-600 px-3 text-sm font-medium text-white hover:bg-blue-700">
           {t(lang, "editOkrs")}
         </Link>
@@ -198,7 +210,8 @@ export default async function HomePage({
           )}
 
           <ObjectiveList key={selectedPeriod + title} heading={heading} english={english} empty={!rootObjectives.length}>
-              {!rootObjectives.length && <EmptyTeam lang={lang} personal={!!selectedMember} />}
+              {!rootObjectives.length && <EmptyTeam lang={lang} personal={!!selectedMember} editHref={editHref}
+                archived={selectedPeriodInfo?.status === "locked"} hasDraft={hasDraft}/>}
               {rootObjectives.map((objective, index) => (
                 <ObjectiveBlock
                   key={objective.okr_id}
@@ -448,10 +461,23 @@ function buildAlignmentChain(objective: OkrRecord, records: OkrRecord[]) {
   return chain;
 }
 
-function EmptyTeam({ lang, personal }: { lang: Lang; personal: boolean }) {
+function EmptyTeam({ lang, personal, editHref, archived, hasDraft }: {
+  lang: Lang; personal: boolean; editHref?: string; archived: boolean; hasDraft: boolean;
+}) {
+  const en = lang === "en";
+  const kind = personal ? (en ? "personal" : "个人") : (en ? "team" : "团队");
+  const title = archived ? (en ? "No OKR history for this quarter" : "本季度暂无 OKR 历史记录")
+    : hasDraft ? (en ? "Draft saved, pending publication" : "草稿已保存，尚未发布")
+    : editHref ? (en ? `No ${kind} OKRs set for this quarter` : `本季度尚未制定${kind} OKR`)
+    : en ? `No ${kind} OKRs published for this quarter` : `本季度尚未发布${kind} OKR`;
   return (
-    <div className="rounded-lg border border-dashed border-border bg-white p-10 text-center text-sm text-muted-foreground">
-      {personal ? (lang === "zh" ? "该成员本季度尚未发布个人 OKR" : "No personal OKRs published for this quarter.") : t(lang, "noTeamData")}
+    <div className="flex flex-col items-center rounded-lg border border-border bg-white px-5 py-16 text-center shadow-subtle">
+      <span className="mb-4 rounded-full bg-blue-50 p-3 text-blue-600"><FileText size={24}/></span>
+      <h2 className="text-base font-semibold text-slate-800">{title}</h2>
+      {editHref && <Link href={editHref} prefetch={false} className="mt-5 inline-flex h-9 items-center gap-1.5 rounded-md bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700">
+        {!hasDraft && <Plus size={16}/>}
+        {hasDraft ? (en ? "Continue editing" : "继续编辑草稿") : en ? `Create ${kind} OKRs` : `开始制定${kind} OKR`}
+      </Link>}
     </div>
   );
 }

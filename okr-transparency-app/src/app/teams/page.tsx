@@ -10,7 +10,7 @@ import { AppShell } from "@/components/app-shell";
 import { LoginPanel } from "@/components/login-panel";
 import { ConfidenceBadge, Score, TypeBadge } from "@/components/okr-status";
 import { Badge } from "@/components/ui/badge";
-import { getPageAccess } from "@/lib/admin/page-access";
+import { getTeamPageAccess } from "@/lib/team-quarters";
 import { loadPersonNames } from "@/lib/admin/person-names";
 import { hrefWithLang, normalizeLang, t, translateText, type Lang } from "@/lib/i18n";
 import { readPeriodRecords, readPeriodSnapshot } from "@/lib/okr/drafts";
@@ -28,9 +28,9 @@ export default async function TeamsPage({
 }: {
   searchParams: Promise<{ team?: string; lang?: string; period?: string }>;
 }) {
-  if (await opensWorkspace(await searchParams as {period?:string},true)) return <Workspace/>;
+  if (await opensWorkspace(await searchParams)) return <Workspace/>;
   const { team, lang: rawLang, period } = await searchParams;
-  const pageAccess = await getPageAccess(period);
+  const pageAccess = await getTeamPageAccess(period);
   if (!pageAccess.access) {
     return (
       <AppShell active="teams" hideNavigation>

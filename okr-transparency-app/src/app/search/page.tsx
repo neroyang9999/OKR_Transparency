@@ -5,7 +5,7 @@ import {opensWorkspace} from "@/lib/quarter-workspace";
 import { AppShell } from "@/components/app-shell";
 import { LoginPanel } from "@/components/login-panel";
 import { OkrRecordCard } from "@/components/okr-record-card";
-import { getPageAccess } from "@/lib/admin/page-access";
+import { getTeamPageAccess } from "@/lib/team-quarters";
 import { loadPersonNames } from "@/lib/admin/person-names";
 import { readPeriodSnapshot } from "@/lib/okr/drafts";
 import { toOkrTreeResponse } from "@/lib/okr/store";
@@ -20,9 +20,9 @@ export default async function SearchPage({
 }: {
   searchParams: Promise<{ q?: string; team?: string; confidence?: string; type?: string; lang?: string; period?: string }>;
 }) {
-  if (await opensWorkspace(await searchParams as {period?:string},true)) return <Workspace/>;
+  if (await opensWorkspace(await searchParams)) return <Workspace/>;
   const params = await searchParams;
-  const pageAccess = await getPageAccess(params.period);
+  const pageAccess = await getTeamPageAccess(params.period);
   if (!pageAccess.access) {
     return (
       <AppShell active="search" hideNavigation>

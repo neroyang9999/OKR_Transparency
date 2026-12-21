@@ -1,16 +1,28 @@
 "use client";
 
 import { hrefWithLang, type Lang } from "@/lib/i18n";
-import { actionQuarterCaption, type ActionQuarter } from "./quarter";
+import { LockKeyhole } from "lucide-react";
+import { QuarterPicker } from "../engineering/quarter-picker";
+import board from "../engineering/board.module.css";
+import { actionQuarterCaption, actionQuarterStage, type ActionQuarter } from "./quarter";
+import s from "./actions.module.css";
 
-export function ActionQuarterPicker({ selected, periods, lang }: {
-  selected: string; periods: (ActionQuarter & { shortLabel: string })[]; lang: Lang;
+export function ActionQuarterPicker({ selected, periods, lang, switchQuarterAction, path = "/my", team }: {
+  selected: string; periods: ActionQuarter[]; lang: Lang; switchQuarterAction?: (id: string) => void;
+  path?: "/my" | "/" | "/map"; team?: string;
 }) {
   const english = lang === "en";
-  return <select className="h-9 max-w-full cursor-pointer rounded-md border border-border bg-white px-2 text-sm font-medium text-slate-700"
-    aria-label={english ? "Select quarter" : "选择季度"} value={selected}
-    onChange={event => location.assign(hrefWithLang("/my?period=" + encodeURIComponent(event.target.value), lang))}>
-    {!periods.some(p => p.id === selected) && <option value={selected}>{selected.toUpperCase().replace("-", " ")}</option>}
-    {periods.map(p => <option key={p.id} value={p.id}>{p.shortLabel} · {actionQuarterCaption(p, english)}</option>)}
-  </select>;
+  const current = periods.find(p => p.id === selected);
+  const stage = current && actionQuarterStage(current);
+  const href = (id: string) => hrefWithLang(path + "?" + new URLSearchParams({ period: id, ...(team ? { team } : {}) }), lang);
+  const choices = periods.map(p => ({ id: p.id, href: href(p.id), caption: actionQuarterCaption(p, english) }));
+  return <div className={`${board.hero} ${s.quarter}`}>
+    <QuarterPicker current={selected} choices={choices} english={english}
+      onSwitch={switchQuarterAction ?? (id => location.assign(href(id)))}/>
+    {current && <span className={stage === "archived" ? board.archived : board.phase}
+      data-revision={stage === "planning" ? false : undefined} data-stage={stage}>
+      {stage === "archived" && <LockKeyhole size={14}/>}
+      {actionQuarterCaption(current, english)}
+    </span>}
+  </div>;
 }

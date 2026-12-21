@@ -2,7 +2,7 @@ import { ActionQuarterPicker } from "./quarter-picker";
 import { actionQuarterStage } from "./quarter";
 import { HistoryPanel } from "./history-panel";
 import Workspace from "@lab/Workspace";
-import {getCalendar, opensWorkspace} from "@/lib/quarter-workspace";
+import {opensWorkspace} from "@/lib/quarter-workspace";
 import Link from "next/link";
 import { Fragment } from "react";
 import { ArrowDownUp, ArrowRight, ArrowUpRight, ChartNoAxesColumn, ChevronDown, GitBranch, PenLine } from "lucide-react";
@@ -19,7 +19,7 @@ import { Badge } from "@/components/ui/badge";
 import { loadPersonNames } from "@/lib/admin/person-names";
 import { buildActionCenter, teamPublications, type ActionCenterData, type ActionCenterKr, type AlignmentUpdate } from "@/lib/action-center";
 import { canPromptForMyKrs } from "@/lib/action-center-entry";
-import { getPageAccess } from "@/lib/admin/page-access";
+import { getTeamPageAccess } from "@/lib/team-quarters";
 import { getTeamEditPolicy } from "@/lib/admin/permissions";
 import { hrefWithLang, normalizeLang, translateText, type Lang } from "@/lib/i18n";
 import { readStoredDraft, readPeriodRecords } from "@/lib/okr/drafts";
@@ -46,7 +46,7 @@ export default async function MyActionsPage({
   searchParams: Promise<{ lang?: string; period?:string; view?: string; filter?: string; sort?: string }>;
 }) {
   if (await opensWorkspace(await searchParams)) return <Workspace/>;
-  const [query, pageAccess] = await Promise.all([searchParams, getPageAccess()]);
+  const [query, pageAccess] = await Promise.all([searchParams, getTeamPageAccess()]);
   const lang = normalizeLang(query.lang ?? pageAccess.adminConfig.settings.defaultLanguage);
   if (!pageAccess.access) {
     return (
@@ -64,11 +64,10 @@ export default async function MyActionsPage({
   const { adminConfig, access } = pageAccess;
   const viewerPeriods = sortNewestFirst(periodsForViewer(adminConfig, access.role));
   const selectedId = query.period || adminConfig.defaultPeriodId;
-  const choices = (await getCalendar())?.periods ?? viewerPeriods;
+  const choices = pageAccess.quarters ?? viewerPeriods;
   const quarter = choices.find(p => p.id === selectedId);
   const stage = quarter && actionQuarterStage(quarter);
   const archived = stage === "archived";
-  // Engineering-only quarters have no team actions. Never borrow the default quarter's records.
   const selectedPeriod = viewerPeriods.find(period => period.id === selectedId);
   const reviewTeams = selectedPeriod && !archived ? adminConfig.teams.filter((team) =>
     team.enabled && getTeamEditPolicy(adminConfig, team.name, access).canPublish
@@ -188,11 +187,11 @@ export default async function MyActionsPage({
         <header className={s.header}>
           <span className={s.avatar} aria-hidden>{teamInitials(name)}</span>
           <div className={s.profile}>
-            <h1>{english ? "My actions" : "我的行动"}</h1>
+            <div className={s.heading}>
+              <h1>{english ? "My actions" : "我的行动"}</h1>
+              <ActionQuarterPicker selected={selectedId} periods={choices} lang={lang}/>
+            </div>
             <p>{[name, ...access.teams].join(" · ")}</p>
-          </div>
-          <div className={s.links}>
-            <ActionQuarterPicker selected={selectedId} periods={choices} lang={lang}/>
           </div>
         </header>
         {current && !archived && <details className={s.more}>
@@ -236,7 +235,7 @@ export default async function MyActionsPage({
               <ArrowDownUp size={15}/>{recent ? copy.lastActivity : english ? "Priority" : "按优先级"}
             </Link>}
           </div>
-          {!showTeams && !active.count && <EmptyState text={owned ? copy.noOwnedKrs : active.id === "review" ? copy.noDrafts : copy.noTodo} />}
+          {!showTeams && !active.count && <EmptyState text={active.id === "review" ? copy.noDrafts : !ownedCount ? copy.noOwnedKrs : copy.noTodo} />}
           {current && renderTasks(current)}
         </section>}
       </div>
@@ -476,7 +475,7 @@ const copies = {
     noAlignment: "当前没有其他团队对齐到你的目标。",
     alignedTo: (target: string) => `对齐到你的「${target}」`,
     viewAlignment: "查看对齐关系",
-    noOwnedKrs: "开放周期中没有匹配到你负责的 KR。",
+    noOwnedKrs: "本季度暂无你负责的 KR。",
     lastActivity: "最近活动",
     neverUpdated: "尚未更新",
     riskLabel: "风险",
@@ -501,7 +500,7 @@ const copies = {
     noAlignment: "No other teams are currently aligned to your goals.",
     alignedTo: (target: string) => `Aligned to your “${target}”`,
     viewAlignment: "View alignment",
-    noOwnedKrs: "No owned KRs were found in open periods.",
+    noOwnedKrs: "You have no assigned KRs this quarter.",
     lastActivity: "Last activity",
     neverUpdated: "Never updated",
     riskLabel: "Risk",

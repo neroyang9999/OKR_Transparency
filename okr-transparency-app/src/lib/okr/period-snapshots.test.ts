@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readAdminConfig } from "../admin/config";
+import { authorizePublish, validateProgressPeriod } from "../admin/permissions";
+import { teamQuarterConfig } from "../team-quarters";
 import { writeAppLog } from "../app-log";
 import { documentIdFromParts } from "../storage/document-ids";
 import { commitFirestoreDocuments, readFirestoreDocument, readFirestoreDocumentWithMetadata, writeFirestoreDocument } from "../storage/firestore";
@@ -35,6 +37,11 @@ vi.mock("../storage/firestore", () => ({
     [...firestore.docs].filter(([path]) => path.startsWith(`${collection}/`)).slice(0, limit).map(([, doc]) => doc.value))
 }));
 vi.mock("../admin/config", () => ({ readAdminConfig: vi.fn() }));
+vi.mock("../quarter-workspace", () => ({ getCalendar: async () => ({ periods: [
+  { id: "2026-q3", source: "team", teamStatus: "active", hasBoard: true },
+  { id: "2026-q4", source: "engineering", shortLabel: "2026 Q4" },
+  { id: "2027-q1", source: "engineering", shortLabel: "2027 Q1" }
+] }) }));
 vi.mock("../app-log", () => ({ writeAppLog: vi.fn() }));
 vi.mock("./snapshot-versions", () => ({ writeSnapshotVersion: vi.fn(), readSnapshotVersion: vi.fn() }));
 vi.mock("./store", () => ({
@@ -129,6 +136,34 @@ beforeEach(() => {
   vi.mocked(writeOkrSnapshot).mockResolvedValue(undefined as never);
   vi.mocked(writeSnapshotVersion).mockResolvedValue({} as never);
   firestore.put(periodPath("2026-q3"), { periodId: "2026-q3", updatedAt: "2026-09-30T00:00:00.000Z", records: q3Records });
+});
+
+it("creates only the first saved team draft in a shared quarter and publishes into that quarter", async () => {
+  const stored = await readAdminConfig();
+  stored.periods = stored.periods.filter(p => p.id === "2026-q3");
+  const config = await teamQuarterConfig(stored);
+  const lead = { role: "team_leader" as const, teams: ["Software"], ownerAliases: ["Owner"],
+    email: "lead@example.org", displayName: "Owner", source: "iap" as const };
+  const scope = { objectiveScope: "team" as const, owner: "Owner", aliases: ["Owner"] };
+  const id = "2027-q1";
+  expect(authorizePublish(config, lead, "Software", id).ok).toBe(true);
+  expect(authorizePublish(config, lead, "Hardware", id).ok).toBe(false);
+  expect(authorizePublish(config, lead, "Software", "2026-q3").ok).toBe(false);
+  expect(validateProgressPeriod(config, id).ok).toBe(false);
+  expect(validateProgressPeriod(config, "2026-q4").ok).toBe(true);
+  const before = new Map(firestore.docs);
+  const draft = await readDraft("Software", id);
+  expect(draft.objectives).toEqual([]);
+  expect(firestore.docs).toEqual(before);
+  draft.objectives = recordsToDraft([record("O1", ""), record("KR1", "O1", "New result")], "Software", id).objectives;
+  const saved = await writeOwnerScopedDraft(draft, scope);
+  expect(firestore.docs.size).toBe(before.size + 1);
+  expect(await readStoredDraft("Hardware", id, config)).toBeNull();
+  expect(storedPeriod(id)).toBeUndefined();
+  expect((await publishDraft("Software", id, scope.owner, scope, "Owner", saved.updatedAt)).errors).toEqual([]);
+  expect(storedPeriod(id)?.records.map(row => row.okr_id)).toEqual(["O1", "KR1"]);
+  expect(firestore.docs.get(periodPath("2026-q3"))).toEqual(before.get(periodPath("2026-q3")));
+  expect(storedPeriod("2026-q4")).toBeUndefined();
 });
 
 it("reads pending drafts without reloading config or seeding every missing team from the same snapshot", async () => {

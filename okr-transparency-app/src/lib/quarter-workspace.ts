@@ -9,7 +9,7 @@ export const getCalendar=cache(async function getCalendar(){
   const {readCalendar}=await import("@lab/store.mjs")
   return readCalendar()
 })
-export async function opensWorkspace(q: RequestParams,teamRoute=false){
+export async function opensWorkspace(q: RequestParams){
   if(!workspaceEnabled()||q.master)return false
   // A saved legacy filter/sort link has no workspace identifier. Keep it in the old action center.
   if(q.period===undefined){
@@ -25,9 +25,5 @@ export async function opensWorkspace(q: RequestParams,teamRoute=false){
   }
   const row=calendar.periods.find(p=>p.id===q.period)
   if(!row)notFound()
-  if(teamRoute&&row.source==="engineering"){
-    const {redirect}=await import("next/navigation")
-    redirect("/engineering?period="+row.id+(q.lang==="en"?"&lang=en":""))
-  }
   return row.source==="workspace"
 }

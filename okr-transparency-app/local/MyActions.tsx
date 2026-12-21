@@ -93,11 +93,13 @@ export default function MyActions({ ctx }) {
   const header = <header className={s.header}>
       <span className={s.avatar} aria-hidden>{teamInitials(name)}</span>
       <div className={s.profile}>
-        <h1>{text("我的行动","My actions")}</h1>
+        <div className={s.heading}>
+          <h1>{text("我的行动","My actions")}</h1>
+          {ctx.periodControl}
+        </div>
         <p>{[name, ...(manager ? ["Engineering"] : leads.map(t => t.name))].join(" · ")}</p>
       </div>
       <div className={s.links}>
-        {ctx.periodControl}
         {!archived && (ctx.canPlan||tl)&&<button className="text-sm text-slate-600 hover:text-blue-700" onClick={()=>open('teamReview')}>{text('团队发布情况','Team publishing')}</button>}
         <ProgressPicker ctx={ctx} className="h-9 cursor-pointer rounded-md border border-slate-200 bg-white px-2 text-sm font-medium hover:text-blue-600"/>
         {!archived && <>

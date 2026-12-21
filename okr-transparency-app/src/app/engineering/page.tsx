@@ -18,8 +18,9 @@ import { normalizeLang } from "@/lib/i18n";
 import { EngineeringBoard } from "./board";
 import { Q4Board } from "./q4-board";
 import { HistoryBrowser } from "./history-browser";
-import { QuarterPicker } from "./quarter-picker";
-import { activePeriod, validMonth, period, quarterLabel, quarterStatus, type Group } from "./model";
+import { QuarterPicker, type QuarterChoice } from "./quarter-picker";
+import { actionQuarterCaption } from "../my/quarter";
+import { activePeriod, validMonth, period, quarterHref, quarterLabel, quarterStatus, type Group } from "./model";
 import s from "./board.module.css";
 
 type Props = {
@@ -35,7 +36,7 @@ export async function generateMetadata({searchParams}: Props) {
 export default async function EngineeringPage({ searchParams }: Props) {
   const q = await searchParams;
   await openLatestPlan(q);
-  if (await opensWorkspace(q,false)) return <Workspace/>;
+  if (await opensWorkspace(q)) return <Workspace/>;
   const production = engineeringLive();
   if (!previewEnabled() && !production) notFound();
   const {access, adminConfig} = await getPageAccess();
@@ -45,17 +46,35 @@ export default async function EngineeringPage({ searchParams }: Props) {
   const lang = normalizeLang(q.lang);
   const english = lang === "en";
   const selected = q.period || activePeriod;
-  const choices = quarterChoices(archive, english, selected === period || selected === activePeriod ? undefined : q.group ?? q.scope)
+  const boards = quarterChoices(archive, english, selected === period || selected === activePeriod ? undefined : q.group ?? q.scope)
     .filter(({ id }) => !production || access.role === "super_admin" ||
       !adminConfig.periods.some(p => p.id === id && p.status === "planned"));
-  const calendar=await getCalendar()
-  if(calendar)choices.unshift(...calendar.periods.filter(p=>p.source==="workspace").map(p=>({
-    id:p.id,stage:p.status,href:"/engineering?period="+p.id+(english?"&lang=en":"")
-  })))
+  const calendar = await getCalendar();
+  const teamPeriods = periodsForViewer(adminConfig, access.role);
+  const choices: QuarterChoice[] = calendar ? calendar.periods
+    .filter(row => row.source !== "team" || teamPeriods.some(p => p.id === row.id))
+    .map(row => ({
+      id: row.id, href: boards.find(board => board.id === row.id)?.href ?? quarterHref(row.id, english),
+      stage: row.source === "workspace" ? row.status : undefined, caption: actionQuarterCaption(row, english)
+    })) : boards;
   if (!choices.some(option => option.id === selected)) notFound();
   // The master may cover quarters that do not exist in Team OKRs.
-  const sharedPeriod = periodsForViewer(adminConfig, access.role).some(p => p.id === selected);
-  const teamScope = { period: sharedPeriod ? selected : calendar?.defaultId || adminConfig.defaultPeriodId };
+  const sharedPeriod = teamPeriods.some(p => p.id === selected);
+  const teamScope = { period: selected };
+  if (sharedPeriod && !boards.some(board => board.id === selected)) {
+    return <AppShell active="engineering" teamScope={teamScope}>
+      <div className={s.board}>
+        <div className={s.hero}>
+          <h1>{english ? "Engineering OKRs" : "工程总表"}</h1>
+          <QuarterPicker current={selected} choices={choices} english={english}/>
+          <span className={s.subtitle}>{choices.find(choice => choice.id === selected)?.caption}</span>
+        </div>
+        <div className="rounded-lg border border-border bg-white px-5 py-16 text-center text-sm text-muted-foreground">
+          {english ? "No Engineering OKRs for this quarter." : "本季度暂无工程总表。"}
+        </div>
+      </div>
+    </AppShell>;
+  }
   function linkedGroups(groups: Group[]) {
     if (!sharedPeriod) return groups;
     const memberHref = memberLinks(adminConfig, selected, lang);

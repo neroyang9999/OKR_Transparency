@@ -9,7 +9,7 @@ import { signIn, signOut, useSession } from "next-auth/react";
 import { BarChart3, BriefcaseBusiness, GitBranch, Search, Table2, UserRound, Users } from "lucide-react";
 import { useAppIdentity } from "@/components/auth-provider";
 import { APP_VERSION } from "@/lib/app-version";
-import { activePeriod, quarterLabel } from "@/app/engineering/model";
+import { quarterHref } from "@/app/engineering/model";
 import { guardNavigation } from "@/app/engineering/month-editor";
 import { hrefWithLang, normalizeLang, t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -40,10 +40,10 @@ export function AppShell({
   const onBoard = pathname === "/engineering";
   const boardPeriod = preview && (teamScope?.period ?? searchParams.get("period")) === "2027-q1";
   const inTeamView = pathname === "/" || pathname === "/teams";
-  const teamPeriodHint = onBoard && teamScope && teamScope.period !== (searchParams.get("period") || activePeriod)
-    ? " · " + quarterLabel(teamScope.period) : "";
   const activeNav = inTeamView || active === "teams" ? "overview" : active;
-  const home = hrefWithLang(engineering ? "/engineering" : "/", lang);
+  const selectedQuarter = ctx?.period ?? teamScope?.period;
+  const sharedQuarter = (identity.localWorkspace || ctx) && selectedQuarter;
+  const home = engineering && sharedQuarter ? quarterHref(sharedQuarter, !zh) : hrefWithLang(engineering ? "/engineering" : "/", lang);
   const accountLabel = ctx?.actor || (preview ? (zh ? "本地预览" : "Local preview") : currentEmail || (zh ? "账户" : "Account"));
 
   // Only the standalone master has a separate scope. Q1 drill-downs are team pages.
@@ -60,8 +60,8 @@ export function AppShell({
   const searchHref = scopedHref("/search");
   const navItems = [
     { href: home, id: "engineering", label: zh ? "工程总表" : "Engineering", icon: Table2 },
-    { href: ctx ? scopedHref("/my") : hrefWithLang((identity.localWorkspace)?"/my?period="+(teamScope?.period||searchParams.get("period")||calendar?.periods.find(p=>p.source==="team"&&p.teamStatus==="active")?.id||""):"/my", lang), id: "myActions", label: t(lang, "myActions")+(identity.localWorkspace&&onBoard?teamPeriodHint:""), icon: BriefcaseBusiness },
-    { href: scopedHref("/"), id: "overview", label: t(lang, "teamOkrs") + teamPeriodHint, icon: Users },
+    { href: ctx ? scopedHref("/my") : hrefWithLang(sharedQuarter ? "/my?period=" + encodeURIComponent(sharedQuarter) : "/my", lang), id: "myActions", label: t(lang, "myActions"), icon: BriefcaseBusiness },
+    { href: scopedHref("/"), id: "overview", label: t(lang, "teamOkrs"), icon: Users },
     { href: scopedHref("/map"), id: "okrMap", label: t(lang, "okrMap"), icon: GitBranch }
   ].filter(item => engineering || item.id !== "engineering");
 

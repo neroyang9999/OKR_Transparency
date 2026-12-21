@@ -4,6 +4,7 @@ import {bindAccounts,initialRoster} from "../../local/accounts.mjs"
 import {POST as post} from "../app/api/workspace/route"
 import {GET as periods,POST as phase} from "../app/api/periods/route"
 import {opensWorkspace} from "./quarter-workspace"
+import {teamQuarterConfig} from "./team-quarters"
 
 const mock=vi.hoisted(()=>({
  user:"",docs:new Map<string,{value:Record<string,unknown>,updateTime:string}>(),revision:0,
@@ -19,7 +20,7 @@ vi.mock("./admin/permissions",()=>({getCurrentSessionUser:async()=>mock.user?{em
 vi.mock("./engineering/preview",()=>({snapshotDir:()=>"/test-quarters"}))
 vi.mock("node:fs",async importOriginal=>({...await importOriginal<typeof import('node:fs')>(),readFileSync:(name:string)=>{
  if(!name.endsWith("history.json"))throw Error("Unexpected fixture read")
- return '[{"period":"2026-q4"}]'
+ return '[{"period":"2026-q4"},{"period":"2026-q3"}]'
 }}))
 vi.mock("./storage/firestore",()=>({
  FirestorePreconditionError:class extends Error{},
@@ -49,6 +50,10 @@ describe("Quarter API with production identity and isolated storage",()=>{
    expect(await opensWorkspace({})).toBe(false)
    expect(await opensWorkspace({period:"2026-q3"})).toBe(false)
    expect(await opensWorkspace({period:"2026-q4"})).toBe(false)
+   const effective=await teamQuarterConfig(mock.cfg as never)
+   expect(effective.periods.map(p=>[p.id,p.status])).toEqual([["2027-q1","setting"],["2026-q4","active"],["2026-q3","locked"]])
+   expect(mock.cfg.periods[0].status).toBe("active")
+   expect(mock.cfg.periods).toHaveLength(1)
    expect((await periods(request({}))).status).toBe(200)
    expect(mock.docs.size).toBe(0)
    const create={id:"2027-q2",period:"2027-q1"}
