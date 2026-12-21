@@ -4,6 +4,8 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
+## v0.11.1 - 2026-12-21
+
 - Open the latest visible Engineering plan by default, show full bilingual Q4 criteria, preserve verified IAP identities for authorized December updates, and remove the master document and account-menu report shortcuts.
 
 ## v0.11.0 - 2026-12-20
