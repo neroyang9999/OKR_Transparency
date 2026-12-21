@@ -34,7 +34,17 @@ for (const quarter of archive) for (const team of quarter.teams) for (const obje
   }
 }
 for (const quarter of Object.values(progress)) for (const team of quarter.teams) for (const item of team.items) {
-  for (const text of [item.goal, ...item.entries.map(entry => entry?.target)]) if (text) wording.add(text);
+  if (item.goal) wording.add(item.goal);
+  for (const entry of item.entries) {
+    if (!entry) continue;
+    if (entry.target) wording.add(entry.target);
+    for (const record of [entry, entry.conflict]) {
+      if (record?.actual) wording.add(record.actual);
+      if (!record?.analysis) continue;
+      assert(translations[record.analysis]?.trim(), "Missing historical variance translation");
+      wording.add(record.analysis);
+    }
+  }
 }
 for (const text of Object.values(actuals)) wording.add(text);
 const english = load("engineering-en");

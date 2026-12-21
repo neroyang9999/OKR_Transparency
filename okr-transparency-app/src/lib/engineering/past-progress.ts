@@ -4,7 +4,9 @@ export type ReportEntry = {
   target: string;
   targetTranslation?: string;
   actual: string;
+  actualTranslation?: string;
   analysis: string;
+  analysisTranslation?: string;
   score: number | null;
   raw?: string;
   reportedScore?: number;
