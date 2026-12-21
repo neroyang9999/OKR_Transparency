@@ -5,6 +5,7 @@ All notable product changes are recorded here. This project follows Semantic Ver
 ## Unreleased
 
 - Keep My Actions follow-ups and counts scoped to one quarter, simplify quarter labels to Planning, In progress and Archived, and remove the Engineering report shortcut.
+- Show archived My Actions quarters as read-only KR history without follow-up, draft or publishing tasks.
 
 ## v0.11.2 - 2026-12-21
 

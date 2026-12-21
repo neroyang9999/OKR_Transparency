@@ -1,6 +1,8 @@
 import { ActionQuarterPicker } from "./quarter-picker";
+import { actionQuarterStage } from "./quarter";
+import { HistoryPanel } from "./history-panel";
 import Workspace from "@lab/Workspace";
-import {opensWorkspace} from "@/lib/quarter-workspace";
+import {getCalendar, opensWorkspace} from "@/lib/quarter-workspace";
 import Link from "next/link";
 import { Fragment } from "react";
 import { ArrowDownUp, ArrowRight, ArrowUpRight, ChartNoAxesColumn, ChevronDown, GitBranch, PenLine } from "lucide-react";
@@ -62,9 +64,13 @@ export default async function MyActionsPage({
   const { adminConfig, access } = pageAccess;
   const viewerPeriods = sortNewestFirst(periodsForViewer(adminConfig, access.role));
   const selectedId = query.period || adminConfig.defaultPeriodId;
+  const choices = (await getCalendar())?.periods ?? viewerPeriods;
+  const quarter = choices.find(p => p.id === selectedId);
+  const stage = quarter && actionQuarterStage(quarter);
+  const archived = stage === "archived";
   // Engineering-only quarters have no team actions. Never borrow the default quarter's records.
   const selectedPeriod = viewerPeriods.find(period => period.id === selectedId);
-  const reviewTeams = selectedPeriod ? adminConfig.teams.filter((team) =>
+  const reviewTeams = selectedPeriod && !archived ? adminConfig.teams.filter((team) =>
     team.enabled && getTeamEditPolicy(adminConfig, team.name, access).canPublish
   ) : [];
   const showTeams = reviewTeams.length > 0 && query.filter === "teams";
@@ -92,7 +98,7 @@ export default async function MyActionsPage({
       progressNotes,
       drafts,
       okrOpen,
-      progressOpen: allowsProgressUpdates(period.status)
+      progressOpen: stage === "active" && allowsProgressUpdates(period.status)
     });
     const attentionIds = new Set(data.attentionKrs.map((item) => item.record.okr_id));
     const updateDueIds = new Set(data.updateDueKrs.map((item) => item.record.okr_id));
@@ -109,7 +115,7 @@ export default async function MyActionsPage({
   };
 
   const copy = copies[lang];
-  const current = selectedPeriod ? await loadQuarter(selectedPeriod) : null;
+  const current = selectedPeriod ? await loadQuarter(archived ? { ...selectedPeriod, status: "locked" } : selectedPeriod) : null;
   const followUpCount = current?.priorityKrs.length ?? 0;
   const ownedCount = current?.data.ownedKrs.length ?? 0;
   const reviewCount = current?.data.pendingReviews.length ?? 0;
@@ -126,7 +132,7 @@ export default async function MyActionsPage({
     ...(reviewTeams.length ? [{ id: "teams", label: english ? "Team publishing" : "团队发布情况", count: null }] : [])
   ];
   const active = filters.find(filter => filter.id === query.filter) ?? filters[0];
-  const owned = active.id === "owned";
+  const owned = archived || active.id === "owned";
   const recent = query.sort === "recent";
   const viewHref = (filter: string, byDate: boolean) => {
     const params = new URLSearchParams({period:selectedId});
@@ -186,10 +192,10 @@ export default async function MyActionsPage({
             <p>{[name, ...access.teams].join(" · ")}</p>
           </div>
           <div className={s.links}>
-            <ActionQuarterPicker selected={selectedId} periods={viewerPeriods} lang={lang}/>
+            <ActionQuarterPicker selected={selectedId} periods={choices} lang={lang}/>
           </div>
         </header>
-        {current && <details className={s.more}>
+        {current && !archived && <details className={s.more}>
           <summary>{english ? "Overview & alignment" : "概览与对齐"}<ChevronDown size={15}/></summary>
           <aside className={s.sidebar}>
             <QuarterOverview period={current.period} items={current.data.ownedKrs} lang={lang}/>
@@ -212,7 +218,9 @@ export default async function MyActionsPage({
           </Link>}
         </details>}
 
-        <section className={s.panel} aria-label={english ? "Tasks" : "我的待办"}>
+        {archived ? <HistoryPanel english={english} count={ownedCount}>
+          {current && renderTasks(current)}
+        </HistoryPanel> : <section className={s.panel} aria-label={english ? "Tasks" : "我的待办"}>
           <div className={s.toolbar}>
             <nav className={s.filters} aria-label={english ? "Filter tasks" : "筛选待办"}>
               {filters.map(({id, label, count}) => (
@@ -230,7 +238,7 @@ export default async function MyActionsPage({
           </div>
           {!showTeams && !active.count && <EmptyState text={owned ? copy.noOwnedKrs : active.id === "review" ? copy.noDrafts : copy.noTodo} />}
           {current && renderTasks(current)}
-        </section>
+        </section>}
       </div>
     </AppShell>
   );
@@ -397,7 +405,7 @@ function KrActionRow({ item, accessEmail, period, lang, color, showContext, show
       <div>
         <h3>
           <Link href={href}>{translateText(record.kr, lang, record.localized?.kr)}</Link>
-          {status && <Badge tone={red ? "red" : decision ? "blue" : "yellow"}>{status}</Badge>}
+          {period.status !== "locked" && status && <Badge tone={red ? "red" : decision ? "blue" : "yellow"}>{status}</Badge>}
         </h3>
         <p>{record.team} {record.objective && <> / {translateText(record.objective, lang, record.localized?.objective)}</>}</p>
         {showContext && record.risks && <p className={s.reason}>{copy.riskLabel} · {translateText(record.risks, lang, record.localized?.risks)}</p>}
@@ -414,7 +422,7 @@ function KrActionRow({ item, accessEmail, period, lang, color, showContext, show
           {stale && !recent ? (english ? "No update in 7+ days" : "超过 7 天未更新") : lastActivity}
         </span>
       </div>
-      <Link className={s.action} data-urgent={red || !!record.decisions_needed} href={action?.href ?? href}>
+      <Link className={s.action} data-urgent={period.status !== "locked" && (red || !!record.decisions_needed)} href={action?.href ?? href}>
         {action?.label ?? (english ? "Details" : "查看详情")}
       </Link>
     </article>
