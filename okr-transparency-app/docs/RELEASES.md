@@ -6,6 +6,15 @@
 
 <!-- 每次追加一节，复制发布手册的记录模板 -->
 
+### 2026-12-21 22:49 · v0.11.3 · 已上线
+
+- neroyang9999 负责发布。包含 [#59](https://github.com/neroyang9999/OKR_Transparency/pull/59) 的上版台账、[#57](https://github.com/neroyang9999/OKR_Transparency/pull/57) 的行动中心归档只读、[#60](https://github.com/neroyang9999/OKR_Transparency/pull/60) 的四页季度统一及 [#61](https://github.com/neroyang9999/OKR_Transparency/pull/61) 的版本说明。团队无数据时显示空状态，首次保存时才创建草稿。
+- 上一版 v0.11.2，回切修订 `okr-transparency-app-v0112-pr58-4a17ea79`。存储结构兼容，旧版可能无法显示新增季度的团队记录。回切前须核对新增写入，回切不撤销数据。
+- 主线 `f92ab972ee9a5f2a51f53c461631924809036179`，远端标签 `v0.11.3`，[主线 CI](https://github.com/neroyang9999/OKR_Transparency/actions/runs/50824084299) 通过。构建 `a8b82d75-d219-4e21-b9cb-9c12abf4edc5`，镜像 `sha256:78e3a2b8fa3d5f451a132d0d35fb98d2e06148c3fc3d54b9f125169619f49101`。
+- L2。发布前完成并核验 Firestore 全库导出，PITR 未开启，无迁移、批量写入或恢复操作，无需恢复演练。8 个业务集合在基线、候选、切流前后文档计数和版本指纹一致。私有快照与上版相同。
+- 候选 `okr-transparency-app-v0113-pr57-pr60-f92ab972`，0% 流量时核对镜像、IAP、运行配置和只读基线。隔离环境 498 项测试通过，浏览器验证版本、四页跳转、草稿、空状态、历史只读及中英文页面。候选与正式域名均通过已登录 Chrome 和请求日志核验 12 个页面及管理、季度接口，未直接读取线上页头。受控证据编号 v0113-smoke。
+- 22:49 切入上述修订并确认 100% 流量，正式镜像摘要匹配。验收期间新修订未发现 HTTP 4xx、5xx 或错误日志，无回切。
+
 ### 2026-12-21 16:55 · v0.11.2 · 已上线
 
 - neroyang9999 负责发布。包含 [#56](https://github.com/neroyang9999/OKR_Transparency/pull/56) 的上版台账和 [#58](https://github.com/neroyang9999/OKR_Transparency/pull/58) 的历史总表更新。四个归档季度完整展示验收标准，列表保留摘要，详情分别展示实绩、完整偏差说明及原文。
