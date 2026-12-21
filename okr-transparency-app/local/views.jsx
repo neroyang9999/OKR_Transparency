@@ -91,7 +91,7 @@ function Detail({g}){
   const canManage=!g.personal&&(manager||canPlan&&g.master||leads(teams,actor,g.team)&&g.latestTeam===g.team&&g.latestLead===actor)
   const canEdit=g.personal?g.owner===actor:manager||canPlan&&g.home==='eng'||g.home===g.team&&leads(teams,actor,g.home)
   const claimTeam=canPlan?g.suggest:home?.id
-  const readonly=modal.back?.kind==='meeting'||ctxMeeting
+  const readonly=db.stage==='locked'||modal.back?.kind==='meeting'||ctxMeeting
   return <div className="stack">
     <div className="row"><span className="eyebrow">{g.personal?'个人 OKR':g.id.startsWith('K')?'关键结果':g.id} · {tname(teams,g.home)}{g.master&&g.home!=='eng'?' · 总表共用':''}</span><Status g={g}/></div>
     <div><h2>{g.title}</h2><p className="detail-criterion">{g.criterion}</p>

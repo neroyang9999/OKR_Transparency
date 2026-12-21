@@ -1,13 +1,14 @@
 import {workspaceEnabled,registeredAccount} from "./quarter-access"
 import {localRuntime} from "./local-runtime"
 import {notFound} from "next/navigation"
+import {cache} from "react"
 
 type RequestParams={period?: string;master?:string;filter?:string;sort?:string;view?:string;mode?:string;member?:string;lang?:string;team?:string}
-export async function getCalendar(){
+export const getCalendar=cache(async function getCalendar(){
   if(!workspaceEnabled()||(!localRuntime()&&!await registeredAccount()))return null
   const {readCalendar}=await import("@lab/store.mjs")
   return readCalendar()
-}
+})
 export async function opensWorkspace(q: RequestParams,teamRoute=false){
   if(!workspaceEnabled()||q.master)return false
   // A saved legacy filter/sort link has no workspace identifier. Keep it in the old action center.

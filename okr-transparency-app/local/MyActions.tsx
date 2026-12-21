@@ -2,6 +2,7 @@ import {current,draftKey} from './client'
 import React from "react";
 import { ArrowDownUp, ArrowRight, ArrowUpRight, ChartNoAxesColumn, ChevronDown, GitBranch } from "lucide-react";
 import s from "@/app/my/actions.module.css";
+import { HistoryPanel } from "@/app/my/history-panel";
 import { Badge } from "@/components/ui/badge";
 import { teamColor, teamInitials } from "@/lib/team-colors";
 import { byId, due, filed, needsTeam, planKey, required, scopeTeam, watch } from "./model.mjs";
@@ -10,6 +11,7 @@ import { ProgressPicker, progressSummary, ResultLine } from "./Progress";
 export default function MyActions({ ctx }) {
   const { actor, rows, teams, month, candidates, drafts, english, open, openGoal, go } = ctx;
   const manager=ctx.manager&&current().simulated;
+  const archived = ctx.db.stage === "locked";
   const tab=ctx.filter.actionTab, setTab=actionTab=>ctx.setFilter({actionTab});
   const recent=!!ctx.filter.recent, setRecent=recent=>ctx.setFilter({recent});
   const text = (zh: string, en: string) => english ? en : zh;
@@ -17,7 +19,7 @@ export default function MyActions({ ctx }) {
   const monthName = ctx.monthLabel;
   const monthLabel = monthName(month);
   const mine = manager ? rows : [...rows.filter(g => g.owner===actor||g.editors.includes(actor)), ...ctx.personalRows];
-  const waiting = teams.flatMap(team=>{
+  const waiting = archived ? [] : teams.flatMap(team=>{
     const list:{key:string;team:typeof team;personal:boolean;month:number}[]=[]
     for(const personal of [false,true]){
       if(personal ? manager : !ctx.canPlan&&team.lead!==actor)continue
@@ -63,7 +65,7 @@ export default function MyActions({ ctx }) {
     { id:"owned", label:manager ? text("全部 KR","All KRs") : text("我的 KR","My KRs"), items:mine }
   ];
   const recommended = tl && !overview && !mineToFill.length ? (members.some(watch) ? "members" : claims.length ? "claim" : ownIssues.length ? "issues" : members.length ? "members" : "followup") : "followup";
-  const active = filters.find(f => f.id === (tab || recommended)) || filters[0];
+  const active = filters.find(f => f.id === (archived ? "owned" : tab || recommended)) || filters[0];
   const claim = active.id === "claim";
   const briefing = (manager || planner) && active.id === "followup";
   const personal = tl && !planner && active.id === "followup";
@@ -88,8 +90,7 @@ export default function MyActions({ ctx }) {
   const filled = expected.filter(filed).length;
   const coverage = expected.length ? Math.round(100*filled/expected.length) : 0;
 
-  return <div className={s.desk}>
-    <header className={s.header}>
+  const header = <header className={s.header}>
       <span className={s.avatar} aria-hidden>{teamInitials(name)}</span>
       <div className={s.profile}>
         <h1>{text("我的行动","My actions")}</h1>
@@ -97,8 +98,9 @@ export default function MyActions({ ctx }) {
       </div>
       <div className={s.links}>
         {ctx.periodControl}
-        {(ctx.canPlan||tl)&&<button className="text-sm text-slate-600 hover:text-blue-700" onClick={()=>open('teamReview')}>{text('团队发布情况','Team publishing')}</button>}
+        {!archived && (ctx.canPlan||tl)&&<button className="text-sm text-slate-600 hover:text-blue-700" onClick={()=>open('teamReview')}>{text('团队发布情况','Team publishing')}</button>}
         <ProgressPicker ctx={ctx} className="h-9 cursor-pointer rounded-md border border-slate-200 bg-white px-2 text-sm font-medium hover:text-blue-600"/>
+        {!archived && <>
         {!manager && ctx.editable && ctx.memberUnits.length>0 && <button className="inline-flex h-9 items-center rounded-md bg-blue-600 px-3 text-sm font-medium text-white hover:bg-blue-700"
           onClick={()=>open("personal")}>{text("新增个人 OKR","New personal OKR")}</button>}
         <a href="#master" onClick={e => { e.preventDefault(); go("master"); }}>{text("工程总表","Engineering OKRs")}<ArrowUpRight size={15}/></a>
@@ -108,8 +110,17 @@ export default function MyActions({ ctx }) {
           {text("从总表承接 · 公共池","From master · Available")} {publicCount}<ArrowUpRight size={15}/></a>
           : teamFollowup ? <a href="#team" onClick={e => {e.preventDefault();go("team",{team:leads[0].id});}}>{text("团队进展","Team progress")}<ArrowUpRight size={15}/></a>
           : ctx.reportable&&expected.some(g=>!g.accepted&&(!personal || g.owner===actor)) && <a href="#batch" onClick={e => { e.preventDefault(); open("batch","",{ownOnly:personal}); }}>{text("批量更新","Batch update")}<ArrowUpRight size={15}/></a>}
+        </>}
       </div>
-    </header>
+    </header>;
+
+  if (archived) return <div className={s.desk}>
+    {header}
+    <HistoryPanel english={english} count={mine.length}>{mine.map(renderTask)}</HistoryPanel>
+  </div>;
+
+  return <div className={s.desk}>
+    {header}
     <details className={s.more}>
       <summary>{text("概览与对齐","Overview & alignment")}<ChevronDown size={15}/></summary>
       <aside className={s.sidebar}>
@@ -253,8 +264,8 @@ export default function MyActions({ ctx }) {
             </div>
             {!teamFollowup && <span>{g.owner||text("待团队承接","Unassigned")}</span>}
           </div>
-          <button className={s.action} data-urgent={watch(g)} aria-expanded={!detail&&!claim?editing:undefined} onClick={()=>detail?openGoal(g.id):claim?open("claim",g.id,{unit:g.unit,draft:g.draft?.id}):ctx.editRow(g.id)}>
-            {detail ? (g.issues.length?text("处理事项","View issues"):text("查看详情","View details")) : claim ? (g.draft?text("核对草案","Check draft"):text("承接","Accept")) : editing?text("收起","Collapse"):drafts[g.id]?text("续填","Resume"):g.review?text("复核","Review"):g.report?text("修正","Edit"):text("填写","Update")}
+          <button className={s.action} data-urgent={!archived && watch(g)} aria-expanded={!detail&&!claim?editing:undefined} onClick={()=>detail?openGoal(g.id):claim?open("claim",g.id,{unit:g.unit,draft:g.draft?.id}):ctx.editRow(g.id)}>
+            {detail ? (!archived && g.issues.length?text("处理事项","View issues"):text("查看详情","View details")) : claim ? (g.draft?text("核对草案","Check draft"):text("承接","Accept")) : editing?text("收起","Collapse"):drafts[g.id]?text("续填","Resume"):g.review?text("复核","Review"):g.report?text("修正","Edit"):text("填写","Update")}
           </button>
         </article>{editing && ctx.progressRow(g.id)}</React.Fragment>;
   }
