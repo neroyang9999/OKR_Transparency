@@ -4,6 +4,8 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
+## v0.11.3 - 2026-12-21
+
 - Keep the selected quarter across Engineering, My Actions, Team OKRs and Alignment. Show empty quarters without copying data, and let authorized editors start or resume a draft.
 - Use the Engineering quarter menu beside the My Actions title and display its phase separately.
 - Keep My Actions follow-ups and counts scoped to one quarter, simplify quarter labels to Planning, In progress and Archived, and remove the Engineering report shortcut.
