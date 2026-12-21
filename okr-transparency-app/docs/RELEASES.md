@@ -6,6 +6,15 @@
 
 <!-- 每次追加一节，复制发布手册的记录模板 -->
 
+### 2026-12-21 16:55 · v0.11.2 · 已上线
+
+- neroyang9999 负责发布。包含 [#56](https://github.com/neroyang9999/OKR_Transparency/pull/56) 的上版台账和 [#58](https://github.com/neroyang9999/OKR_Transparency/pull/58) 的历史总表更新。四个归档季度完整展示验收标准，列表保留摘要，详情分别展示实绩、完整偏差说明及原文。
+- 上一版 v0.11.1，回切修订 `okr-transparency-app-v0111-pr55-7a321e3b`。旧版可直接读取原有数据，回切后历史页恢复原来的摘要和折行限制。
+- 主线 `4a17ea7962739938f77a1a15e77eae57499442e2`，远端标签 `v0.11.2`，[主线 CI](https://github.com/neroyang9999/OKR_Transparency/actions/runs/50762812383) 通过。构建 `f83da52f-2158-46be-af3d-cd8bc389d1ec`，镜像 `sha256:4de1a5ab708245f00bc04825849a08de33246bdeba726b7e5500a5e15d6dd39d`。
+- L2。仅更新只读展示和随镜像打包的译文与摘要。对照上版构建包，原始评分、缺失记录和待核状态逐项一致。无数据库迁移或写入。已核对上次全库导出成功且仍可读取，PITR 未启用，本次无需恢复演练。
+- 候选 `okr-transparency-app-v0112-pr58-4a17ea79`。使用与实际上传文件匹配的历史快照，在隔离环境完成各季度、双语详情和三种屏宽的内容回归。零流量候选和正式域名均通过已登录浏览器访问，按 Cloud Run 日志核对归档详情、当季月报、对齐视图、团队和我的行动的响应及修订。受控证据编号为 v0112-smoke。
+- 16:55 切入上述修订，核对镜像摘要与流量 100%。生产只读基线未变，验收期间未发现该修订的 HTTP 4xx、5xx 或错误日志。无回切。
+
 ### 2026-12-21 15:00 · v0.11.1 · 已上线
 
 - neroyang9999 负责发布。包含 [#54](https://github.com/neroyang9999/OKR_Transparency/pull/54) 的上版台账和 [#55](https://github.com/neroyang9999/OKR_Transparency/pull/55) 的工程总表修复。首页打开最新可见计划，Q4 显示完整双语验收标准，移除原始文档和账号菜单月报入口，已核准的负责人可更新本人 12 月进展。
