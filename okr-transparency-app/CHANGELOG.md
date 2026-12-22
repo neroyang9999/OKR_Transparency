@@ -4,6 +4,10 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
+## v0.12.1 - 2026-12-22
+
+- Isolate organization types from web dependencies so the standalone AP roster script compiles, and check that build in CI.
+
 ## v0.12.0 - 2026-12-22
 
 - Preview full and partial team splits or bulk KR handoffs, with explicit assignments and protection for archived periods and unsaved drafts.

@@ -1,14 +1,11 @@
 import type { AdminConfig } from "./admin/config";
+import type { RosterTeam } from "./organization-types";
 import { resolveTeamOwner, selectableTeamOwners } from "./admin/team-owners";
 import { organizationForQuarter } from "./team-organization";
 import { canonicalTeamName } from "./team-names";
 import { directEngineering, isSoftware } from "../../local/team-structure.mjs";
 
-export type RosterTeam = { id: string; name: string; color: string; lead: string; members: string[] };
-export type OrganizationChange = {
-  period: string; team: RosterTeam; retired: boolean; actor: string; at: string; summary: string;
-  handoff?: { only: boolean; from: string; destinations: { teamId: string; ids: string[] }[] };
-};
+export type { OrganizationChange, RosterTeam } from "./organization-types";
 
 export function rosterFor(config: AdminConfig, period: string): RosterTeam[] {
   const { teams, users } = organizationForQuarter(config, period);

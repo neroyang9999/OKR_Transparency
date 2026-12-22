@@ -46,6 +46,9 @@ jobs:
 
       - run: npm run build
 
+      - name: Compile the standalone AP roster script as in Docker
+        run: ./node_modules/.bin/tsc scripts/ap-roster.ts --outDir dist --target es2022 --module commonjs --esModuleInterop --skipLibCheck --strict
+
       # Running the app rewrites tracked files -- a publish writes data/*.json -- and they then
       # land in a later commit by accident. Every tracked file is checked rather than data/ alone:
       # next-env.d.ts was tracked until recently, and a build rewriting it in the app root went
