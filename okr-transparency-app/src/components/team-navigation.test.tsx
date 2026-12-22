@@ -46,7 +46,7 @@ vi.mock("@/lib/engineering/preview", () => ({ previewEnabled: () => true }));
 vi.mock("@/lib/admin/page-access", () => ({
   getPageAccess: async (period: string) => {
     const id = period === "2027-q1" ? period : "2026-q3";
-    return { access: { role: "user" }, adminConfig: { defaultPeriodId: id, periods: [{ id }], teams: [], users: [] } };
+    return { access: { role: "user", teams: [] }, adminConfig: { defaultPeriodId: id, periods: [{ id }], teams: [], users: [] } };
   }
 }));
 vi.mock("@/lib/okr/drafts", () => ({

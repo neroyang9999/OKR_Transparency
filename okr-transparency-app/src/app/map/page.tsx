@@ -8,6 +8,7 @@ import { loadPersonNames } from "@/lib/admin/person-names";
 import { memberLinks } from "@/lib/okr/member-links";
 import { resolveTeamOwner, teamOwnerDisplayNames } from "@/lib/admin/team-owners";
 import { getTeamPageAccess } from "@/lib/team-quarters";
+import { engineeringTargets, referencesMaster } from "@/lib/engineering/team-targets";
 import { readPeriodRecords } from "@/lib/okr/drafts";
 import { hrefWithLang, normalizeLang, t, type Lang } from "@/lib/i18n";
 import { periodLabel } from "@/lib/periods";
@@ -42,7 +43,12 @@ export default async function MapPage({
   const teamScope = buildMapTeamScope(teams, periodRecords ?? [], params.team);
   const teamOwners = teamOwnerDisplayNames(users, teams, user => names.user(user)[lang]);
   const memberHref = memberLinks(pageAccess.adminConfig, selectedPeriod, lang);
-  const model = buildAlignmentMapModel(teamScope.records, teams, teamOwners, names.record, memberHref);
+  const targets = referencesMaster(teamScope.records) ? await engineeringTargets(selectedPeriod) : [];
+  const mapTeams = targets.length ? [
+    { id: "eng", name: "Engineering", parentTeam: "", owner: "", enabled: true, color: "blue" },
+    ...teams.map(t => ({ ...t, parentTeam: "Engineering" }))
+  ] : teams;
+  const model = buildAlignmentMapModel([...targets, ...teamScope.records], mapTeams, teamOwners, names.record, memberHref);
   for (const band of [...model.groups, ...model.secondLevelGroups]) {
     const team = teams.find(item => item.enabled && item.name === band.team);
     const owner = team && resolveTeamOwner(users, team);

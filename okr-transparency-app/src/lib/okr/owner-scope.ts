@@ -35,7 +35,7 @@ export function ownerScopeForTeam(config: AdminConfig, team: string): OkrOwnerSc
 
   const owner = resolveTeamOwner(config.users, configuredTeam);
   const leaders = config.users.filter((user) => user.enabled && (
-    (user.role === "team_leader" && user.teams.includes(team)) ||
+    (user.role === "team_leader" && !user.leaderTeams?.length && user.teams.includes(team)) ||
     (user.leaderTeams ?? []).includes(team)
   ));
 

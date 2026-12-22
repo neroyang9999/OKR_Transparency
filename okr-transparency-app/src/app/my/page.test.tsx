@@ -21,7 +21,7 @@ vi.mock("@/lib/admin/page-access", () => ({
   getPageAccess: async () => ({
     access: { role: "user", email: "member@example.org", ownerAliases: ["Member"], teams: [] },
     adminConfig: {
-      defaultPeriodId: "2026-q4", teams: [], settings: { defaultLanguage: "zh" },
+      defaultPeriodId: "2026-q4", teams: [], users: [], settings: { defaultLanguage: "zh" },
       periods: [
         { id: "2026-q4", shortLabel: "2026 Q4", status: "active" },
         { id: "2026-q3", shortLabel: "2026 Q3", status: "closing" }

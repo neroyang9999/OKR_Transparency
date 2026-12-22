@@ -5,7 +5,7 @@ import { TeamSidebar } from "@/components/team-sidebar";
 import { ObjectiveList } from "@/components/objective-list";
 import { MemberName } from "@lab/local";
 import { Badge } from "@/components/ui/badge";
-import { teamInitials } from "@/lib/team-colors";
+import { teamMark } from "@/lib/team-colors";
 import styles from "@/app/objectives.module.css";
 import { byId, canWrite, clean, due, filed, needsTeam, required, watch } from "./model.mjs";
 
@@ -33,6 +33,7 @@ export default function Team({ ctx }) {
   const lang = english ? "en" : "zh";
   const selectedTeam = team?.name || (english ? "Team not active this month" : "本月团队尚未成立");
   const title = selectedTeam + " OKR";
+  const mark = teamMark(selectedTeam, ctx.period, team?.color);
   const editable = ctx.editable && team && team.id !== "eng" && (manager || tl);
   const unit = team?.id;
   const publicCount = ctx.rows.filter(g => needsTeam(g) && !g.suggest && !ctx.candidates.some(c => c.match === g.id)).length;
@@ -44,7 +45,7 @@ export default function Team({ ctx }) {
   const heading = (
     <>
       <div className={styles.identity}>
-        <span aria-hidden>{teamInitials(selectedTeam)}</span>
+        <span aria-hidden style={{background:mark.color}}>{mark.initials}</span>
         <div className="min-w-0">
           <h1 title={title}>{title}</h1>
           <div className={styles.meta}>
@@ -71,7 +72,8 @@ export default function Team({ ctx }) {
 
   return (
     <div data-team-id={unit} className="grid gap-4 lg:grid-cols-[clamp(270px,20%,308px)_minmax(0,1fr)] lg:gap-5">
-      <TeamSidebar key={unit} items={buildTeamNav(teams,ctx.db.names)} selectedTeam={selectedTeam} lang={lang} period={ctx.period}/>
+      <TeamSidebar key={unit} items={buildTeamNav(teams,ctx.db.names)} selectedTeam={selectedTeam} lang={lang} period={ctx.period}
+        mine={teams.filter(t=>t.id!=='eng'&&(t.lead===actor||t.members?.includes(actor))).map(t=>t.name)}/>
       <section className="min-w-0">
         <ObjectiveList key={title + filter.status} heading={heading} english={english} empty={!groups.length}>
           <div className="mb-4 flex flex-wrap items-center gap-3 text-sm text-slate-600">

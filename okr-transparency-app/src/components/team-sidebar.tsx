@@ -1,14 +1,15 @@
 "use client";
 
 import Link from "@lab/local";
-import { useMemo, useState } from "react";
-import { ChevronDown, Search, UserRound } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { ChevronDown, ChevronRight, Search, UserRound } from "lucide-react";
+import { directEngineering } from "@lab/team-structure.mjs";
 import { guardNavigation } from "@/app/engineering/month-editor";
 import { periodHref } from "@/lib/periods";
 import { MemberName } from "@lab/local";
 import { t, type Lang } from "@/lib/i18n";
 import { matchesPersonName, type PersonName } from "@/lib/person-names";
-import { teamColor, teamInitials as initials } from "@/lib/team-colors";
+import { teamColor, teamMark } from "@/lib/team-colors";
 import { cn } from "@/lib/utils";
 
 type TeamNavPerson = {
@@ -33,15 +34,26 @@ export function TeamSidebar({
   period,
   selectedTeam,
   selectedMemberEmail,
+  mine = [],
+  teamId,
+  rememberKey,
   lang
 }: {
   items: TeamNavItem[];
   period: string;
   selectedTeam: string;
   selectedMemberEmail?: string;
+  mine?: string[];
+  teamId?: string;
+  rememberKey?: string;
   lang: Lang;
 }) {
+  const flat = directEngineering(period);
+  useEffect(() => {
+    if (rememberKey && teamId) document.cookie = `${rememberKey}=${encodeURIComponent(teamId)}; Path=/; SameSite=Lax`;
+  }, [rememberKey, teamId]);
   const initialOpen = items
+    .filter(() => !flat || !!selectedMemberEmail)
     .filter((item) =>
       item.name === selectedTeam ||
       item.members.some((member) => member.email === selectedMemberEmail) ||
@@ -85,8 +97,17 @@ export function TeamSidebar({
           />
         </div>
 
+        {flat && !searching && mine.length > 0 && <div className="mt-4 border-b border-slate-100 pb-3">
+          <div className="mb-1.5 px-2 text-xs font-medium text-slate-500">{lang === "zh" ? "我的团队" : "My teams"}</div>
+          {mine.map(name => <Link key={name} href={periodHref(period, name, lang)} prefetch={false} onNavigate={guardNavigation(lang === "en")}
+            className="flex items-center gap-2 rounded-md px-2 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-50">
+            <UserRound size={15}/><span className="min-w-0 flex-1 truncate">{name}</span><ChevronRight size={14}/>
+          </Link>)}
+        </div>}
         <div className="mt-4">
-          <div className="px-2 text-sm font-medium text-slate-500">{t(lang, "teamOkrs")}</div>
+          {flat ? <div className="flex items-center justify-between px-2 text-xs font-medium text-slate-500">
+            <span>Engineering</span><span>{visibleItems.length} {lang === "zh" ? "个团队" : "teams"}</span>
+          </div> : <div className="px-2 text-sm font-medium text-slate-500">{t(lang, "teamOkrs")}</div>}
           <div className="mt-2 space-y-0.5">
             {visibleItems.map((item) => {
               const selected = selectedTeam === item.name;
@@ -198,19 +219,20 @@ function TeamLinks({team, period, lang, selected}: {
   team: TeamNavChild; period: string; lang: Lang; selected: boolean;
 }) {
   const owner = team.owner;
+  const flat = directEngineering(period);
   return (
     <div className="relative flex min-w-0 flex-1 items-center gap-2 px-2 py-2">
-      <TeamAvatar name={team.name} color={team.color} selected={selected} />
+      <TeamAvatar name={team.name} color={team.color} selected={selected} period={period} />
       <div className="min-w-0 flex-1">
         <Link href={periodHref(period, team.name, lang)} prefetch={false} onNavigate={guardNavigation(lang === "en")}
-          className="block truncate font-semibold after:absolute after:inset-0" title={team.name}>{team.name}</Link>
+          className={cn("block font-semibold after:absolute after:inset-0", flat ? "leading-5" : "truncate")} title={team.name}>{team.name}</Link>
         <span className="line-clamp-2 break-words text-xs text-muted-foreground" title={personTitle(owner, lang)}>
           {owner && team.ownerIsMember ? <>
-            {lang === "zh" ? "负责人 · " : "Owner · "}
+            {!flat && (lang === "zh" ? "负责人 · " : "Owner · ")}
             <MemberName className="member-link relative" href={periodHref(period, team.name, lang, undefined, owner.email)}>
               {owner.displayName[lang]}
             </MemberName>
-          </> : teamOwnerLabel(lang, owner)}
+          </> : flat && owner ? owner.displayName[lang] : teamOwnerLabel(lang, owner)}
         </span>
       </div>
     </div>
@@ -272,14 +294,15 @@ function MemberList({
   );
 }
 
-function TeamAvatar({ name, color, selected }: { name: string; color?: string; selected?: boolean }) {
+function TeamAvatar({ name, color, selected, period }: { name: string; color?: string; selected?: boolean; period: string }) {
+  const mark = teamMark(name, period, color);
   return (
     <span className={cn(
       "pointer-events-none grid h-8 w-8 shrink-0 place-items-center rounded-full text-xs font-semibold text-white shadow-sm ring-2 ring-white",
       selected && "ring-blue-100"
     )}
-    style={{ backgroundColor: teamColor(color) }}>
-      {initials(name)}
+    style={{ backgroundColor: mark.color ?? teamColor(color), fontSize: mark.initials.length === 3 ? 11 : undefined }}>
+      {mark.initials}
     </span>
   );
 }

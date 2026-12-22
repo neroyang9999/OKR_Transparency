@@ -151,7 +151,7 @@ export function AppShell({
       </header>
       {!hideNavigation && inTeamView && (
         <nav className={cn(styles.board, styles.teamTabs)} aria-label={zh ? "团队视图" : "Team views"}>
-          <Link href={scopedHref("/")} prefetch={false} onNavigate={guardNavigation(!zh)} aria-current={pathname === "/" ? "page" : undefined}>
+          <Link href={pathname === "/teams" && sharedQuarter && !scope.has("team") ? hrefWithLang(`/?view=team&${scope}`, lang) : scopedHref("/")} prefetch={false} onNavigate={guardNavigation(!zh)} aria-current={pathname === "/" ? "page" : undefined}>
             <Users size={16} />{zh ? "团队目标" : "Objectives"}
           </Link>
           <Link href={scopedHref("/teams")} prefetch={false} onNavigate={guardNavigation(!zh)} aria-current={pathname === "/teams" ? "page" : undefined}>

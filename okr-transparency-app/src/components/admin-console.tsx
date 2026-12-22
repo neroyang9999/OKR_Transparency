@@ -1,5 +1,6 @@
 "use client";
 import {useCalendar,type Calendar,type CalendarRow} from "./quarter-calendar"
+import { QuarterOrganization } from "./quarter-organization";
 import {canActivate,nextId,periodCaption} from "@lab/calendar.mjs"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -126,6 +127,7 @@ export function AdminConsole() {
 
   useEffect(() => {
     async function boot() {
+      if (new URLSearchParams(location.search).get("tab") === "organization") setActiveTab("organization");
       setLoading(true);
       const adminSession = await fetch("/api/admin/session").then((response) => response.json()) as { authenticated: boolean };
       setAuthenticated(adminSession.authenticated);
@@ -234,8 +236,10 @@ export function AdminConsole() {
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-xl font-semibold text-slate-950">OKR 运行控制台</h1>
               <StatusBadge tone="neutral">v{system?.appVersion ?? "-"}</StatusBadge>
-              <StatusBadge tone={system?.storageMode === "firestore" ? "green" : "amber"}>{system?.storageMode === "firestore" ? "Firestore" : "本地 JSON"}</StatusBadge>
-              <StatusBadge tone="blue">{current?.shortLabel??periodLabel(config, config.defaultPeriodId)}</StatusBadge>
+              <StatusBadge tone={identity.preview ? "amber" : system?.storageMode === "firestore" ? "green" : "amber"}>
+                {identity.preview ? "本地模拟" : system?.storageMode === "firestore" ? "Firestore" : "本地 JSON"}
+              </StatusBadge>
+              {activeTab !== "organization" && <StatusBadge tone="blue">{current?.shortLabel??periodLabel(config, config.defaultPeriodId)}</StatusBadge>}
             </div>
             <p className="mt-1 text-sm text-muted-foreground">确认运行状态、维护访问权限，并在出现问题时安全恢复。</p>
           </div>
@@ -290,7 +294,16 @@ export function AdminConsole() {
             {activeTab === "status" && <RuntimeStatus current={current} config={config} events={events} versions={versions} records={records} onNavigate={setActiveTab} />}
             {activeTab === "periods" && (!identity.localWorkspace?<PeriodManagement config={config} setConfig={setConfig} />:calendar?<><SharedPeriodManagement calendar={calendar} onRefresh={setCalendar} disabled={busy||dirty||calendarError}/>
   <details className="mt-4"><summary className="cursor-pointer text-sm text-slate-600">历史团队周期设置</summary><div className="mt-3"><PeriodManagement config={config} setConfig={setConfig} legacy /></div></details></>:<p role="status">{calendarError?'季度读取失败，正在重试':'正在读取季度…'}</p>)}
-            {activeTab === "organization" && <OrganizationAccess config={config} setConfig={setConfig} personNames={personNames} apRoster={apRoster} />}
+            {activeTab === "organization" && (identity.localWorkspace ? calendar ?
+              <QuarterOrganization config={config} calendar={calendar} names={personNames} refresh={loadAdminData}
+                disabled={dirty || busy || calendarError}
+                accounts={<div className="space-y-4">
+                  {apRoster && <RosterPanel summary={apRoster}/>}
+                  <p className="text-sm text-slate-600">登录与账号启用状态全局生效。季度负责人和成员归属请在「团队管理」中调整。</p>
+                  <MemberAccess config={config} setConfig={setConfig} personNames={personNames} accountsOnly/>
+                </div>}/>
+              : <p role="status">{calendarError ? "季度读取失败，正在重试" : "正在读取组织…"}</p>
+              : <OrganizationAccess config={config} setConfig={setConfig} personNames={personNames} apRoster={apRoster} />)}
             {activeTab === "feedback" && <FeedbackReview feedback={feedback} onFeedbackChange={setFeedback} />}
             {activeTab === "recovery" && <RecoveryAudit config={config} events={events} versions={versions} busy={busy} onRollback={rollback} />}
           </main>
@@ -749,7 +762,7 @@ function TeamDeleteDialog({ teamName, confirmation, setConfirmation, onCancel, o
   return <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/40 px-4" role="dialog" aria-modal="true" aria-label={`永久删除 ${teamName}`}><div className="w-full max-w-md rounded-xl border border-rose-200 bg-white p-6 shadow-2xl"><div className="flex items-start gap-3"><div className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-rose-100 text-rose-600"><AlertTriangle className="h-5 w-5" /></div><div><h3 className="text-lg font-semibold text-slate-950">永久删除团队</h3><p className="mt-2 text-sm leading-6 text-slate-600">将永久删除 <strong>{teamName}</strong> 的团队配置及成员关联。历史 OKR、快照和审计记录仍会保留。</p></div></div><label className="mt-5 block"><span className="text-xs font-medium text-slate-600">输入团队名称 <strong>{teamName}</strong> 以确认</span><input autoFocus value={confirmation} onChange={(event) => setConfirmation(event.target.value)} className="mt-2 h-10 w-full rounded-md border border-border px-3 text-sm outline-none focus:border-rose-400" /></label><div className="mt-5 flex justify-end gap-2"><button type="button" onClick={onCancel} className="h-9 rounded-md border border-border px-4 text-sm font-medium text-slate-700">取消</button><button type="button" onClick={onConfirm} disabled={confirmation !== teamName} className="h-9 rounded-md bg-rose-600 px-4 text-sm font-medium text-white disabled:cursor-not-allowed disabled:bg-slate-300">永久删除团队</button></div></div></div>;
 }
 
-function MemberAccess({ config, setConfig, personNames }: OrganizationProps) {
+function MemberAccess({ config, setConfig, personNames, accountsOnly }: OrganizationProps & { accountsOnly?: boolean }) {
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState<number | null>(config.users.length > 0 ? 0 : null);
   const [roleFilter, setRoleFilter] = useState<AdminRole>(config.users[0]?.role ?? "user");
@@ -822,7 +835,7 @@ function MemberAccess({ config, setConfig, personNames }: OrganizationProps) {
           {visibleUsers.map(({ user, index }) => (
             <button key={`${user.email}-${index}`} type="button" onClick={() => setSelectedIndex(index)} className={cn("flex w-full items-center gap-3 rounded-md px-3 py-2 text-left", selectedIndex === index ? "bg-slate-950 text-white" : "hover:bg-slate-50")}>
               <UserAvatar name={personNames[user.email]?.zh || user.displayName || user.email} enabled={user.enabled} />
-              <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{adminUserLabel(user, personNames)}</span><span className={cn("block truncate text-xs", selectedIndex === index ? "text-slate-300" : "text-slate-500")}>{userRoleSummary(user)} · {user.teams.join("、") || "全部团队"}</span></span>
+              <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{adminUserLabel(user, personNames)}</span><span className={cn("block truncate text-xs", selectedIndex === index ? "text-slate-300" : "text-slate-500")}>{userRoleSummary(user)}{!accountsOnly && " · " + (user.teams.join("、") || "全部团队")}</span></span>
             </button>
           ))}
           {visibleUsers.length === 0 && <EmptyState text="没有匹配成员" />}
@@ -831,19 +844,19 @@ function MemberAccess({ config, setConfig, personNames }: OrganizationProps) {
 
       {selected ? (
         <Panel>
-          <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-lg font-semibold text-slate-950">成员权限</h3><p className="mt-1 text-sm text-muted-foreground">角色决定能力，团队决定作用范围。</p></div><StatusBadge tone={selected.enabled ? "green" : "neutral"}>{selected.enabled ? "已启用" : "已停用"}</StatusBadge></div>
+          <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-lg font-semibold text-slate-950">成员权限</h3><p className="mt-1 text-sm text-muted-foreground">{accountsOnly ? "团队职责按生效季度管理。" : "角色决定能力，团队决定作用范围。"}</p></div><StatusBadge tone={selected.enabled ? "green" : "neutral"}>{selected.enabled ? "已启用" : "已停用"}</StatusBadge></div>
           <div className="mt-5 grid gap-4 md:grid-cols-2">
             <TextField label="姓名" value={selected.displayName} onChange={(displayName) => updateUser(config, setConfig, selectedIndex!, { displayName })} />
             <TextField label="登录邮箱" value={selected.email} onChange={(email) => updateUser(config, setConfig, selectedIndex!, { email })} />
-            <SelectField label="角色" value={selected.role} options={["super_admin", "team_leader", "user"]} optionLabel={(value) => roleLabel(value as AdminRole)} onChange={(role) => { const nextRole = role as AdminRole; updateUser(config, setConfig, selectedIndex!, { role: nextRole, leaderTeams: nextRole === "super_admin" ? selected.leaderTeams : [] }); setRoleFilter(nextRole); setQuery(""); }} />
-            <div><div className="text-xs font-medium text-slate-500">团队范围</div><div className="mt-2 flex flex-wrap gap-2">{config.teams.filter((team) => team.enabled).map((team) => { const checked = selected.teams.includes(team.name); return <button key={team.id} type="button" onClick={() => updateUser(config, setConfig, selectedIndex!, { teams: checked ? selected.teams.filter((name) => name !== team.name) : [...selected.teams, team.name] })} className={cn("rounded-full border px-3 py-1 text-xs", checked ? "border-blue-600 bg-blue-50 text-blue-700" : "border-border text-slate-600 hover:bg-slate-50")}>{team.name}</button>; })}</div></div>
+            <SelectField label="角色" value={selected.role} options={["super_admin", "team_leader", "user"]} optionLabel={(value) => roleLabel(value as AdminRole)} onChange={(role) => { const nextRole = role as AdminRole; updateUser(config, setConfig, selectedIndex!, { role: nextRole, leaderTeams: accountsOnly || nextRole === "super_admin" ? selected.leaderTeams : [] }); setRoleFilter(nextRole); setQuery(""); }} />
+            {!accountsOnly && <div><div className="text-xs font-medium text-slate-500">团队范围</div><div className="mt-2 flex flex-wrap gap-2">{config.teams.filter((team) => team.enabled).map((team) => { const checked = selected.teams.includes(team.name); return <button key={team.id} type="button" onClick={() => updateUser(config, setConfig, selectedIndex!, { teams: checked ? selected.teams.filter((name) => name !== team.name) : [...selected.teams, team.name] })} className={cn("rounded-full border px-3 py-1 text-xs", checked ? "border-blue-600 bg-blue-50 text-blue-700" : "border-border text-slate-600 hover:bg-slate-50")}>{team.name}</button>; })}</div></div>}
           </div>
-          {selected.role === "super_admin" && <div className="mt-5 rounded-lg border border-border p-4"><div className="text-sm font-medium text-slate-900">兼任团队负责人</div><p className="mt-1 text-xs leading-5 text-slate-500">可同时选择负责团队；不会减少超级管理员的全局权限。</p><div className="mt-3 flex flex-wrap gap-2">{config.teams.filter((team) => team.enabled).map((team) => { const checked = (selected.leaderTeams ?? []).includes(team.name); return <button key={team.id} type="button" onClick={() => updateUser(config, setConfig, selectedIndex!, { leaderTeams: checked ? (selected.leaderTeams ?? []).filter((name) => name !== team.name) : [...(selected.leaderTeams ?? []), team.name] })} className={cn("rounded-full border px-3 py-1 text-xs", checked ? "border-violet-600 bg-violet-50 text-violet-700" : "border-border text-slate-600 hover:bg-slate-50")}>{team.name}</button>; })}</div></div>}
-          <EffectiveAccess config={config} user={selected} />
+          {!accountsOnly && selected.role === "super_admin" && <div className="mt-5 rounded-lg border border-border p-4"><div className="text-sm font-medium text-slate-900">兼任团队负责人</div><p className="mt-1 text-xs leading-5 text-slate-500">可同时选择负责团队；不会减少超级管理员的全局权限。</p><div className="mt-3 flex flex-wrap gap-2">{config.teams.filter((team) => team.enabled).map((team) => { const checked = (selected.leaderTeams ?? []).includes(team.name); return <button key={team.id} type="button" onClick={() => updateUser(config, setConfig, selectedIndex!, { leaderTeams: checked ? (selected.leaderTeams ?? []).filter((name) => name !== team.name) : [...(selected.leaderTeams ?? []), team.name] })} className={cn("rounded-full border px-3 py-1 text-xs", checked ? "border-violet-600 bg-violet-50 text-violet-700" : "border-border text-slate-600 hover:bg-slate-50")}>{team.name}</button>; })}</div></div>}
+          {!accountsOnly && <EffectiveAccess config={config} user={selected} />}
           <details className="mt-5 rounded-lg border border-border p-4"><summary className="cursor-pointer text-sm font-medium text-slate-800">高级：Owner 匹配别名</summary><p className="mt-2 text-xs leading-5 text-slate-500">姓名和邮箱会自动加入匹配；仅在历史 OKR 使用其他 Owner 名称时补充。</p><input value={selected.ownerAliases.join(", ")} onChange={(event) => updateUser(config, setConfig, selectedIndex!, { ownerAliases: splitList(event.target.value) })} className="mt-3 h-9 w-full rounded-md border border-border px-3 text-sm outline-none focus:border-blue-400" /></details>
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
             <button type="button" onClick={() => updateUser(config, setConfig, selectedIndex!, { enabled: !selected.enabled })} className={cn("h-9 rounded-md px-3 text-sm font-medium", selected.enabled ? "border border-border text-slate-700" : "bg-emerald-600 text-white")}>{selected.enabled ? "停用账号" : "重新启用"}</button>
-            <button type="button" onClick={removeUser} className="h-9 rounded-md px-3 text-sm text-rose-600 hover:bg-rose-50">永久删除</button>
+            {!accountsOnly && <button type="button" onClick={removeUser} className="h-9 rounded-md px-3 text-sm text-rose-600 hover:bg-rose-50">永久删除</button>}
           </div>
         </Panel>
       ) : <Panel><EmptyState text="选择一个成员查看权限" /></Panel>}

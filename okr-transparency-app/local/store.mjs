@@ -1,4 +1,6 @@
 import {bindAccounts,initialRoster,personKey} from "./accounts.mjs"
+import {directEngineering,isSoftware} from "./team-structure.mjs"
+import {organizationForQuarter} from "@/lib/team-organization"
 import {snapshotDir} from "@/lib/engineering/preview"
 import {workspaceEnabled} from "@/lib/quarter-access"
 import {teamTargets,validTarget} from './alignment.mjs'
@@ -124,6 +126,9 @@ function draft(d,a,actor){
  sql('INSERT OR REPLACE INTO drafts VALUES(?,?,?,?,?,?)').run(d.period,a.scope,unit,a.rev+1,actor,JSON.stringify(a.body))
  return {rev:a.rev+1}
 }
+// Only the server-side handoff planner can create this marker. The ordinary
+// workspace endpoint accepts JSON and cannot opt out of retirement checks.
+const handoff=Symbol('organization handoff')
 function change(d,actor,m,a){
  const {teams,all:rows}=project(d,m)
  const boss=manager(actor,d)
@@ -133,12 +138,23 @@ function change(d,actor,m,a){
  if(a.teams){
   check(a.teams.every(t=>(t.members||[]).every(n=>uid(n)&&enabled(n))&&t.name?.trim()&&uid(t.lead)&&enabled(t.lead)),'请选择在职人员，新增人员请先在管理后台建档')
   for(const team of a.teams){
+    if(directEngineering(d.period))check(!isSoftware(team.name)&&(team.id==='eng'?!team.parent:team.parent==='eng'),'所有团队须直属 Engineering，Software 已取消')
     const seen=new Set([team.id])
     let p=team.parent
     while(p){check(!seen.has(p),'团队不能循环隶属');seen.add(p);const x=byId(a.teams,p);check(x,'上级团队不存在');p=x.parent}
   }
  }
  const diffs=(a.teams||[]).map(t=>Object.fromEntries(Object.entries(t).filter(([k,v])=>k==='id'||byId(teams,t.id)?.[k]!==v&&JSON.stringify(byId(teams,t.id)?.[k])!==JSON.stringify(v)))).filter(t=>Object.keys(t).length>1)
+ for(const t of diffs)if(t.retired&&!a[handoff]){
+   check(t.id!=='eng'&&byId(teams,t.id)&&teams.length>2&&!t.mergedInto,'不能撤销 Engineering 或最后一个团队')
+   for(const q of Object.values(all()).filter(x=>x.period>=d.period)){
+     check(q.stage!=='locked','后续季度已归档，不能追溯撤销')
+     const used=[1,2,3].some(month=>project(q,month).all.some(g=>[g.team,g.home,g.suggest].includes(t.id)))
+     const drafts=sql('SELECT scope,unit,body FROM drafts WHERE period=?').all(q.period)
+     const pending=drafts.some(r=>{const body=JSON.parse(r.body);return body&&(r.unit===t.id||body.groups?.some(o=>o.rows.some(x=>x.team===t.id)))})
+     check(!used&&!pending&&!q.events.some(e=>e.teams?.some(x=>x.id===t.id)&&(q.period>d.period||e.month>m)),q.period+' 有目标、草稿或后续组织变更，请先处理')
+   }
+ }
  for(const t of diffs)if(t.mergedInto){
    check(t.id!=='eng'&&t.mergedInto!=='eng'&&byId(teams,t.mergedInto),'请选择接收团队')
    for(const q of Object.values(all()).filter(x=>x.period>=d.period&&x.stage!=='locked')){
@@ -148,6 +164,31 @@ function change(d,actor,m,a){
    }
  }
  const updated=a.teams||teams
+ if(a[handoff]){
+   const {source,targets,personal}=a[handoff]
+   check(administrator(actor)&&byId(teams,source),'请核对管理员和来源团队')
+   const involved=new Set([source,...targets])
+   const affected=new Set([...a.changes,...personal].map(g=>g.id))
+   for(const q of Object.values(all()).filter(q=>q.period>=d.period)){
+     const future=q.period>d.period
+     if(future&&!diffs.length)continue
+     check(!future||q.stage!=='locked','已有后续归档季度，请核对组织版本')
+     const later=q.events.filter(e=>future||e.month>m)
+     check(!later.some(e=>e.teams?.some(t=>involved.has(t.id))||e.changes?.some(g=>
+       (future||diffs.length)&&[g.home,g.team,g.suggest].includes(source)||!future&&affected.has(g.id))),
+       q.period+' 存在后续组织或 KR 调整，请先核对')
+     const drafts=sql('SELECT scope,unit,body FROM drafts WHERE period=?').all(q.period)
+     check(!drafts.some(r=>{
+       const body=JSON.parse(r.body)
+       return body&&(involved.has(r.unit)||body.groups?.some(o=>o.rows?.some(x=>involved.has(x.team)))||
+         r.scope==='progress'&&[...affected].some(id=>Object.hasOwn(body,id)))
+     }),q.period+' 有未提交草稿，请先处理再交接')
+   }
+   for(const item of personal){
+     const prior=byId(rows,item.id)
+     check(prior?.personal&&prior.team===source&&teamMembers({teams:updated},item.team).includes(prior.owner),'个人目标归属已变更')
+   }
+ }
  for(const t of diffs)if(t.lead)remember(t.lead)
  const changes=a.changes||[]
  if(a.action==='terminate')check(changes.every(x=>x.terminated&&x.reason?.trim()))
@@ -214,6 +255,14 @@ function change(d,actor,m,a){
   affected:rows.filter(r=>r.mode==='lead'&&diffs.some(t=>t.id===r.team&&t.lead)).map(r=>r.id),personal:a.action==='personal'}
  if(defaults.size)event.objectiveLinks=Array.from(defaults,([objectiveId,target])=>({objectiveId,target}))
  d.events.push(event)
+ if(a[handoff]){
+   const {personal,source}=a[handoff]
+   event.affected=patches.map(c=>c.id)
+   if(personal.length)d.events.push({month:m,at:event.at,by:actor,byId:uid(actor),personal:true,changes:personal,affected:[],label:'个人目标随成员调整归属'})
+   if(byId(updated,source)?.retired){
+     for(let month=m;month<=3;month++)check(!project(d,month).all.some(g=>[g.team,g.home,g.suggest].includes(source)),'原团队仍有未分配的目标或待承接项')
+   }
+ }
  const titles=new Map()
  for(const row of project(d,m).all){
    if(row.terminated)continue
@@ -227,7 +276,7 @@ function act(a,actor,config,bindings){
  const live=all(),d=live[a.period],m=a.month
  if(!simulated&&a.type==='create'&&!Object.keys(live).length){
    check(administrator(actor)&&/^20\d{2}-q[1-4]$/.test(a.id)&&a.id>archiveIds.at(-1),'请选择最后一个历史季度之后的季度')
-   const first=newQuarter(a.id,initialRoster(config,bindings,actor),actor)
+   const first=newQuarter(a.id,initialRoster(organizationForQuarter(config,a.id),bindings,actor,a.id),actor)
    validate(first)
    sql('INSERT INTO quarters VALUES(?,?,?)').run(first.period,0,JSON.stringify(first))
    return
@@ -323,6 +372,7 @@ function evaluate(token,input,account,config,bindings){
      result=act(a,actor,config,bindings)
    }
    const response={token:simulated?token:undefined,result,saved:false}
+   if(a[handoff]?.preview){store.exec('ROLLBACK');return response}
    if(!['draft','poll'].includes(a.type))response.state=state(actor,a.type==='create'?a.id:a.period)
    store.exec('COMMIT')
    return response
@@ -375,6 +425,42 @@ export async function readCalendar(){
   .filter(([id])=>id.startsWith("quarter-")).map(async([,path])=>summarize(JSON.parse((await readFirestoreDocument(path)).quarter.body)))):seed.map(d=>summarize(JSON.parse(d.body))))
  return catalogFor(cfg,entries)
 }
+
+// Admin read model. Do not open a simulated session or write a workspace on GET.
+export async function workspaceRoster(period,config,month=1){
+ const head=await readFirestoreDocument(indexKey)
+ const pointer=head?.pointers['quarter-'+period]
+ const quarter=pointer?(await readFirestoreDocument(pointer))?.quarter:seed.find(q=>q.id===period)
+ check(quarter,'未找到季度，请刷新')
+ const db=JSON.parse(quarter.body)
+ const people=new Map(config.users.filter(u=>u.enabled).map(u=>{
+   const label=simulated?roster.get(u.email.toLowerCase())||u.displayName:head?.bindings[personKey(u.email)]
+   return [u.email,label]
+ }))
+ const emails=new Map([...people].map(([email,label])=>[label,email]))
+ const view=project(db,month)
+ const current=view.teams
+ const teams=current.filter(t=>t.id!=='eng').map(t=>({
+   id:t.id,name:t.name,color:t.color||'blue',lead:emails.get(t.lead)||'',
+   members:(t.members||[]).map(m=>emails.get(m)).filter(Boolean)
+ }))
+ const history=db.events.filter(e=>e.teams?.length||e.label?.startsWith('继承 ')||e.label?.startsWith('批量交接')).map(e=>({
+   period,actor:e.by,at:new Date(e.at).toISOString(),summary:e.label
+ }))
+ return {teams,history,current,people,rev:db.rev,stage:db.stage,view,emails,month,headRevision:head?.revision??0}
+}
+
+export function runWorkspaceHandoff(token,account,period,workspace,source,roster,changes,personal,summary,preview){
+ const teams=workspace.current.map(t=>t.id===source&&roster.length&&!roster.some(next=>next.id===source)?{...t,retired:true}:{...t})
+ for(const team of roster){
+   const item={id:team.id,name:team.name,parent:'eng',color:team.color,lead:workspace.people.get(team.lead),members:team.members.map(email=>workspace.people.get(email))}
+   const old=byId(teams,item.id)
+   if(old)Object.assign(old,item)
+   else teams.push(item)
+ }
+ return execute(token,{type:'change',action:'org',actor:admin,adminCommand:true,rev:workspace.rev,period,month:workspace.month,
+   teams,changes,label:summary,[handoff]:{source,targets:changes.map(c=>c.team),personal,head:workspace.headRevision,preview}},account)
+}
 const seed=Object.values(snapshots).filter(d=>!d.archive).map(d=>({id:d.period,rev:d.rev,body:JSON.stringify(d)}))
 function unpack(){
  const output=new Map()
@@ -401,6 +487,7 @@ async function operate(token,input,account){
  if(!simulated)check(typeof account==='string'&&account,'需要已验证的账号')
  for(let attempt=0;attempt<4;attempt++){
   const head=await readFirestoreDocumentWithMetadata(indexKey)
+  if(input[handoff])check((head?.value.revision??0)===input[handoff].head,'工作台已更新，请重新预览')
   if(loaded!==(head?.updateTime||null))await projectVersion(head)
   const prev=head?unpack():new Map()
   if(input.type==='create')check(!cfg.periods.some(p=>p.id===input.id),'该季度已存在')
@@ -413,6 +500,7 @@ async function operate(token,input,account){
     check(Object.keys(all()).length||input.type==='create','请管理员先在周期管理中创建季度')
   }
   const response=evaluate(token,input,account,cfg,bindings)
+  if(input[handoff]?.preview)return response
   const pointers={...head?.value?.pointers}
   const writes=[]
   for(const [key,row] of unpack()){

@@ -10,6 +10,9 @@ import { LoginPanel } from "@/components/login-panel";
 import { ConfidenceBadge, Score, TypeBadge } from "@/components/okr-status";
 import { Badge } from "@/components/ui/badge";
 import { getTeamPageAccess } from "@/lib/team-quarters";
+import { visibleQuarterRecords } from "@/lib/team-organization";
+import { engineeringTargets } from "@/lib/engineering/team-targets";
+import { quarterHref } from "../../engineering/model";
 import { loadPersonNames } from "@/lib/admin/person-names";
 import { hrefWithLang, normalizeLang, t, translateText, type Lang } from "@/lib/i18n";
 import { getPopulatedOkrDetailFields } from "@/lib/okr/detail-fields";
@@ -42,7 +45,10 @@ export default async function OkrDetailPage({
   const okrId = decodeURIComponent(id);
   const viewerPeriods = periodsForViewer(adminConfig, pageAccess.access.role);
   const period = resolveViewerPeriod(query.period, adminConfig, pageAccess.access.role);
-  const records = await readPeriodRecords(period) ?? [];
+  if (okrId.startsWith(`ENG-${period}-`) && (await engineeringTargets(period, false)).some(row => row.okr_id === okrId)) {
+    redirect(quarterHref(period, lang === "en"));
+  }
+  const records = visibleQuarterRecords(period, await readPeriodRecords(period) ?? []);
   const record = records.find((item) => item.okr_id === okrId);
 
   if (!record) {
@@ -50,7 +56,7 @@ export default async function OkrDetailPage({
     // once the default period moves on; send them to the period that has the OKR.
     if (!query.period) {
       for (const candidate of viewerPeriods.filter((item) => item.id !== period)) {
-        if ((await readPeriodRecords(candidate.id))?.some((item) => item.okr_id === okrId)) {
+        if (visibleQuarterRecords(candidate.id, await readPeriodRecords(candidate.id) ?? []).some(item => item.okr_id === okrId)) {
           redirect(okrDetailHref(okrId, candidate.id, lang));
         }
       }

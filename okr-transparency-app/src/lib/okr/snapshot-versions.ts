@@ -7,6 +7,7 @@ import { isFirestoreStorageEnabled } from "../storage/mode";
 import type { OkrRecord } from "./types";
 import { readAdminConfig, type AdminConfig } from "../admin/config";
 import { resolveAdminTeamName } from "../admin/team-rename";
+import { organizationForQuarter } from "../team-organization";
 
 const versionsPath = path.join(dataDir, "okr-snapshot-versions.json");
 
@@ -71,6 +72,7 @@ export async function readSnapshotVersion(id: string) {
 }
 
 function resolveSnapshotVersionTeam(version: SnapshotVersion, config: AdminConfig): SnapshotVersion {
+  if (config.organizationChanges?.length) config = organizationForQuarter(config, version.periodId);
   return {
     ...version,
     team: resolveAdminTeamName(config, version.team),

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readAdminConfig } from "../admin/config";
 import { authorizePublish, validateProgressPeriod } from "../admin/permissions";
 import { teamQuarterConfig } from "../team-quarters";
+import * as master from "../engineering/team-targets";
 import { writeAppLog } from "../app-log";
 import { documentIdFromParts } from "../storage/document-ids";
 import { commitFirestoreDocuments, readFirestoreDocument, readFirestoreDocumentWithMetadata, writeFirestoreDocument } from "../storage/firestore";
@@ -141,26 +142,38 @@ beforeEach(() => {
 it("creates only the first saved team draft in a shared quarter and publishes into that quarter", async () => {
   const stored = await readAdminConfig();
   stored.periods = stored.periods.filter(p => p.id === "2026-q3");
-  const config = await teamQuarterConfig(stored);
-  const lead = { role: "team_leader" as const, teams: ["Software"], ownerAliases: ["Owner"],
+  const id = "2027-q1";
+  const config = await teamQuarterConfig(stored, id);
+  const lead = { role: "team_leader" as const, teams: ["Hardware"], ownerAliases: ["Owner"],
     email: "lead@example.org", displayName: "Owner", source: "iap" as const };
   const scope = { objectiveScope: "team" as const, owner: "Owner", aliases: ["Owner"] };
-  const id = "2027-q1";
-  expect(authorizePublish(config, lead, "Software", id).ok).toBe(true);
-  expect(authorizePublish(config, lead, "Hardware", id).ok).toBe(false);
-  expect(authorizePublish(config, lead, "Software", "2026-q3").ok).toBe(false);
+  expect(authorizePublish(config, lead, "Hardware", id).ok).toBe(true);
+  expect(authorizePublish(config, lead, "Software", id).ok).toBe(false);
+  expect(authorizePublish(config, lead, "Hardware", "2026-q3").ok).toBe(false);
   expect(validateProgressPeriod(config, id).ok).toBe(false);
   expect(validateProgressPeriod(config, "2026-q4").ok).toBe(true);
   const before = new Map(firestore.docs);
-  const draft = await readDraft("Software", id);
+  const draft = await readDraft("Hardware", id);
   expect(draft.objectives).toEqual([]);
   expect(firestore.docs).toEqual(before);
-  draft.objectives = recordsToDraft([record("O1", ""), record("KR1", "O1", "New result")], "Software", id).objectives;
+  draft.objectives = recordsToDraft([record("O1", "", "", "Hardware"), record("KR1", "O1", "New result", "Hardware")], "Hardware", id).objectives;
+  draft.objectives[0].alignedToId = "ENG-2027-q1-O1";
   const saved = await writeOwnerScopedDraft(draft, scope);
   expect(firestore.docs.size).toBe(before.size + 1);
-  expect(await readStoredDraft("Hardware", id, config)).toBeNull();
+  expect(await readStoredDraft("Software", id, config)).toBeNull();
   expect(storedPeriod(id)).toBeUndefined();
-  expect((await publishDraft("Software", id, scope.owner, scope, "Owner", saved.updatedAt)).errors).toEqual([]);
+  const targets = vi.spyOn(master, "engineeringTargets")
+    .mockResolvedValueOnce([record("ENG-2026-q4-O1", "", "", "Engineering")])
+    .mockResolvedValueOnce([record("ENG-2027-q1-O1", "", "", "Engineering")]);
+  try {
+    expect((await publishDraft("Hardware", id, scope.owner, scope, "Owner", saved.updatedAt)).errors.length).toBeGreaterThan(0);
+    expect(storedPeriod(id)).toBeUndefined();
+    expect((await publishDraft("Hardware", id, scope.owner, scope, "Owner", saved.updatedAt)).errors).toEqual([]);
+    expect(targets).toHaveBeenCalledWith(id, false);
+  } finally {
+    targets.mockRestore();
+  }
+  expect(storedPeriod(id)?.records[0].aligned_to_id).toBe("ENG-2027-q1-O1");
   expect(storedPeriod(id)?.records.map(row => row.okr_id)).toEqual(["O1", "KR1"]);
   expect(firestore.docs.get(periodPath("2026-q3"))).toEqual(before.get(periodPath("2026-q3")));
   expect(storedPeriod("2026-q4")).toBeUndefined();

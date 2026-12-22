@@ -2,9 +2,10 @@ import Copy from './Copy'
 import React, { useState } from 'react'
 import { ArrowRight, ArrowRightLeft, ChevronDown, GitBranch, Pencil, Plus, UserRound } from 'lucide-react'
 import { needsTeam } from './model.mjs'
+import { directEngineering, isSoftware } from './team-structure.mjs'
 
 
-export default function Org({ teams, people, rows, month, applyOrg, openGoal, transfer, initialTeam, onSelectTeam, manager, actor }) {
+export default function Org({ teams, people, rows, month, applyOrg, openGoal, transfer, initialTeam, onSelectTeam, manager, actor, period }) {
   const start = initialTeam || teams.find(t => t.lead === actor)?.id || 'hw'
   const [selected, setSelected] = useState(start)
   const [checked, setChecked] = useState([])
@@ -51,7 +52,7 @@ export default function Org({ teams, people, rows, month, applyOrg, openGoal, tr
       <ul>{branch(byId('eng') || teams[0])}</ul>
       <div className="org-caption muted">数字为各团队直接主责的 KR 数量</div>
     </aside>
-    {action ? <OrgChange key={[month, team.id, action].join('-')} {...{ action, team, teams, assigned, picked, pending, people, month, applyOrg }}
+    {action ? <OrgChange flat={directEngineering(period)} key={[month, team.id, action].join('-')} {...{ action, team, teams, assigned, picked, pending, people, month, applyOrg }}
       cancel={() => setAction('')} finish={selectTeam} /> :
       <section className="panel org-main">
         <div className="org-heading">
@@ -100,14 +101,14 @@ function toggle(ids, id) {
   return ids.includes(id) ? ids.filter(item => item !== id) : [...ids, id]
 }
 
-function OrgChange({ action, team, teams, assigned, picked, pending, people, month, applyOrg, cancel, finish }) {
+function OrgChange({ flat, action, team, teams, assigned, picked, pending, people, month, applyOrg, cancel, finish }) {
   const create = action === 'create'
   const merge=action==='merge'
   const move = action === 'move'||merge
   const selectedRows=merge?assigned.filter(r=>!r.terminated):picked
   const [name, setName] = useState(create ? '' : team.name)
   const [lead, setLead] = useState(create ? '' : team.lead || '')
-  const [parent, setParent] = useState(create ? team.id : team.parent)
+  const [parent, setParent] = useState(create ? (flat ? 'eng' : team.id) : team.parent)
   const [members,setMembers]=useState(create?[]:team.members||[])
   const [target, setTarget] = useState('')
   const [handoff, setHandoff] = useState([])
@@ -123,7 +124,7 @@ function OrgChange({ action, team, teams, assigned, picked, pending, people, mon
   const affected = move ? selectedRows : [...following, ...transfers]
   const nextOwner = r => merge&&r?.mode==='person'?r.owner:move ? destination.lead : cleanLead
   const heading = merge?'合并团队':create ? '新建团队' : (move ? '批量转交 KR' : '调整团队')
-  const duplicate = teams.some(t => (create || t.id !== team.id) && t.name.toLowerCase() === cleanName.toLowerCase())
+  const duplicate = (flat && isSoftware(cleanName)) || teams.some(t => (create || t.id !== team.id) && t.name.toLowerCase() === cleanName.toLowerCase())
   const membershipChanged=JSON.stringify(members)!==JSON.stringify(create?[]:team.members||[])
   const unchanged = !membershipChanged && !create && cleanName === team.name && cleanLead === team.lead && parent === team.parent
   const allowed = move ? destination && (merge||picked.length > 0) : cleanName && cleanLead && people.includes(cleanLead) && !duplicate && !unchanged
@@ -174,7 +175,7 @@ function OrgChange({ action, team, teams, assigned, picked, pending, people, mon
           <input value={name} onChange={e => setName(e.target.value)} placeholder="输入团队名称" />
           {duplicate && <span className="org-warning">该团队名已存在</span>}
         </label>
-        {(create || team.id !== 'eng') && <label className="org-field"><Copy en="Parent team">上级团队</Copy>
+        {!flat && (create || team.id !== 'eng') && <label className="org-field"><Copy en="Parent team">上级团队</Copy>
           <select value={parent} onChange={e => setParent(e.target.value)}>
             {teams.filter(canBeParent).map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>

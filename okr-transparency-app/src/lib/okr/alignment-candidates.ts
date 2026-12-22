@@ -62,9 +62,10 @@ function teamLevelRecordsOf(records: OkrRecord[], team: string, config: AdminCon
 }
 
 function parentTeamRecordsOf(records: OkrRecord[], team: string, config: AdminConfig) {
-  const parentTeam = config.teams.find((item) => item.name === team && item.enabled)?.parentTeam || null;
-  if (!parentTeam) return [];
-  return records.filter((record) => record.team === parentTeam);
+  const selected = config.teams.find(item => item.name === team && item.enabled);
+  if (!selected || selected.name === "Engineering") return [];
+  const parentTeam = selected.parentTeam || "Engineering";
+  return records.filter(record => record.team === parentTeam && !isMemberScopedRecord(record));
 }
 
 /**

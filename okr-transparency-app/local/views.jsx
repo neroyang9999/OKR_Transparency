@@ -276,7 +276,7 @@ export function Overlay(){
           kind==='period'?<Quarter ctx={ctx}/>:kind==='meeting'?<Meeting/>:kind==='overview'?<Overview/>:
           kind==='identity'?<Identity ctx={ctx}/>:kind==='feedback'?<Feedback/>:
           kind==='person'?<div className="stack"><h3>负责或协作的结果</h3>{rows.filter(r=>r.owner===modal.person||r.editors.includes(modal.person)).map(r=><Relation key={r.id} x={r}/>)}{!rows.some(r=>r.owner===modal.person||r.editors.includes(modal.person))&&<p>本月暂无直接负责的结果</p>}</div>:
-          kind==='org'&&manager?<Org {...{teams,people,rows,month:ctx.calendarMonth(month),openGoal,transfer,manager,actor}} applyOrg={change} onSelectTeam={id=>{if(id!=='eng')chooseTeam(id)}} initialTeam={team?.id||'eng'}/>:
+          kind==='org'&&manager?<Org {...{teams,people,rows,month:ctx.calendarMonth(month),openGoal,transfer,manager,actor,period:ctx.period}} applyOrg={change} onSelectTeam={id=>{if(id!=='eng')chooseTeam(id)}} initialTeam={team?.id||'eng'}/>:
           kind==='detail'?<Detail g={g}/>:kind==='transfer'?<Transfer ctx={ctx} g={g}/>:
           ['new','personal','edit','claim','pick','place','assign'].includes(kind)?<Relations ctx={ctx} g={g}/>:<Info/>}
       </div>

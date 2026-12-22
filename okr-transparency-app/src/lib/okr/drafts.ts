@@ -18,6 +18,13 @@ import type { OkrOwnerScope } from "./owner-scope";
 import { writeAppLog } from "../app-log";
 import { prepareNoteWrite, writeProgressNote, type ProgressNote } from "./progress-notes";
 import { previewEnabled } from "../engineering/preview";
+import { organizationForQuarter, visibleQuarterRecords } from "../team-organization";
+import { engineeringTargets, referencesMaster } from "../engineering/team-targets";
+
+export async function validatePeriodGraph(periodId: string, records: OkrRecord[]) {
+  const targets = referencesMaster(records) ? await engineeringTargets(periodId, false) : [];
+  return validateOkrGraph([...records, ...targets]);
+}
 
 const draftPath = path.join(dataDir, "okr-drafts.json");
 const periodSnapshotPath = path.join(dataDir, "okr-period-snapshots.json");
@@ -75,7 +82,7 @@ export async function readStoredDraft(team: string, periodId: string, config: Ad
 }
 
 export async function readDraft(team: string, periodId: string): Promise<OkrDraft> {
-  const config = await readAdminConfig();
+  const config = organizationForQuarter(await readAdminConfig(), periodId);
   const stored = await readStoredDraft(team, periodId, config);
   if (stored) return stored;
   const resolvedTeam = resolveAdminTeamName(config, team);
@@ -219,7 +226,7 @@ export async function publishDraft(team: string, periodId: string, teamOwner = t
     });
     const nextPeriodRecords = candidate.records;
     const message = `Published ${team} OKR from page editor`;
-    const graphValidation = validateOkrGraph(nextPeriodRecords);
+    const graphValidation = await validatePeriodGraph(periodId, nextPeriodRecords);
     const qualityValidation = validateOkrRecordQuality(publishedRecords);
     if (graphValidation.errors.length > 0 || qualityValidation.errors.length > 0) {
       return {
@@ -279,7 +286,7 @@ export async function rollbackTeamVersion(versionId: string, expected: string, a
   const restored = version.records.filter(isTeam);
 
   const records = [...before.filter(row => !isTeam(row)), ...restored];
-  const validation = validateOkrGraph(records);
+  const validation = await validatePeriodGraph(periodId, records);
   if (validation.errors.length) throw new Error(validation.errors[0]);
   const draft = await readDraft(team, periodId);
   if (draft.objectives.some(o => o.objectiveScope !== "member" && o.status === "draft") ||
@@ -342,7 +349,7 @@ export async function updatePublishedRecordProgress(input: {
     }
     const nextPeriodRecords = currentPeriodRecords.map(updateRecord);
     refreshObjectiveAfterCheckIn(nextPeriodRecords, currentRecord);
-    const validation = validateOkrGraph(nextPeriodRecords);
+    const validation = await validatePeriodGraph(input.periodId, nextPeriodRecords);
     if (validation.errors.length > 0) throw new Error(validation.errors[0]);
 
     try {
@@ -374,16 +381,16 @@ export async function readPeriodRecords(periodId: string, config?: AdminConfig) 
 
 export async function readPeriodSnapshot(periodId: string): Promise<OkrSnapshot> {
   const state = await readPeriodSnapshotState(periodId);
-  return buildPeriodSnapshot(periodId, state.records ?? [], state.updatedAt ?? new Date().toISOString(), `Period ${periodId}`);
+  return buildPeriodSnapshot(periodId, visibleQuarterRecords(periodId, state.records ?? []), state.updatedAt ?? new Date().toISOString(), `Period ${periodId}`);
 }
 
-async function readPeriodSnapshotState(periodId: string, knownConfig?: AdminConfig): Promise<PeriodSnapshotState> {
+export async function readPeriodSnapshotState(periodId: string, knownConfig?: AdminConfig): Promise<PeriodSnapshotState> {
   if (previewEnabled() && periodId === "2027-q1") {
     const { projectPreview, previewData } = await import("../engineering/projection");
     const records = projectPreview(await previewData());
     return { records, updatedAt: null, revision: "local-preview" };
   }
-  const config = knownConfig ?? await readAdminConfig();
+  const config = knownConfig ?? organizationForQuarter(await readAdminConfig(), periodId);
   const { stored, revision } = isFirestoreStorageEnabled()
     ? await readFirestorePeriodSnapshot(periodId)
     : await readFilePeriodSnapshot(periodId);
@@ -625,11 +632,11 @@ async function replaceFile(from: string, to: string) {
   }
 }
 
-function draftDocumentPath(team: string, periodId: string) {
+export function draftDocumentPath(team: string, periodId: string) {
   return `okrDrafts/${documentIdFromParts([periodId, team])}`;
 }
 
-function periodDocumentPath(periodId: string) {
+export function periodDocumentPath(periodId: string) {
   return `okrPeriodSnapshots/${documentIdFromParts([periodId])}`;
 }
 

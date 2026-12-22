@@ -8,6 +8,7 @@ import { isFirestoreStorageEnabled } from "../storage/mode";
 import { readAdminConfig, type AdminConfig } from "../admin/config";
 import { SnapshotConflictError } from "./store";
 import { adminTeamNameCandidates, resolveAdminTeamName } from "../admin/team-rename";
+import { organizationForQuarter } from "../team-organization";
 
 const progressNotesPath = path.join(dataDir, "okr-progress-notes.json");
 
@@ -157,11 +158,13 @@ function checkNoteRevision(note: ProgressNote, previous: string | null, stored?:
 }
 
 export async function prepareNoteWrite(note: ProgressNote, previous: string | null = null) {
-  const config = await readAdminConfig();
+  const config = organizationForQuarter(await readAdminConfig(), note.periodId);
   let path = progressNoteDocumentPath(note);
   let stored = await readFirestoreDocumentWithMetadata<ProgressNote>(path);
   if (!stored) {
-    for (const team of adminTeamNameCandidates(config, note.team)) {
+    const previous = (config.organizationChanges ?? []).filter(c => c.period === note.periodId &&
+      c.handoff?.destinations.some(d => d.ids.includes(note.objectiveId))).map(c => c.handoff!.from);
+    for (const team of new Set([note.team,...previous].flatMap(name=>adminTeamNameCandidates(config,name)))) {
       if (team === note.team) continue;
       const legacyPath = progressNoteDocumentPath({ ...note, team });
       const legacy = await readFirestoreDocumentWithMetadata<ProgressNote>(legacyPath);
@@ -191,7 +194,7 @@ export async function writeProgressNote(input: ProgressNoteInput, options: Progr
 
 async function saveNoteFile(nextNote: ProgressNote, options: ProgressNoteStoreOptions) {
   const file = await readProgressNoteFile(options);
-  const config = options.filePath ? null : await readAdminConfig();
+  const config = options.filePath ? null : organizationForQuarter(await readAdminConfig(), nextNote.periodId);
   if (options.previousNoteAt !== undefined) {
     checkNoteRevision(nextNote, options.previousNoteAt, file.notes.find(note => sameProgressNote(note, nextNote, config)));
   }
@@ -307,7 +310,19 @@ function shouldUseFirestore(options: ProgressNoteStoreOptions) {
 }
 
 function resolveProgressNoteTeamNames(notes: ProgressNote[], config: AdminConfig) {
-  return notes.map((note) => ({ ...note, team: resolveAdminTeamName(config, note.team) }));
+  const periods = new Map<string, AdminConfig>();
+  return notes.map(note => {
+    if (!config.organizationChanges?.length) return { ...note, team: resolveAdminTeamName(config, note.team) };
+    const roster = periods.get(note.periodId) ?? (config.teams.some(t => t.ownerEmail) ? config : organizationForQuarter(config, note.periodId));
+    periods.set(note.periodId, roster);
+    let team = resolveAdminTeamName(roster, note.team);
+    for (const change of config.organizationChanges) {
+      if (change.period !== note.periodId || !change.handoff) continue;
+      const target = change.handoff.destinations.find(d => d.ids.includes(note.objectiveId));
+      if (target) team = roster.teams.find(t => t.id === target.teamId)?.name ?? team;
+    }
+    return { ...note, team };
+  });
 }
 
 function sameProgressNote(left: ProgressNote, right: ProgressNote, config: AdminConfig | null) {

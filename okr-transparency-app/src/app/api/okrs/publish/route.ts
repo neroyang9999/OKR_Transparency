@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { teamQuarterConfig } from "@/lib/team-quarters";
+import { quarterAccess } from "@/lib/team-organization";
 import { appendAdminEvent, readAdminConfig, type AdminConfig } from "@/lib/admin/config";
 import { DraftConflictError, publishDraft } from "@/lib/okr/drafts";
 import { ownerScopeForMember, ownerScopeForTeam } from "@/lib/okr/owner-scope";
@@ -9,16 +10,17 @@ import { authorizePublish, getTeamEditPolicy, resolveRequestAccess, validateOkrE
 export async function POST(request: NextRequest) {
   try {
     const storedConfig = await readAdminConfig();
-    const access = await resolveRequestAccess(request, storedConfig);
-    if (!access) return NextResponse.json({ error: "Login required" }, { status: 401 });
-    const config = await teamQuarterConfig(storedConfig);
+    const account = await resolveRequestAccess(request, storedConfig);
+    if (!account) return NextResponse.json({ error: "Login required" }, { status: 401 });
 
     const body = await request.json() as { team?: string; periodId?: string; ownerEmail?: string; updatedAt?: string; editorVersion?: number };
     if (body.editorVersion !== 2 || !body.updatedAt) return NextResponse.json({
       error: "请复制修改并刷新后再发布。Copy your edits and refresh before publishing."
     }, { status: 409 });
-    const team = body.team ?? "Software";
-    const periodId = body.periodId ?? config.defaultPeriodId;
+    const periodId = body.periodId ?? storedConfig.defaultPeriodId;
+    const config = await teamQuarterConfig(storedConfig, periodId);
+    const access = quarterAccess(config, account);
+    const team = body.team ?? (config.teams.some(t => t.name === "Software") ? "Software" : "");
     const ownerScope = body.ownerEmail
       ? ownerScopeForMember(config, team, body.ownerEmail)
       : ownerScopeForTeam(config, team);
@@ -69,9 +71,9 @@ function authorizeOwnerScopedPublish(config: AdminConfig, access: UserAccess | n
   const policy = getTeamEditPolicy(config, team, access);
   if (!policy.canEdit) return { ok: false, error: "No edit permission for this team" };
 
-  if (access?.role === "super_admin" || access?.role === "team_leader") return { ok: true, error: "" };
+  if (policy.canPublish) return { ok: true, error: "" };
 
-  return access?.role === "user" && access.email === ownerEmail.trim().toLowerCase()
+  return access && access.email === ownerEmail.trim().toLowerCase()
     ? { ok: true, error: "" }
     : { ok: false, error: "Users can only publish their own OKRs" };
 }

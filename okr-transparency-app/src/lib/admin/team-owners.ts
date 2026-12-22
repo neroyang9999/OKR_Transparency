@@ -4,14 +4,15 @@ export function selectableTeamOwners(users: AdminUser[]) {
   return users.filter((user) => user.enabled && hasCompleteIdentity(user));
 }
 
-export function resolveTeamOwner(users: AdminUser[], team: Pick<AdminTeam, "name" | "owner">) {
+export function resolveTeamOwner(users: AdminUser[], team: Pick<AdminTeam, "name" | "owner" | "ownerEmail">) {
   const candidates = selectableTeamOwners(users);
+  if (team.ownerEmail) return candidates.find(user => user.email === team.ownerEmail) ?? null;
   const configuredOwner = normalize(team.owner);
   const configured = candidates.find((user) => [user.displayName, user.email, ...user.ownerAliases]
     .some((value) => normalize(value) === configuredOwner));
   if (configured) return configured;
 
-  return candidates.find((user) => user.role === "team_leader" && user.teams.includes(team.name))
+  return candidates.find((user) => user.role === "team_leader" && (user.leaderTeams?.length ? user.leaderTeams : user.teams).includes(team.name))
     ?? candidates.find((user) => (user.leaderTeams ?? []).includes(team.name))
     ?? null;
 }
