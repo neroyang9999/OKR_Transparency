@@ -4,7 +4,6 @@ import { redirect } from "next/navigation";
 import { createHash } from "node:crypto";
 import { directEngineering, isSoftware } from "@lab/team-structure.mjs";
 import { myTeams, preferredTeam } from "@/lib/team-organization";
-import { engineeringTargets, referencesMaster } from "@/lib/engineering/team-targets";
 import {opensWorkspace} from "@/lib/quarter-workspace";
 import { ActionQuarterPicker } from "./my/quarter-picker";
 import Link from "next/link";
@@ -39,6 +38,7 @@ import { getTeamEditPolicy } from "@/lib/admin/permissions";
 import type { OkrRecord } from "@/lib/okr/types";
 import { getOkrQualityStats } from "@/lib/okr/graph-validation";
 import { filterDraftByOwner, reconcileDraftProgress } from "@/lib/okr/edit-types";
+import { engineeringTargets, referencesMaster } from "@/lib/engineering/team-targets";
 import { getAlignmentOptions } from "@/lib/okr/alignment-candidates";
 import { readDraft, readPeriodSnapshot, readStoredDraft, recordRevision } from "@/lib/okr/drafts";
 import { memberLinks } from "@/lib/okr/member-links";
@@ -120,7 +120,7 @@ export default async function HomePage({
   // Asked for the editor on a period that takes no OKR changes: show why rather than an editor whose saves fail.
   const editClosedReason = mode === "edit" && canEdit && !okrEditable ? okrEditsClosedReason(selectedPeriodInfo?.status, lang) : "";
   const periodRecords = periodSnapshot.records;
-  const targets = flat && ((mode === "edit" && canEdit && !selectedMember) || referencesMaster(periodRecords))
+  const targets = (baseDraft && !selectedMember) || referencesMaster(periodRecords)
     ? await engineeringTargets(selectedPeriod) : [];
   const alignmentRecords = [...periodRecords, ...targets];
   const prepared = baseDraft ? reconcileDraftProgress(
@@ -145,6 +145,7 @@ export default async function HomePage({
   const alignmentOptions = getAlignmentOptions(alignmentRecords, selectedTeam, adminConfig, selectedMember ? "member" : "team")
     .map(option => ({
       ...option,
+      period: selectedPeriod.replace("-", " ").toUpperCase(),
       owner: ownerLabels[option.id] ?? option.owner,
       ownerNames: names.owner(option.owner)
     }));

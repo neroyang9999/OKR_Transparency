@@ -44,7 +44,7 @@ export default async function MapPage({
   const teamOwners = teamOwnerDisplayNames(users, teams, user => names.user(user)[lang]);
   const memberHref = memberLinks(pageAccess.adminConfig, selectedPeriod, lang);
   const targets = referencesMaster(teamScope.records) ? await engineeringTargets(selectedPeriod) : [];
-  const mapTeams = targets.length ? [
+  const mapTeams = targets.length && !teams.some(team => team.name === "Engineering") ? [
     { id: "eng", name: "Engineering", parentTeam: "", owner: "", enabled: true, color: "blue" },
     ...teams.map(t => ({ ...t, parentTeam: "Engineering" }))
   ] : teams;

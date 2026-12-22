@@ -17,14 +17,10 @@ import { canonicalOwnerName } from "../team-names";
 import type { OkrOwnerScope } from "./owner-scope";
 import { writeAppLog } from "../app-log";
 import { prepareNoteWrite, writeProgressNote, type ProgressNote } from "./progress-notes";
+import { engineeringTargets, referencesMaster } from "../engineering/team-targets";
+import { getAlignmentOptions } from "./alignment-candidates";
 import { previewEnabled } from "../engineering/preview";
 import { organizationForQuarter, visibleQuarterRecords } from "../team-organization";
-import { engineeringTargets, referencesMaster } from "../engineering/team-targets";
-
-export async function validatePeriodGraph(periodId: string, records: OkrRecord[]) {
-  const targets = referencesMaster(records) ? await engineeringTargets(periodId, false) : [];
-  return validateOkrGraph([...records, ...targets]);
-}
 
 const draftPath = path.join(dataDir, "okr-drafts.json");
 const periodSnapshotPath = path.join(dataDir, "okr-period-snapshots.json");
@@ -188,6 +184,25 @@ export async function writeOwnerScopedDraft(draft: OkrDraft, ownerScope: OkrOwne
   return writeDraft(merged, ownerScope.owner, false, true, current.updatedAt);
 }
 
+export async function validatePeriodGraph(period: string, rows: OkrRecord[], changed: OkrRecord[] = [], previous: OkrRecord[] = []) {
+  const master = referencesMaster(rows) ? await engineeringTargets(period, false) : [];
+  const graph = [...rows, ...master];
+  const result = validateOkrGraph(graph);
+  // Keep existing historical references. New links must also pass the picker scope at publish time.
+  const before = new Map(previous.map(row => [row.okr_id, row.aligned_to_id]));
+  const links = changed.filter(row => row.aligned_to_id && row.aligned_to_id !== before.get(row.okr_id));
+  if (links.length) {
+    const config = organizationForQuarter(await readAdminConfig(), period);
+    const allowed = new Set(getAlignmentOptions(graph, links[0].team, config, links[0].objective_scope ?? "team").map(o => o.id));
+    for (const row of links) {
+      if (!allowed.has(row.aligned_to_id!)) {
+        result.errors.push(`${row.okr_id}: 对齐目标不可用，请重新选择。Choose an available alignment target.`);
+      }
+    }
+  }
+  return result;
+}
+
 export async function publishDraft(team: string, periodId: string, teamOwner = team, ownerScope?: OkrOwnerScope, actor = teamOwner, expected?: string): Promise<{ snapshot: OkrSnapshot; errors: string[]; warnings: string[] }> {
   const draft = await readDraft(team, periodId);
   if (expected !== undefined && draft.updatedAt !== expected) throw new DraftConflictError();
@@ -226,7 +241,7 @@ export async function publishDraft(team: string, periodId: string, teamOwner = t
     });
     const nextPeriodRecords = candidate.records;
     const message = `Published ${team} OKR from page editor`;
-    const graphValidation = await validatePeriodGraph(periodId, nextPeriodRecords);
+    const graphValidation = await validatePeriodGraph(periodId, nextPeriodRecords, publishedRecords, currentRecords);
     const qualityValidation = validateOkrRecordQuality(publishedRecords);
     if (graphValidation.errors.length > 0 || qualityValidation.errors.length > 0) {
       return {

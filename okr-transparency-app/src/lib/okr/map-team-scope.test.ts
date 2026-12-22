@@ -107,3 +107,14 @@ function record(teamName: string): OkrRecord {
     last_update: "2026-06-15"
   };
 }
+
+it("retains the referenced cross-team KR and its objective when filtering a team", () => {
+  const rows = [
+    {...record("TPM Team"), aligned_to_id:"HW-K"},
+    {...record("Hardware"), okr_id:"HW-K", parent_id:"Hardware-O1", kr:"Result"},
+    record("Hardware"),
+    {...record("Hardware"), okr_id:"unrelated"}
+  ];
+  expect(buildMapTeamScope(teams,rows,"TPM Team").records.map(r => r.okr_id))
+    .toEqual(["TPM Team-O1","HW-K","Hardware-O1"]);
+});

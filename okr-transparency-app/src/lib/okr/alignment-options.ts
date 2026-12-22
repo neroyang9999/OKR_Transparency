@@ -7,6 +7,9 @@ export type AlignmentOption = {
   owner: string;
   ownerNames?: PersonName;
   title: string;
+  target?: string;
+  period?: string;
+  searchText?: string;
   parentId?: string;
   parentTitle?: string;
   progress: number | null;
@@ -77,7 +80,7 @@ export function alignmentOptionMatchesQuery(option: AlignmentOption, query: stri
 function matchesAlignmentQuery(option: AlignmentOption, normalizedQuery: string) {
   if (!normalizedQuery) return true;
   if (option.ownerNames && matchesPersonName(option.ownerNames, normalizedQuery)) return true;
-  return [option.id, option.kind, option.team, option.owner, option.title, option.parentTitle ?? ""]
+  return [option.id, option.kind, option.team, option.owner, option.title, option.target, option.searchText, option.parentTitle ?? ""]
     .join(" ")
     .toLowerCase()
     .includes(normalizedQuery);

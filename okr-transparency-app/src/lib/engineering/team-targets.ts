@@ -11,7 +11,15 @@ export async function engineeringTargets(period: string, progress = true): Promi
   const prefix = `ENG-${period}-`;
   if (period === planningPeriod) return projectMaster(plan().groups, prefix, () => undefined);
   const data = q4Plan();
-  if (progress) data.entries = await readLiveMonths(data);
+  // Monthly reporting can be unavailable while the read-only goal catalog is still valid.
+  if (progress) {
+    try {
+      data.entries = await readLiveMonths(data);
+    } catch {
+      console.warn("Engineering monthly progress unavailable for alignment");
+      progress = false;
+    }
+  }
   return projectMaster(data.groups, prefix, id => progress ? latestReport(data, id)?.entry : undefined);
 }
 
