@@ -45,8 +45,6 @@
 .profile {min-width:0;flex:1 1 330px}
 .heading {display:flex;align-items:center;flex-wrap:wrap;gap:6px 16px}
 div.quarter {--edge:#dce4ef;--muted:#627185;--blue:#245fe4;min-height:0;padding:0;gap:12px;flex-wrap:nowrap}
-.quarter [data-stage] {white-space:nowrap}
-.quarter [data-stage=active] {font-size:var(--label-size);background:#eaf8f2;color:#147453;border-radius:6px;padding:3px 9px}
 .profile h1 {font-size:var(--page-title);font-weight:650;line-height:1.3;letter-spacing:-.025em}
 .profile p,.row p {color:var(--muted);font-size:var(--label-size);margin-top:4px}
 .links {flex-wrap:wrap;gap:12px 20px;color:#465973}

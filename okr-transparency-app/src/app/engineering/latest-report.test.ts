@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { latestReport, latestReports } from "./latest-report";
+import { latestReport, latestReports, reportNotes, reportTrend } from "./latest-report";
 import { monthKey, type Entry, type Q4Plan } from "./model";
 
 const row = { owner: "Owner", title: "Title", short: "Title", goal: "Goal", original: "Goal" };
@@ -62,4 +62,26 @@ it.skipIf(!existsSync(snapshot))("matches the published Q4 average and updates o
   const mixed = latestReports({ ...plan, entries });
   expect(mixed[id]).toEqual({ month: 12, entry: december });
   expect(Object.values(mixed).filter(report => report?.month === 11)).toHaveLength(11);
+});
+
+describe("Q4 month trend", () => {
+  it("shows all three months and marks a comparable drop", () => {
+    expect(reportTrend(data, "a", false)).toBe("100 → 62.5 → 0");
+    expect(reportNotes(data, "a", false)).toEqual(["比 11 月低 62.5 分"]);
+    expect(reportTrend(data, "b", true)).toBe("100 → 62.5 → due");
+    expect(reportNotes(data, "b", true)).toEqual(["37.5 pts below Oct"]);
+    expect(reportNotes(data, "c", false)).toEqual([]);
+    expect(reportNotes(data, "d", false)).toEqual([]);
+  });
+  it("leaves October out once the target changed and stops at a handoff", () => {
+    const changed: Q4Plan = { ...data, changes: { b: { kind: "改写", note: "" }, a: { kind: "移交", note: "" } } };
+    expect(reportTrend(changed, "b", false)).toBe("— → 62.5 → 待填");
+    expect(reportNotes(changed, "b", false)).toEqual([]);
+    expect(reportTrend(changed, "a", false)).toBe("— → 62.5 → 移交");
+  });
+  it("says when nothing moved for three months", () => {
+    const zero = entry(0, "No result");
+    const flat: Q4Plan = { ...data, entries: { "a@10": zero, "a@11": zero, "a@12": zero } };
+    expect(reportNotes(flat, "a", false)).toEqual(["连续三个月为 0"]);
+  });
 });

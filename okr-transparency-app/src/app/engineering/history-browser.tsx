@@ -11,14 +11,17 @@ import { PastBoard } from "./past-board";
 import { activePeriod, quarterHref } from "./model";
 import { Wording } from "./wording";
 
-export function HistoryBrowser({ period, teams, selected, lang, past }: {
-  period: string; teams: ArchiveTeam[]; selected?: string; lang: Lang;
-  past?: PastQuarter | null;
-}) {
+type Props = { period: string; teams: ArchiveTeam[]; selected?: string; lang: Lang; past?: PastQuarter | null };
+
+export function HistoryBrowser(props: Props) {
+  return props.period === activePeriod ? <TeamDocuments {...props}/>
+    : <PastBoard teams={props.teams} selected={props.selected} data={props.past} english={props.lang === "en"}/>;
+}
+
+function TeamDocuments({ period, teams, selected, lang, past }: Props) {
   const [query, setQuery] = useState("");
   const params = useSearchParams();
   const group = matchingTeam(teams.map(t => t.name), params.get("group") ?? params.get("scope") ?? selected);
-  const archived = period !== activePeriod;
   const zh = lang === "zh";
   const term = query.trim().toLowerCase();
   const matches = (text: string) => text.toLowerCase().includes(term);
@@ -34,7 +37,6 @@ export function HistoryBrowser({ period, teams, selected, lang, past }: {
     ) };
   }).filter(t => t.objectives.length || matches(t.name));
   const current = filtered.find(t => t.name === group) ?? filtered[0];
-  const master = teams.find(team => team.name === current?.name);
   const hasMetrics = current?.objectives.some(o => o.results.some(r => r.owner));
   const count = (team: ArchiveTeam) => team.objectives.reduce((n, o) => n + o.results.length, 0);
 
@@ -59,8 +61,7 @@ export function HistoryBrowser({ period, teams, selected, lang, past }: {
           ))}
         </nav>
       </aside>
-      {archived && current && master ? <PastBoard key={master.name} team={master} visible={current.objectives} data={past} english={!zh}/>
-        : <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-800">
+      <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-800">
         {!current ? <p className="p-6 text-sm text-slate-500">{zh ? "本季度没有匹配的团队或目标" : "No matches this quarter"}</p> : <>
           <div className="flex flex-wrap items-center gap-3 px-5 py-4">
             <h2 className="text-xl font-semibold">{current.name}</h2>
@@ -114,7 +115,7 @@ export function HistoryBrowser({ period, teams, selected, lang, past }: {
             </div>;
           })}
         </>}
-      </section>}
+      </section>
     </div>
   );
 }

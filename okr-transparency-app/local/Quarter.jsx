@@ -2,7 +2,7 @@ import {canActivate} from './calendar.mjs'
 import React,{useState} from 'react'
 import {QuarterPicker} from '@/app/engineering/quarter-picker'
 import {ActionQuarterPicker} from '@/app/my/quarter-picker'
-import {actionQuarterCaption} from '@/app/my/quarter'
+import {actionQuarterCaption,actionQuarterStage} from '@/app/my/quarter'
 import {routeMap} from './local'
 import {byId} from './model.mjs'
 
@@ -14,9 +14,9 @@ export function QuarterControl({ctx}){
     const q=new URLSearchParams({period:row.id})
     if(ctx.english)q.set('lang','en')
     return {id:row.id,href:path+'?'+q,stage:row.source==='workspace'?row.status:undefined,
-      caption:actionQuarterCaption(row,ctx.english)}
+      phase:actionQuarterStage(row),caption:actionQuarterCaption(row,ctx.english)}
   })
-  return <QuarterPicker current={ctx.period} choices={choices} english={ctx.english} compact={!ctx.master} onSwitch={ctx.switchQuarter}/>
+  return <QuarterPicker current={ctx.period} choices={choices} english={ctx.english} compact={!ctx.master} status={ctx.master?ctx.phaseLabel:undefined} onSwitch={ctx.switchQuarter}/>
 }
 
 export default function Quarter({ctx}){

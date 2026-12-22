@@ -1,8 +1,9 @@
-import React, { useEffect } from 'react'
+import React, { useEffect, useState } from 'react'
 import { ProgressPicker, progressSummary } from './Progress'
 import { CalendarDays, ChartNoAxesColumn, ChevronDown, ChevronRight, CircleHelp, FilePenLine, Flag, History, ListCollapse, ListFilter, Minimize2, PencilLine, Plus, Presentation, TrendingUp, TriangleAlert, UserRound, UsersRound, X } from 'lucide-react'
 import { MemberName } from "@lab/local"
 import {Quarter} from '@/app/engineering/quarter'
+import {Overview,scoreStatus} from '@/app/engineering/overview'
 import { ProgressTrack } from '@/app/engineering/monthly'
 import b from '@/app/engineering/board.module.css'
 import q from '@/app/engineering/quarter.module.css'
@@ -124,7 +125,6 @@ export default function Engineering({ ctx }) {
         </div>
       </> : <>
         {ctx.periodControl}
-        <span className={b.phase}>{ctx.phaseLabel}</span>
         <div className={b.right + ' ' + local.actions}>
           {!monthly && <>
             {ctx.period === '2027-q1' && <button className={b.source} onClick={() => open('source')}>{t('原始文档', 'Source')}</button>}
@@ -140,7 +140,6 @@ export default function Engineering({ ctx }) {
     </div>
     {!meeting && (master.length>0 || monthly) && <div className={b.toolbar} data-report={monthly}>
       {ctx.db.stage==='setting'?<span className={b.planLabel}>{t('季度计划','Quarterly plan')}</span>:progressPicker}
-      {!monthly && <span className={b.stats}>{visible.length} {t('个目标', 'objectives')}　·　{shown.length} {t('条 KR', 'KRs')}</span>}
       {master.some(needsTeam)&&<button className={b.pending} onClick={()=>setFilter({org:'',group:'',owner:'',metric:'',status:filter.status==='waiting'?'all':'waiting'})}>{master.filter(needsTeam).length} {t('条待分配','unassigned')}</button>}
       <div className={b.filters + ' ' + local.filters}>
         {options('org', t('按团队筛选', 'Filter by team'), t('全部团队', 'All teams'),
@@ -175,6 +174,7 @@ export default function Engineering({ ctx }) {
 }
 
 function QuarterPlan({ctx,visible,folded,t}) {
+  const [picked,setPicked]=useState('')
   const imported=ctx.db.importedMaster
   const planning=imported&&ctx.db.stage==='setting'
   const groups=visible.map(o=>{
@@ -204,12 +204,26 @@ function QuarterPlan({ctx,visible,folded,t}) {
     },
     editor:id=>writable(byKey.get(id))&&ctx.progressRow(id)
   }
-  return <Quarter groups={display} owner="" filter="" changes={[]} revision={false} english={ctx.english}
-    updates={planning?undefined:{latest:{},changes:{}}} slots={slots} collapsed={groups.filter(o=>folded.includes(o.name)).map(o=>o.id)}
+  const rows=groups.flatMap(o=>o.rows)
+  const setting=ctx.db.stage==='setting'
+  const statusOf=kr=>{
+    const g=byKey.get(kr.id)
+    return g.terminated?'stopped':scoreStatus(needsTeam(g)?null:g.finalScore)
+  }
+  const dated=rows.filter(g=>g.timeline?.length).length
+  // A filter or an update can empty the chosen status. Show the remaining rows instead of a blank table.
+  const pick=setting?(picked==='dates'&&dated?picked:''):rows.some(g=>statusOf(g)===picked)?picked:''
+  return <>
+    <Overview objectives={groups.length} statuses={rows.map(statusOf)} english={ctx.english} picked={pick} onPick={setPicked}
+      note={setting?t('规划中，暂无成绩','Planning, no scores yet'):t('按每条 KR 最近一次更新','Latest update for each KR')}
+      chips={setting?dated?[{id:'dates',label:dated+t(' 条有里程碑',' with milestones')}]:[]:undefined}/>
+    <Quarter groups={display} owner="" filter={pick} statusOf={statusOf} changes={[]} revision={false} english={ctx.english}
+    updates={planning?undefined:{latest:{},changes:{}}} slots={slots} collapsed={pick?[]:groups.filter(o=>folded.includes(o.name)).map(o=>o.id)}
     onDetail={ctx.openGoal} onReset={()=>ctx.setFilter({collapsed:[]})} onToggle={id=>{
       const {name}=groups.find(o=>o.id===id)
       ctx.setFilter({collapsed:folded.includes(name)?folded.filter(v=>v!==name):[...folded,name]})
     }}/>
+  </>
 }
 
 function LatestResult({g,ctx,t}) {

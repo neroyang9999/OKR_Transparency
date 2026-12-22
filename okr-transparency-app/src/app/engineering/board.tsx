@@ -154,9 +154,8 @@ export function EngineeringBoard({data:initial,choices,personAtStart,startMonth,
       <h1>{meeting?(english?"Engineering progress":"工程 OKR 完成度"):(english?"Engineering OKRs":"工程总表")}</h1>
       {meeting?<><span className={s.subtitle}>2027 Q1　{simulated}</span><div className={s.right}>{months}
         <button className={s.outline} onClick={toggleMeeting}>{english?"Exit":"退出会议"}</button></div></>:<>
-        <QuarterPicker current={period} choices={choices} english={english} revision={revision} />
-        {production ? <span className={s.phase} data-revision={false}>{status}</span> :
-        <label title={english?"Local preview stage":"切换本地预览状态"} className={s.phase} data-revision={revision}>{status}<ChevronDown size={14}/>
+        <QuarterPicker current={period} choices={choices} english={english} revision={revision} status={production ? undefined : null}/>
+        {!production && <label title={english?"Local preview stage":"切换本地预览状态"} className={s.phase} data-revision={revision}>{status}<ChevronDown size={14}/>
           <select aria-label={english?"Preview stage":"切换预览状态"} value={revision?"revision":"planning"} onChange={e=>setRevision(e.target.value==="revision")}>
             <option value="planning">{quarterStatus(period,english)}</option>
             <option value="revision">{quarterStatus(period,english,true)}</option>

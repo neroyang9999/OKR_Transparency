@@ -3,6 +3,8 @@ import type { LocalizedText } from "../../lib/okr/types";
 export type Entry = { score: number; note: string; noteLocalized?: LocalizedText; flag: boolean };
 export type Kr = {
   id: string;
+  /** Number in the source document, when it differs from the row position. */
+  label?: string;
   title: string;
   short: string;
   owner: string;
@@ -43,6 +45,9 @@ export function isHandedOff(plan: Q4Plan | undefined, id: string, month: number)
 }
 export function monthLabel(month: number, english: boolean) {
   return english ? ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][month - 1] : month + " 月";
+}
+export function monthSpan(start: number, english: boolean) {
+  return [0, 1, 2].map(i => english ? monthLabel(start + i, true) : start + i).join(" → ") + (english ? "" : " 月");
 }
 export function quarterStatus(id: string, english: boolean, revision = false) {
   if (id === activePeriod) return english ? "In progress" : "进行中";

@@ -58,7 +58,7 @@ export function Archive({ctx}){
   const showBoard=master&&plan
   const title=master?'工程总表':teamPage?'团队 OKR':({my:'我的行动',map:'对齐视图',stats:'团队统计',search:'搜索 OKR'})[page]
   return <div>
-    <div className={b.board} data-quarter="q4"><div className={b.hero}><h1>{title}</h1>{periodControl}<span className={b.archived}><LockKeyhole size={14}/>历史只读</span>
+    <div className={b.board} data-quarter="q4"><div className={b.hero}><h1>{title}</h1>{periodControl}{!master&&<span className={b.archived}><LockKeyhole size={14}/>历史只读</span>}
       <div className={b.right}><button className={b.source} onClick={()=>ctx.switchQuarter(ctx.periods.find(id=>ctx.periodsData[id].stage==="active")||ctx.periods.at(-1))}>回到最新季度</button></div>
     </div></div>
     {a.official&&!master?<HistoricalRecords ctx={ctx}/>:showBoard?<div className={b.board}><QuarterPlan groups={plan.groups} english={english} onDetail={select}

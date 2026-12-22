@@ -5,13 +5,13 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronDown, ExternalLink, FilePenLine, Minimize2, Presentation } from "lucide-react";
 import { MemberName } from "../../components/member-name";
 import { Overlay } from "./board";
-import { activePeriod, isHandedOff, monthKey, monthLabel, type Entry, type Kr, type Q4Plan } from "./model";
+import { activePeriod, isHandedOff, monthKey, monthLabel, monthSpan, type Entry, type Kr, type Q4Plan } from "./model";
 import { periodStageLabel } from "../../lib/period-stages";
 import type { AdminPeriodStatus } from "../../lib/admin/config";
 import { changeLabel, Monthly } from "./monthly";
 import { confirmLeave, useMonthEntries } from "./month-editor";
 import { localizedQ4 } from "./q4-english";
-import { latestReports } from "./latest-report";
+import { latestReports, reportNotes, reportTrend } from "./latest-report";
 import { QuarterPlan } from "./quarter";
 import type { ArchiveTeam } from "../../lib/engineering/archive";
 import { Wording, wording } from "./wording";
@@ -162,8 +162,7 @@ export function Q4Board({data: initial, choices, initialPerson, english, stage =
           <button className={s.outline} onClick={toggleMeeting}><Minimize2 size={15}/>{english ? "Exit" : "退出会议"}</button>
         </div>
       </> : <>
-        <QuarterPicker current={activePeriod} choices={choices} english={english}/>
-        <span className={s.phase}>{periodStageLabel(stage, english ? "en" : "zh")}</span>
+        <QuarterPicker current={activePeriod} choices={choices} english={english} status={periodStageLabel(stage, english ? "en" : "zh")}/>
         <div className={s.right}>
           {(!monthly || !published) && (!production || due.length > 0) && <button className={s.outline} disabled={!due.length} onClick={() => fill(due.find(kr => !entries[monthKey(kr.id,12)]) ?? due[0])}>
             <FilePenLine size={16}/>{english ? "Update Dec" : "填报 12 月"}
@@ -194,7 +193,11 @@ export function Q4Board({data: initial, choices, initialPerson, english, stage =
       onDetail={setDetail}/>
       : <>
         {stale && <p role="alert" className={s.revisionNote}>{english ? "Refresh failed. Showing the last available data." : "刷新失败，当前显示上次读取的数据。"}</p>}
-        <QuarterPlan tabs={tabs} groups={planGroups} updates={{latest, changes:data.changes}} english={english} onDetail={setDetail}/>
+        <QuarterPlan tabs={tabs} groups={planGroups} updates={{
+          latest, changes: data.changes, months: monthSpan(10, english),
+          trend: Object.fromEntries(all.map(kr => [kr.id, reportTrend(data, kr.id, english)])),
+          notes: Object.fromEntries(all.map(kr => [kr.id, reportNotes(data, kr.id, english)]))
+        }} english={english} onDetail={setDetail}/>
       </>}
     {message && <div role="status" className={s.toast}>{message}</div>}
     {detail && <Q4Detail english={english} kr={detail} data={data} rawEntries={rawEntries} month={monthly ? month : latest[detail.id]?.month ?? 11} person={person}
