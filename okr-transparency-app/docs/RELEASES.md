@@ -6,6 +6,15 @@
 
 <!-- 每次追加一节，复制发布手册的记录模板 -->
 
+### 2026-12-22 21:30 · v0.13.0 · 已上线，Q1 已接入并保持制定中
+
+- neroyang9999 负责发布。包含 [#68](https://github.com/neroyang9999/OKR_Transparency/pull/68) 上版台账、[#69](https://github.com/neroyang9999/OKR_Transparency/pull/69) 总表接入与共用进展、[#70](https://github.com/neroyang9999/OKR_Transparency/pull/70) 版本说明。团队可承接总表 KR，启动季度后共用月报。
+- 上一版 v0.12.1，原修订 `okr-transparency-app-v0121-pr63-pr64-decd2307` 在接入前恢复副本读写通过。接入后旧版日历不兼容，禁止直接回切。异常时暂停写入并使用兼容版本或另行批准的恢复方案。
+- 主线 `b939b0856714281e0d907b564c843c50b0f4f651`，远端标签 `v0.13.0`，[主线 CI](https://github.com/neroyang9999/OKR_Transparency/actions/runs/51029906237) 通过。构建 `b1022e75-6738-4a67-b050-9dcf3f59a0b2`，镜像 `sha256:43213b82bb7f793869676f98c4267e59319cf6c70038148faa70e9ee25aea225`。
+- L3。接入前全库导出已在隔离库还原，逐文档核对 ID 与字段。旧镜像读写和新版导入、越权保护、承接、单次填报及回读演练通过。接入前网络中断后复核主线、流量、备份及全库指纹一致。另完成接入后的全库导出。受控证据 v0130-recovery。
+- 候选 `okr-transparency-app-v0130-pr69-pr70-b939b085` 在 0% 流量下核对镜像、配置、IAP 和登录请求。首批页面响应最高 10.11 秒，三页复测均低于 1 秒。21:30 同一修订切至 100%，正式域名与候选各 9 个页面验收通过。浏览器自动化启动失败，使用登录请求、修订日志、隔离渲染和存储回读验证，未直接检查线上 DOM。
+- 21:32 经核验的管理员在受控环境调用合并版导入逻辑，核对演练结果与实际名册后，通过 Firestore 事务仅创建季度版本和索引。复查既有记录和更新时间未变，工作台、季度目录、总表、团队、我的行动、对齐和 Q4 请求正常。无生产填报或启动操作，未回切。受控证据 v0130-smoke。
+
 ### 2026-12-22 11:00 · v0.12.1 · 已上线
 
 - neroyang9999 负责发布。包含 [#62](https://github.com/neroyang9999/OKR_Transparency/pull/62) 上版台账、[#63](https://github.com/neroyang9999/OKR_Transparency/pull/63) 跨团队对齐（v0.11.4 未单独上线）、[#64](https://github.com/neroyang9999/OKR_Transparency/pull/64) 季度组织、拆分与 KR 交接、[#65](https://github.com/neroyang9999/OKR_Transparency/pull/65) 版本说明、[#66](https://github.com/neroyang9999/OKR_Transparency/pull/66) v0.12.0 构建失败记录和 [#67](https://github.com/neroyang9999/OKR_Transparency/pull/67) 独立编译修复与 CI。2026 Q4 起各团队直属 Engineering，历史季度保留原组织。
