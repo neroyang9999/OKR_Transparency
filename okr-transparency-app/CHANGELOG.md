@@ -4,6 +4,8 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
+## v0.14.0 - 2026-12-23
+
 - Save workspace drafts after a short pause instead of on every keystroke, keep typing through lost connections and expired sign-ins, and offer a choice when two people changed the same draft. Publishing no longer fails because someone else published first.
 - Let team leads and administrators file progress for an owner, with the record showing who filed it, and let the Engineering lead maintain the master plan. A closing quarter can still change who reports.
 - Show personal OKRs to everyone in the workspace, count them in team statistics, and give company colleagues without an account the live quarter read-only instead of an outdated copy.
@@ -11,6 +13,8 @@ All notable product changes are recorded here. This project follows Semantic Ver
 - Keep organization changes working when someone has left or was just added, keep KR owners when a team is split, spread a team over existing teams, and let merged members move on.
 - Rewording a KR keeps its reports. A real change of target asks for a review with the previous answer filled in.
 - Show administrators what is still missing in the current quarter, with a reminder list to copy. Release builds now stop when private Engineering snapshots are incomplete.
+- Keep a form open while colleagues save other things. When the same KR or team changed, close it and name who changed it instead of overwriting their version. Submitting progress no longer clears text typed meanwhile or in another tab.
+- List only the December results still missing from the Engineering master in 2026 Q4 My Actions, and include them in the administrators' reminder list.
 
 ## v0.13.1 - 2026-12-22
 
