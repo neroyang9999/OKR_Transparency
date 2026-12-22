@@ -4,6 +4,8 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
+## v0.13.0 - 2026-12-22
+
 - Import the existing 2027 Q1 Engineering plan once, retain milestones and revision history, and let teams claim master KRs and report progress once across both views.
 
 ## v0.12.1 - 2026-12-22
