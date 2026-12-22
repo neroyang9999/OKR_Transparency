@@ -4,6 +4,8 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
+## v0.13.1 - 2026-12-22
+
 - Show the whole quarter on one Engineering table with full acceptance criteria, month-by-month scores and reasons for missing results. Summarise KRs by status, offer team shortcuts only in quarters that had teams, and use a compact quarter menu with its phase inside the button.
 
 ## v0.13.0 - 2026-12-22
