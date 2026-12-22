@@ -6,6 +6,15 @@
 
 <!-- 每次追加一节，复制发布手册的记录模板 -->
 
+### 2026-12-22 22:22 · v0.13.1 · 已上线
+
+- neroyang9999 负责发布。包含 [#71](https://github.com/neroyang9999/OKR_Transparency/pull/71) 上版台账、[#72](https://github.com/neroyang9999/OKR_Transparency/pull/72) 工程总表合成一张表、[#73](https://github.com/neroyang9999/OKR_Transparency/pull/73) 版本说明。历史季度与当前季度共用一张表，验收标准全文展示，新增状态概览和三个月分数，季度下拉改为窄列表。
+- 上一版 v0.13.0，保留回切修订 `okr-transparency-app-v0130-pr69-pr70-b939b085`。本次无数据结构变化，可直接切回该修订。Q1 已接入工作台，不能退到更早版本。
+- 主线 `831894aa743934d459e903ad9787a3e4e337f45a`，远端标签 `v0.13.1`，[主线 CI](https://github.com/neroyang9999/OKR_Transparency/actions/runs/51078024980) 通过。构建 `12dc559d-d738-4d03-bfeb-6534b91e7735`，镜像 `sha256:bab0a72fead4fe673df2d0c5f0b8202311f736654c7cd888a8d23781c351c1bb`。
+- L2。以页面展示为主，并修正筛选时的目标均值。不涉及迁移、批量写入、权限或接口，未做恢复演练和全库指纹比对。实际上传的 331 个源码文件与主线一致，10 个私有快照与 v0.13.0 相同。
+- 候选 `okr-transparency-app-v0131-pr71-pr73-831894aa` 在 0% 流量下核对镜像摘要，环境变量、资源、并发和扩缩容与上版一致。以管理员登录态在浏览器中只读核对 2025 Q4 至 2027 Q1 六个季度的总表、Q4 月报、Q1 团队页、我的行动和对齐视图，KR 数、状态分布和均值与快照一致，无警告或错误日志。未以普通成员和 TL 账号逐一登录，未在生产执行写入测试。
+- 22:22 同一修订切至 100%。正式域名复查总表、团队、我的行动、对齐和管理页，管理页显示 v0.13.1。切流后首批 55 个请求均为 200，最高 2.06 秒，未回切。全程使用一个可见测试页签，已关闭。
+
 ### 2026-12-22 21:30 · v0.13.0 · 已上线，Q1 已接入并保持制定中
 
 - neroyang9999 负责发布。包含 [#68](https://github.com/neroyang9999/OKR_Transparency/pull/68) 上版台账、[#69](https://github.com/neroyang9999/OKR_Transparency/pull/69) 总表接入与共用进展、[#70](https://github.com/neroyang9999/OKR_Transparency/pull/70) 版本说明。团队可承接总表 KR，启动季度后共用月报。
