@@ -4,6 +4,10 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
+## v0.14.1 - 2026-12-23
+
+- Keep the very first character typed into a new monthly update. v0.14.0 was built but not deployed because of this.
+
 ## v0.14.0 - 2026-12-23
 
 - Save workspace drafts after a short pause instead of on every keystroke, keep typing through lost connections and expired sign-ins, and offer a choice when two people changed the same draft. Publishing no longer fails because someone else published first.

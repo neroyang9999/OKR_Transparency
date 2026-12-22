@@ -73,11 +73,12 @@ export function dropDrafts(list){
 export const draftReplaced=key=>workspace.drafts[key]?.replaced||0
 const none={}
 export function useDraftBody(key){
- return useSyncExternalStore(sync.subscribe,()=>workspace.drafts[key]?.body||none,()=>none)
+ // Read from where the edit lands. The page would otherwise miss the very first change to a new draft.
+ return useSyncExternalStore(sync.subscribe,()=>sync.get(owner(),key)?.body||none,()=>none)
 }
 /** saved, pending, saving, offline, signin, server, busy, conflict or failed. */
 export function useDraftStatus(key){
- return useSyncExternalStore(sync.subscribe,()=>workspace.drafts[key]?.status||'saved',()=>'saved')
+ return useSyncExternalStore(sync.subscribe,()=>sync.get(owner(),key)?.status||'saved',()=>'saved')
 }
 function useUnsavedDrafts(){
  useEffect(()=>{
