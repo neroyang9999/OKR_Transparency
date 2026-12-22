@@ -68,6 +68,16 @@ describe("Engineering quarterly tables", () => {
 });
 
 describe("Q1 localization", () => {
+  it("shows milestones alongside workspace owners until reporting starts", () => {
+    const groups = [{ ...data.groups[0], rows: [{ ...kr, timeline: [["1/01", "Start", "S"] as [string,string,string]] }] }];
+    const slots = {owner: () => "Owner A", progress: () => "Report A", editor: () => null, mean: () => null};
+    const html = renderToStaticMarkup(<Quarter groups={groups} slots={slots} changes={[]} owner="" filter=""
+      english revision={false} collapsed={[]} onToggle={vi.fn()} onDetail={vi.fn()} onReset={vi.fn()}/>);
+    expect(html).toContain("Owner A");
+    expect(html).toContain("1/01");
+    expect(html).not.toContain("Report A");
+  });
+
   it("shows the translated criteria and note without repeating source text", () => {
     const props = { ...englishQ1(data), owner: "", english: true, revision: true, collapsed: [],
       onToggle: vi.fn(), onDetail: vi.fn(), onReset: vi.fn() };

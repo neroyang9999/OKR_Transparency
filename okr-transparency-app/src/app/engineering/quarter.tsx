@@ -185,7 +185,7 @@ export function Quarter({ groups, owner, filter, english, revision, changes, col
                     {kr.note && <small>{english ? kr.note : readable(kr.note)}</small>}
                   </span>
                   {slots ? <span className={s.owner}>{slots.owner(kr.id)}</span> : pending(kr) ? <span className={s.pending}>{english ? "TBD" : "待确认"}</span> : <span className={s.owner}><MemberName href={kr.ownerHref}>{kr.owner}</MemberName></span>}
-                  {slots ? slots.progress(kr.id) : updates ? <>
+                  {slots && updates ? slots.progress(kr.id) : updates ? <>
                     <span className={s.score}>
                       {report && <i aria-hidden><i style={{width: report.entry.score + "%"}}/></i>}
                       <b>{report ? report.entry.score + "%" : "—"}</b>

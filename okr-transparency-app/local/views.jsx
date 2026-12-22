@@ -2,7 +2,7 @@ import Copy from './Copy'
 import {current as currentWorkspace} from './client'
 import React,{createContext,useContext,useEffect,useState} from 'react'
 import {Target,CheckCheck,Clock3,Flag,GitPullRequest,ArrowRight,ChevronDown,ChevronRight,Search,Link2,ArrowRightLeft,Plus,Pencil,UsersRound,FileText,RotateCcw,Inbox,CheckCircle2,ClipboardCheck,TriangleAlert,ArrowDownToLine,CornerDownRight,X,PenLine,Layers3,ArrowUpRight} from 'lucide-react'
-import {required,due,canConfirm,acceptanceConflict,kindLabel,periodName,byId,clean,months,canWrite,attention,watch,needsTeam,project,leads,filed,scopeTeam} from './model.mjs'
+import {required,due,canConfirm,acceptanceConflict,kindLabel,periodName,byId,clean,months,canWrite,attention,watch,needsTeam,project,leads,filed,scopeTeam,planOwner} from './model.mjs'
 
 import Transfer from './Transfer.jsx'
 import Org from './Org.jsx'
@@ -39,7 +39,7 @@ export function useScope(ctx){
   const {rows,teams,team,filter,master,manager,actor,candidates}=ctx
   const unit=team?.id
   const allRows=rows.filter(g=>master?g.master:scopeTeam(g)===unit)
-  const scoped=allRows.filter(g=>(!master||((!filter.org||scopeTeam(g)===filter.org)&&(!filter.owner||filter.owner===g.owner)&&(!filter.group||filter.group===(g.boardGroup||g.group))))&&matching(g,filter.q||''))
+  const scoped=allRows.filter(g=>(!master||((!filter.org||scopeTeam(g)===filter.org)&&(!filter.owner||filter.owner===planOwner(g))&&(!filter.group||filter.group===(g.boardGroup||g.group))))&&matching(g,filter.q||''))
   const assigned=allRows.filter(g=>canWrite(g,actor)&&due(g))
   const backlog=clean([...rows.filter(g=>needsTeam(g)&&g.suggest===unit).map(g=>g.id),
     ...candidates.filter(c=>c.home===unit).map(c=>c.match)])
@@ -137,7 +137,12 @@ function Detail({g}){
       const reason=window.prompt('从 '+monthLabel(month)+'起停止计入应更新，保留此前进展和未解决事项。请填写终止原因。')?.trim()
       if(reason)change({action:'terminate',unit:g.team,label:g.title+' · 终止 · '+reason,changes:[{id:g.id,terminated:true,reason}]})
     }}><Copy en="Stop KR">终止 KR</Copy></button>}
-    {raw(g).length>0&&<details><summary>查看 Q1 英文原文</summary>{raw(g).map((v,i)=><p key={i}>{v}</p>)}</details>}
+    {g.sourceOwner&&<div className="box stack tight">
+      <b><Copy en="Original owner">总表原负责人</Copy> · {g.sourceOwner}</b>
+      {g.note&&<p>{g.note}</p>}{g.extra&&<p>{g.extra}</p>}
+      {g.timeline?.map(([date,label])=><p key={date}>{date} · {label}</p>)}
+    </div>}
+    {raw(g).length>0&&<details><summary>查看 Q1 英文原文</summary>{raw(g).map((v,i)=><p className="whitespace-pre-line" key={i}>{v}</p>)}</details>}
     {g.personal&&g.alignedObjectiveId&&<section><h3><Copy en="Team objective">对齐的团队目标</Copy></h3>
       <p>{rows.find(r=>r.team===g.team&&r.objectiveId===g.alignedObjectiveId)?.group||<Copy en="Target changed">原目标已变更</Copy>}</p></section>}
     {g.supports.length>0&&<section><h3>{g.personal?'对齐的团队结果':'支持的目标'}</h3>{g.supports.map(id=><Relation key={id} x={byId(rows,id)}/>)}</section>}
@@ -163,6 +168,11 @@ function Relation({x}){
 function Info(){
   const {modal,open,go,db,all,rows,teams,manager,actor,period,canPlan,monthLabel}=useApp()
   const [q,setQ]=useState('')
+  if(modal.kind==='source')return <div className="stack">
+    {(db.importedMaster?db.events[0].changes:rows).filter(g=>g.sourceText).map(g=>
+      <div className="box stack tight" key={g.id}><b>{g.id} · {g.groupEn||g.group}</b>
+        <p className="whitespace-pre-line">{g.sourceText}</p></div>)}
+  </div>
   if(modal.kind==='held')return <div className="stack"><p><Copy en="Read-only draft · Copy to keep">只读草稿，可复制保存</Copy></p>{modal.saved.groups.map(o=><div key={o.key}><b>{o.title}</b>{o.rows.map(r=><p key={r.key}>{r.title}　{r.criterion}</p>)}</div>)}</div>
   if(modal.kind==='teamReview')return <div className="stack">{teams.filter(t=>t.id!=='eng'&&(canPlan||t.lead===actor||teams.find(s=>s.id===t.parent)?.lead===actor)).map(t=>{
     const assigned=rows.filter(r=>r.team===t.id&&!r.terminated)
@@ -179,6 +189,13 @@ function Info(){
   if(modal.kind==='log'){
     const entries=[...db.events.filter(e=>!e.personal||e.by===actor),...db.reports.filter(r=>r.at&&byId(all,r.id)).map(r=>({...r,label:r.by+' 更新了 '+(byId(all,r.id)?.title||r.id),desc:r.actual}))].sort((a,b)=>b.at-a.at)
     return <div className="stack"><p>团队变更按操作时间倒序排列。</p>
+      {db.importedMaster&&<details><summary><Copy en="Before import">接入前的修订记录</Copy> · {db.importedMaster.changes.length}</summary>
+        {db.importedMaster.changes.map(c=><div className="event" key={c.id}>
+          <b>{byId(db.events[0].changes,c.id)?.title}</b>
+          {c.before&&<p><Copy en="Before">原</Copy> · {c.from}</p>}<p>{c.to.replaceAll('**','')}</p>
+          {c.before&&<p className="whitespace-pre-line">{c.before}</p>}
+        </div>)}
+      </details>}
       {!entries.length&&<div className="empty">暂无变更</div>}
       {entries.map((e,i)=><div className="event" key={i}><b>{e.label}</b>
         <p>{monthLabel(e.month)} · {new Date(e.at).toLocaleString('zh-CN')}</p>

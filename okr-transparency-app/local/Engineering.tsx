@@ -8,7 +8,8 @@ import b from '@/app/engineering/board.module.css'
 import q from '@/app/engineering/quarter.module.css'
 import s from '@/app/engineering/monthly.module.css'
 import local from './Engineering.module.css'
-import { canWrite, filed, required, due, scopeTeam, needsTeam, clean, watch } from './model.mjs'
+import { canWrite, filed, required, due, scopeTeam, needsTeam, planOwner, clean, watch } from './model.mjs'
+import { englishQ1 } from '@/app/engineering/q4-english'
 
 // The published table requires a score. Here a written report can have no percentage.
 const pct = n => n == null ? '—' : Number(n.toFixed(1)) + '%'
@@ -78,7 +79,7 @@ export default function Engineering({ ctx }) {
   const groups = displayGroups(ctx, master)
   const visible = groups.filter(g => g.rows.length)
   const shown = visible.flatMap(g => g.rows)
-  const people = clean(master.map(g => g.owner))
+  const people = clean(master.map(planOwner))
   const teamName = id => id === 'waiting' ? t('待确认团队', 'Unassigned') : teams.find(x => x.id === id)?.name || id
   const folded = filter.collapsed || []
   const allClosed = !!visible.length && visible.every(g => folded.includes(g.name))
@@ -174,7 +175,13 @@ export default function Engineering({ ctx }) {
 }
 
 function QuarterPlan({ctx,visible,folded,t}) {
-  const groups=visible.map(o=>({...o,cn:o.label,en:o.label}))
+  const imported=ctx.db.importedMaster
+  const planning=imported&&ctx.db.stage==='setting'
+  const groups=visible.map(o=>{
+    const source=imported&&ctx.db.events[0].changes.find(r=>r.group===o.name)
+    return {...o,cn:o.label,en:source?.groupEn||o.label}
+  })
+  const display=ctx.english&&imported?englishQ1({groups,entries:{},teams:[],changes:[],translations:imported.translations}).groups:groups
   const byKey=new Map<string,(typeof groups)[number]['rows'][number]>(groups.flatMap(o=>o.rows.map(r=>[r.id,r])))
   const writable=g=>!g.accepted&&g.owner&&canWrite(g,ctx.actor)
   const slots={
@@ -184,7 +191,7 @@ function QuarterPlan({ctx,visible,folded,t}) {
     },
     owner:id=>{
       const g=byKey.get(id)
-      return <>{g.owner?<MemberName href={g.owner}>{g.owner}</MemberName>:t('待团队承接','Unassigned')}
+      return <>{g.owner?<MemberName href={g.owner}>{g.owner}</MemberName>:g.sourceOwner==='待确认'?t('待确认','TBD'):planOwner(g)||t('待团队承接','Unassigned')}
         {writable(g)&&<button className={local.fill} aria-expanded={ctx.editing===id} onClick={()=>ctx.editRow(id)}>
           {ctx.editing===id?t('收起','Close'):ctx.drafts[id]?t('续填','Resume'):g.review?t('复核','Review'):g.report?t('修正','Edit'):t('填写','Update')}
         </button>}</>
@@ -197,8 +204,8 @@ function QuarterPlan({ctx,visible,folded,t}) {
     },
     editor:id=>writable(byKey.get(id))&&ctx.progressRow(id)
   }
-  return <Quarter groups={groups} owner="" filter="" changes={[]} revision={false} english={ctx.english}
-    updates={{latest:{},changes:{}}} slots={slots} collapsed={groups.filter(o=>folded.includes(o.name)).map(o=>o.id)}
+  return <Quarter groups={display} owner="" filter="" changes={[]} revision={false} english={ctx.english}
+    updates={planning?undefined:{latest:{},changes:{}}} slots={slots} collapsed={groups.filter(o=>folded.includes(o.name)).map(o=>o.id)}
     onDetail={ctx.openGoal} onReset={()=>ctx.setFilter({collapsed:[]})} onToggle={id=>{
       const {name}=groups.find(o=>o.id===id)
       ctx.setFilter({collapsed:folded.includes(name)?folded.filter(v=>v!==name):[...folded,name]})
