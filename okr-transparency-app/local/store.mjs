@@ -5,7 +5,9 @@ import {snapshotDir} from "@/lib/engineering/preview"
 import {workspaceEnabled} from "@/lib/quarter-access"
 import {teamTargets,validTarget} from './alignment.mjs'
 import {buildCalendar} from './calendar.mjs'
-import {readFirestoreDocument,readFirestoreDocumentWithMetadata,commitFirestoreDocuments,FirestorePreconditionError} from "@/lib/storage/firestore"
+import {importQ1Master,q1Period} from './q1-master.mjs'
+import {documentIdFromParts} from '@/lib/storage/document-ids'
+import {readFirestoreDocument,readFirestoreDocumentWithMetadata,commitFirestoreDocuments,FirestorePreconditionError,queryFirestoreCollection} from "@/lib/storage/firestore"
 import {readAdminConfig} from "@/lib/admin/config"
 import {localRuntime} from "@/lib/local-runtime"
 import {DatabaseSync} from 'node:sqlite'
@@ -274,6 +276,15 @@ function change(d,actor,m,a){
 }
 function act(a,actor,config,bindings){
  const live=all(),d=live[a.period],m=a.month
+ if(a.type==='importQ1'){
+   check(!simulated&&administrator(actor)&&a.adminCommand&&a.period===q1Period)
+   check(!d&&!config.periods.some(p=>p.id===q1Period),'Q1 已存在，请刷新并核对季度')
+   const read=name=>JSON.parse(readFileSync(join(snapshotDir(),name),'utf8'))
+   const roster=initialRoster(organizationForQuarter(config,q1Period),bindings,actor,q1Period)
+   const first=importQ1Master(read('plan.json'),read('q1-en.json'),roster,actor)
+   sql('INSERT INTO quarters VALUES(?,?,?)').run(first.period,first.rev,JSON.stringify(first))
+   return
+ }
  if(!simulated&&a.type==='create'&&!Object.keys(live).length){
    check(administrator(actor)&&/^20\d{2}-q[1-4]$/.test(a.id)&&a.id>archiveIds.at(-1),'请选择最后一个历史季度之后的季度')
    const first=newQuarter(a.id,initialRoster(organizationForQuarter(config,a.id),bindings,actor,a.id),actor)
@@ -411,13 +422,15 @@ function summarize(d){
  const assigned=view.rows.filter(r=>!r.terminated&&!needsTeam(r))
  const submitted=d.events.filter(e=>e.changes?.length&&!e.personal).map(e=>e.at).filter(Number.isFinite)
  return {id:d.period,status:d.stage,rev:d.rev,hasMaster:view.rows.some(r=>r.master&&!r.terminated),
+   ...(d.importedMaster?{importedMaster:true}:{}),
    teams:view.teams.filter(t=>t.id!=='eng').length,covered:new Set(assigned.filter(r=>r.team!=='eng').map(r=>r.team)).size,
    latest:submitted.length?Math.max(...submitted):null}
 }
 const archiveIds=simulated?Object.keys(snapshots).filter(id=>snapshots[id].archive).sort():
  [...new Set([...JSON.parse(readFileSync(join(snapshotDir(),'history.json'),'utf8')).map(q=>q.period),'2027-q1'])].sort()
 function catalogFor(cfg,entries){
- return buildCalendar(cfg.periods,archiveIds,entries)
+ const imported=entries.some(q=>q.id===q1Period&&q.importedMaster)
+ return buildCalendar(cfg.periods,imported?archiveIds.filter(id=>id!==q1Period):archiveIds,entries)
 }
 export async function readCalendar(){
  const [cfg,head]=await Promise.all([readAdminConfig(),readFirestoreDocument(indexKey)])
@@ -497,7 +510,16 @@ async function operate(token,input,account){
     bindings=bound.bindings
     users.clear()
     for(const [name,u] of bound.directory){users.set(name,u);members.set(name,personKey(u.email));remember(name)}
-    check(Object.keys(all()).length||input.type==='create','请管理员先在周期管理中创建季度')
+    if(input.type==='importQ1'){
+      check(input.adminCommand&&users.get(bindings[personKey(account)])?.role==='super_admin')
+      const [snapshot,drafts,notes]=await Promise.all([
+        readFirestoreDocument('okrPeriodSnapshots/'+documentIdFromParts([q1Period])),
+        queryFirestoreCollection('okrDrafts','periodId',q1Period,1),
+        queryFirestoreCollection('okrProgressNotes','periodId',q1Period,1)
+      ])
+      check(!snapshot&&!drafts.length&&!notes.length,'Q1 已有团队记录、草稿或进展，请先核对，未接入工作台')
+    }
+    check(Object.keys(all()).length||input.type==='create'||input.type==='importQ1','请管理员先在周期管理中创建季度')
   }
   const response=evaluate(token,input,account,cfg,bindings)
   if(input[handoff]?.preview)return response

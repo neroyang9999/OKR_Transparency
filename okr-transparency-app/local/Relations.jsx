@@ -11,7 +11,7 @@ const norm=value=>(value||'').normalize('NFKC').replace(/[^。]*到岗后接手�
 const equal=(a,b)=>!!norm(a)&&norm(a)===norm(b)
 const similar=(a,b)=>equal(a.title,b.title)||equal(a.criterion,b.criterion)
 const duplicate=(a,b)=>equal(a.title,b.title)&&norm(a.criterion)===norm(b.criterion)
-const matches=(g,q)=>[g.id,g.title,g.criterion,g.group,g.owner].join(' ').toLowerCase().includes(q.trim().toLowerCase())
+const matches=(g,q)=>[g.id,g.title,g.criterion,g.group,g.owner,g.sourceOwner].join(' ').toLowerCase().includes(q.trim().toLowerCase())
 const original=g=>g.sourceText?[g.sourceText]:[]
 const shortId=g=>/^K[a-z0-9-]{8,}$/i.test(g.id)?'':g.id
 const groups=rows=>clean(rows.filter(g=>g.master).map(g=>g.boardGroup||g.group))
@@ -49,7 +49,8 @@ function Pick({ctx}){
       const draft=candidates.find(r=>r.match===g.id&&r.home===unit)
       const supporting=rows.filter(r=>r.team===unit&&r.supports.includes(g.id))
       return <div className="option" key={g.id}>
-        <div><b>{g.title}</b><p>{needsTeam(g)?(g.suggest?'建议 '+name(ctx,g.suggest)+' 承接':'待承接'):name(ctx,g.team)+' · '+g.owner}</p>
+        <div><b>{g.title}</b><p>{needsTeam(g)?(g.suggest?'建议 '+name(ctx,g.suggest)+' 承接':'待承接'):name(ctx,g.team)+' · '+g.owner}
+          {needsTeam(g)&&g.sourceOwner&&' · 原负责人 '+g.sourceOwner}</p>
           {supporting.map(r=><button className="link" key={r.id} onClick={()=>open('detail',r.id)}>已支持 · {r.title}</button>)}</div>
         {modal.staged?.includes(g.id)?<span className="muted">已加入草稿</span>:
           draft||needsTeam(g)?<button className="btn small primary" onClick={()=>open('claim',g.id,{unit,draft:draft?.id,stage:modal.stage})}>{draft?'核对草案':'承接'}</button>:
@@ -83,7 +84,7 @@ function Compare({ctx,g,unit}){
   const [checked,setChecked]=useState(false)
   const [criterion,setCriterion]=useState('')
   const members=teamMembers(ctx,unit)
-  const stagedOwner=modal.planRow?.team===unit&&modal.planRow.owner
+  const stagedOwner=(modal.planRow?.team===unit&&modal.planRow.owner)||g.sourceOwner
   const [owner,setOwner]=useState(members.includes(stagedOwner)&&stagedOwner!==byId(ctx.teams,unit).lead?stagedOwner:'')
   const pending=needsTeam(g)
   const mode=owner?'person':'lead'
@@ -107,7 +108,8 @@ function Compare({ctx,g,unit}){
   }
   return <>
     <p className="hint">{modal.stage?'本次只加入草稿，发布计划后生效。':'确认后立即生效，同步更新团队和总表。'}</p>
-    {modal.planRow&&<p>草稿负责人 · {modal.planRow.owner||'跟随 TL'}　总表原负责人 · {pending&&g.mode==='lead'?'待确认':g.owner}。共用时沿用总表的验收标准。</p>}
+    {pending&&g.sourceOwner&&<p>总表原负责人 · {g.sourceOwner}。请确认由本组的 {selected} 填报，团队和总表共用同一条进展。</p>}
+    {modal.planRow&&<p>草稿负责人 · {modal.planRow.owner||'跟随 TL'}　总表原负责人 · {g.sourceOwner||(pending&&g.mode==='lead'?'待确认':g.owner)}。共用时沿用总表的验收标准。</p>}
     {outside.map(r=><p className="hint" key={r.id}>{name(ctx,r.home)} 的「{r.title}」草案仍将保留，需由原团队另行核对。</p>)}
     {draft&&<><Summary g={draft} label="团队草案"/>
       <div className="choices">

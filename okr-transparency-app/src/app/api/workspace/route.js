@@ -10,6 +10,7 @@ export async function POST(req){
  if(!local&&!account)return NextResponse.json({error:"当前账号没有使用权限"},{status:403})
  const input=await req.json().catch(()=>null)
  if(!input||typeof input.type!=="string")return new Response(null,{status:400})
+ if(input.type==="importQ1")return new Response(null,{status:403})
  if(!local&&input.type==="login")return NextResponse.json({error:"Cannot switch accounts"},{status:403})
  try {
    const {execute}=await import("@lab/store.mjs")

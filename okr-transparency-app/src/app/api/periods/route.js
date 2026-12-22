@@ -17,8 +17,8 @@ export async function POST(req){
  if(!(local?canManageAdmin(await resolveRequestAccess(req,config)):account?.role==="super_admin"))return Response.json({error:"请使用管理账号"},{status:403})
  try{
    const {execute}=await import("@lab/store.mjs")
-   const {period,rev,to,id}=await req.json()
-   const action=to?{type:"phase",to,rev}:{type:"create",id}
+   const {period,rev,to,id,importQ1}=await req.json()
+   const action=importQ1===true?{type:"importQ1"}:to?{type:"phase",to,rev}:{type:"create",id}
    const result=await execute(local?req.cookies.get("okr-local")?.value||"":"",{period,month:1,adminCommand:true,actor:"管理视角",...action},account?.email)
    return Response.json(result.state.calendar)
  }catch(e){return Response.json({error:local||e.name==="WorkflowError"?e.message:"保存失败，请重试"},{status:409})}

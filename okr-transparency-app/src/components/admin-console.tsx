@@ -522,14 +522,15 @@ function SharedPeriodManagement({calendar,onRefresh,disabled}:{calendar:Calendar
  const selected=calendar.periods.find(p=>p.id===calendar.defaultId)??calendar.periods[0]
  const latest=calendar.periods[0]
  const next=nextId(latest.id)
- async function update(row:CalendarRow,to?:AdminPeriod['status']){
+ async function update(row:CalendarRow,to?:AdminPeriod['status'],importQ1=false){
    const activation=to==="active"&&selected.status==="active"?"，"+selected.shortLabel+" 将自动进入收尾":""
-   const question=to?"确认将 "+row.shortLabel+" 设为"+periodStageLabel(to,"zh")+activation+"？":"创建 "+next.toUpperCase().replace('-',' ')+" 并开放制定？当前进行中的季度不变。"
+   const question=importQ1?"将 2027 Q1 总表的 5 个目标和 14 条 KR 接入工作台？保留原负责人和修订记录，团队承接时确认填报人。接入后仍在制定中，不启动执行。":
+     to?"确认将 "+row.shortLabel+" 设为"+periodStageLabel(to,"zh")+activation+"？":"创建 "+next.toUpperCase().replace('-',' ')+" 并开放制定？当前进行中的季度不变。"
    if(!window.confirm(question))return
    setPending(true);setError("")
    try{
      const response=await fetch('/api/periods',{method:"POST",headers:{"Content-Type":"application/json"},
-       body:JSON.stringify({id:to?undefined:next,period:row.id,rev:row.rev,to})})
+       body:JSON.stringify({id:to||importQ1?undefined:next,period:row.id,rev:row.rev,to,importQ1})})
      const result=await response.json()
      if(!response.ok)throw Error(result.error)
      onRefresh(result)
@@ -557,6 +558,7 @@ function SharedPeriodManagement({calendar,onRefresh,disabled}:{calendar:Calendar
    <Panel><h3 className="mb-2 font-semibold">历史季度</h3>
      {calendar.periods.filter(p=>p.source!=="workspace").map(p=><div key={p.id} data-quarter={p.id} className="flex flex-wrap items-center gap-4 border-t border-border py-3 text-sm">
        <b className="flex-1">{p.shortLabel}</b><span>{periodCaption(p,false)}</span>
+       {p.id==="2027-q1"&&p.source==="engineering"&&<button className="h-9 rounded-md bg-blue-600 px-3 text-white disabled:opacity-40" disabled={disabled||pending} onClick={()=>update(p,undefined,true)}>接入季度工作台</button>}
        {p.source==="team"&&<a href={"/?period="+p.id} className="text-blue-700">团队 OKR</a>}
        <a className="text-blue-700" href={"/engineering?period="+p.id}>工程总表</a>
      </div>)}

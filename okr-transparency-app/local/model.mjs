@@ -148,7 +148,8 @@ export function newQuarter(period,source,by){
   return {period,stage:'setting',startTeams,people:base.people,orgRevision:source.orgRevision,names:source.names,rev:0,reports:[],
     events:[{label:'创建 '+periodName(period)+' 工程总表',by,month:1,at:Date.now(),changes:[],affected:[]}]}
 }
-export function canWrite(g,actor){return !g.terminated&&!!g.owner&&!g.archived&&['active','closing'].includes(g.stage)&&(g.owner===actor||(!g.personal&&(actor===admin||g.editors.includes(actor))))}
+export function canWrite(g,actor){return !needsTeam(g)&&!g.terminated&&!!g.owner&&!g.archived&&['active','closing'].includes(g.stage)&&(g.owner===actor||(!g.personal&&(actor===admin||g.editors.includes(actor))))}
+export function planOwner(g){return g.owner||(needsTeam(g)?g.sourceOwner:'')||''}
 export function needsTeam(g){return g.master&&g.team==='eng'&&(g.awaiting||!!g.suggest&&g.suggest!=='eng')}
 export const required=g=>!g.archived && g.stage!=='setting' && !needsTeam(g) && !g.exempt && !g.terminated
 export const filed=g=>required(g)&&!!g.report&&!g.review
