@@ -5,7 +5,7 @@ import { commitFirestoreDocuments, FirestorePreconditionError, listFirestoreColl
 import { isFirestoreStorageEnabled } from "../storage/mode";
 import { canonicalOwnerName, canonicalTeamName } from "../team-names";
 import { deriveDefaultPeriodId, periodStatuses } from "../period-stages";
-import type { OrganizationChange } from "../organization-versions";
+import type { OrganizationChange } from "../organization-types";
 
 const configPath = path.join(dataDir, "okr-admin-config.json");
 const eventsPath = path.join(dataDir, "okr-admin-events.json");
