@@ -33,6 +33,7 @@ import { getTeamEditPolicy } from "@/lib/admin/permissions";
 import type { OkrRecord } from "@/lib/okr/types";
 import { getOkrQualityStats } from "@/lib/okr/graph-validation";
 import { filterDraftByOwner, reconcileDraftProgress } from "@/lib/okr/edit-types";
+import { engineeringTargets, referencesMaster } from "@/lib/engineering/team-targets";
 import { getAlignmentOptions } from "@/lib/okr/alignment-candidates";
 import { readDraft, readPeriodSnapshot, readStoredDraft, recordRevision } from "@/lib/okr/drafts";
 import { memberLinks } from "@/lib/okr/member-links";
@@ -101,12 +102,15 @@ export default async function HomePage({
   // Asked for the editor on a period that takes no OKR changes: show why rather than an editor whose saves fail.
   const editClosedReason = mode === "edit" && canEdit && !okrEditable ? okrEditsClosedReason(selectedPeriodInfo?.status, lang) : "";
   const periodRecords = periodSnapshot.records;
+  const targets = (baseDraft && !selectedMember) || referencesMaster(periodRecords)
+    ? await engineeringTargets(selectedPeriod) : [];
+  const alignmentRecords = [...periodRecords, ...targets];
   const prepared = baseDraft ? reconcileDraftProgress(
     filterDraftByOwner(baseDraft, selectedOwnerAliases, selectedOwner, selectedOwnerScope), periodRecords
   ) : null;
   const draft = prepared?.draft;
   const memberHref = memberLinks(adminConfig, selectedPeriod, lang);
-  const ownerLabels = Object.fromEntries(periodRecords.map((record) => [record.okr_id, names.record(record)[lang]]));
+  const ownerLabels = Object.fromEntries(alignmentRecords.map((record) => [record.okr_id, names.record(record)[lang]]));
   const teamRecords = periodRecords.filter((record) => record.team === selectedTeam);
   const selectedRecords = selectedMember
     ? memberScopedRecords(teamRecords, selectedMember.email)
@@ -120,9 +124,10 @@ export default async function HomePage({
         const parent = record.parent_id ? recordById.get(record.parent_id) : null;
         return !parent || parent.team !== selectedTeam;
       });
-  const alignmentOptions = getAlignmentOptions(periodRecords, selectedTeam, adminConfig, selectedMember ? "member" : "team")
+  const alignmentOptions = getAlignmentOptions(alignmentRecords, selectedTeam, adminConfig, selectedMember ? "member" : "team")
     .map(option => ({
       ...option,
+      period: selectedPeriod.replace("-", " ").toUpperCase(),
       owner: ownerLabels[option.id] ?? option.owner,
       ownerNames: names.owner(option.owner)
     }));
@@ -218,7 +223,7 @@ export default async function HomePage({
                   index={index}
                   objective={objective}
                   records={selectedRecords}
-                  alignmentRecords={periodRecords}
+                  alignmentRecords={alignmentRecords}
                   selectedPeriod={selectedPeriod}
                   progressNotes={progressNotes}
                   showProgressNotes={adminConfig.settings.allowProgressNotes}

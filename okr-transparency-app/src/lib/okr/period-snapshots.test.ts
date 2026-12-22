@@ -1,4 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { engineeringTargets } from "../engineering/team-targets";
+vi.mock("../engineering/team-targets", async importOriginal => ({
+  ...await importOriginal<typeof import("../engineering/team-targets")>(),
+  engineeringTargets: vi.fn(async () => [])
+}));
 import { readAdminConfig } from "../admin/config";
 import { authorizePublish, validateProgressPeriod } from "../admin/permissions";
 import { teamQuarterConfig } from "../team-quarters";
@@ -197,6 +202,60 @@ describe("scoped drafts retain every unremoved objective and KR", () => {
     return draft;
   }
   const visible = async () => filterDraftByOwner(await readDraft(team,period),scope.aliases,scope.owner,scope);
+
+  it.each(["ENG-2026-q3-O", "ENG-2026-q3-K", "HW"])("publishes and reopens %s without copying upstream records", async target => {
+    seed();
+    vi.mocked(engineeringTargets).mockResolvedValue([
+      record("ENG-2026-q3-O", "", "", "Engineering"),
+      record("ENG-2026-q3-K", "ENG-2026-q3-O", "Metric", "Engineering")
+    ]);
+    const draft = await visible();
+    draft.objectives[0].alignedToId = target;
+    await writeOwnerScopedDraft(draft, scope);
+    expect((await visible()).objectives[0].alignedToId).toBe(target);
+    const result = await publishDraft(team,period,scope.owner,scope);
+    expect(result.errors).toEqual([]);
+    const rows = storedPeriod(period)!.records;
+    expect(rows.find(r => r.okr_id === "A")?.aligned_to_id).toBe(target);
+    expect(rows.some(r => r.team === "Engineering")).toBe(false);
+    expect(recordsToDraft(rows, team, period).objectives.find(o => o.id === "A")?.alignedToId).toBe(target);
+    expect((await visible()).objectives.find(o => o.id === "A")?.alignedToId).toBe(target);
+    vi.mocked(engineeringTargets).mockResolvedValue([]);
+  });
+
+  it("publishes a link to another team's KR without modifying its progress", async () => {
+    seed();
+    const upstream = record("HW-K", "HW", "Hardware result", "Hardware");
+    const records = [...storedPeriod(period)!.records, upstream];
+    firestore.put(periodPath(period), {periodId:period,records,authoritative:true});
+    const draft = await visible();
+    draft.objectives[0].alignedToId = upstream.okr_id;
+    await writeOwnerScopedDraft(draft, scope);
+    expect((await publishDraft(team,period,scope.owner,scope)).errors).toEqual([]);
+    const published = storedPeriod(period)!.records;
+    expect(published.find(r => r.okr_id === "A")?.aligned_to_id).toBe("HW-K");
+    expect(published.find(r => r.okr_id === "HW-K")).toMatchObject(upstream);
+  });
+
+  it("blocks cross-team cycles through a key result", async () => {
+    seed();
+    const records = storedPeriod(period)!.records.map(row => row.okr_id === "HW" ? {...row, aligned_to_id:"A-KR1"} : row);
+    firestore.put(periodPath(period), {periodId:period,records,authoritative:true});
+    const draft = await visible();
+    draft.objectives[0].alignedToId = "HW";
+    await writeOwnerScopedDraft(draft,scope);
+    expect((await publishDraft(team,period,scope.owner,scope)).errors.join()).toContain("cycle");
+    expect(commitFirestoreDocuments).not.toHaveBeenCalled();
+  });
+
+  it.each(["D", "ENG-2027-q1-K", "B"])("rejects private, wrong-quarter or same-team target %s", async target => {
+    seed();
+    const draft = await visible();
+    draft.objectives[0].alignedToId = target;
+    await writeOwnerScopedDraft(draft,scope);
+    expect((await publishDraft(team,period,scope.owner,scope)).errors.length).toBeGreaterThan(0);
+    expect(commitFirestoreDocuments).not.toHaveBeenCalled();
+  });
 
   it("round-trips 3 legacy team goals and 9 KRs without taking over the third owner or personal records", async () => {
     seed();

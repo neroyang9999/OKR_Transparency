@@ -1,6 +1,6 @@
 import type { AdminConfig } from "../admin/config";
 import type { OkrRecord } from "../okr/types";
-import { currentEntry, period, teamObjectiveId, type Plan } from "../../app/engineering/model";
+import { currentEntry, period, teamObjectiveId, type Plan, type Entry, type Group } from "../../app/engineering/model";
 import { plan } from "./preview";
 import { readMonths } from "./month-store";
 
@@ -18,34 +18,40 @@ export function previewConfig(): AdminConfig {
   };
 }
 
-// Local read model. The draft/publish code never receives the simulated assignees.
-export function projectPreview(data: Plan): OkrRecord[] {
+function row(team: string, id: string, objective: string, fields: Partial<OkrRecord> = {}): OkrRecord {
+  return {
+    team, okr_id: id, objective, parent_id:"", kr:"", owner:"待确认",
+    level: team === "Engineering" ? "Engineering" : "Team", objective_scope:"team",
+    baseline:"",target:"",actual:"",score:null,confidence:"Yellow",type:"Committed",
+    dependencies:"",risks:"",decisions_needed:"",source_doc_url:"",last_update:"",
+    ...fields
+  };
+}
+
+export function projectMaster(groups: Group[], prefix: string, entry: (id: string) => Entry | undefined) {
   const rows: OkrRecord[] = [];
-  function row(team: string, id: string, objective: string, fields: Partial<OkrRecord> = {}): OkrRecord {
-    return {
-      team, okr_id: id, objective, parent_id:"", kr:"", owner:"待确认",
-      level: team === "Engineering" ? "Engineering" : "Team", objective_scope:"team",
-      baseline:"",target:"",actual:"",score:null,confidence:"Yellow",type:"Committed",
-      dependencies:"",risks:"",decisions_needed:"",source_doc_url:"",last_update:"",
-      ...fields
-    };
-  }
-  for (const group of data.groups) {
+  for (const group of groups) {
     const children = group.rows.map(kr => {
-      const current = currentEntry(data.entries, kr.id);
-      return row("Engineering", "ENG-"+kr.id, group.cn, {
-        kr:kr.title, owner:kr.owner, parent_id:"ENG-"+group.id,
+      const current = entry(kr.id);
+      return row("Engineering", prefix+kr.id, group.cn, {
+        kr:kr.title, owner:kr.owner, parent_id:prefix+group.id,
         target:kr.goal, actual:current?.note || "", score:current ? current.score / 100 : null,
         decisions_needed: current?.flag ? current.note : "",
         localized:{objective:{zh:group.cn,en:group.en},kr:{zh:kr.title,en:kr.original}}
       });
     });
     const scores = children.flatMap(k => k.score === null ? [] : [k.score]);
-    rows.push(row("Engineering","ENG-"+group.id,group.cn, {
+    rows.push(row("Engineering",prefix+group.id,group.cn, {
       score: scores.length ? scores.reduce((a,b)=>a+b,0)/scores.length : null,
       localized:{objective:{zh:group.cn,en:group.en}}
     }), ...children);
   }
+  return rows;
+}
+
+// Only local previews include simulated team assignments.
+export function projectPreview(data: Plan): OkrRecord[] {
+  const rows = projectMaster(data.groups, "ENG-", id => currentEntry(data.entries, id));
   // Explicit examples for previewing the existing map, never inferred by text similarity.
   const examples: Record<string,string> = {"System & Infra/1":"O1","QA/1":"O1","AI/2":"O3","AP OPS/1":"O1"};
   data.teams.forEach(({team,objectives},ti)=>objectives.forEach((o,oi)=>{

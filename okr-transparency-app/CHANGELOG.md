@@ -4,6 +4,8 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
+- Let teams align objectives to same-quarter Engineering and other teams’ objectives or key results, with searchable targets and independent progress.
+
 ## v0.11.3 - 2026-12-21
 
 - Keep the selected quarter across Engineering, My Actions, Team OKRs and Alignment. Show empty quarters without copying data, and let authorized editors start or resume a draft.

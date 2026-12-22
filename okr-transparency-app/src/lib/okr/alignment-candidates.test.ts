@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { normalizeAdminConfig, type AdminConfig, type AdminTeam, type AdminUser } from "../admin/config";
+import { filterAlignmentOptionGroups } from "./alignment-options";
 import { getAlignmentOptions } from "./alignment-candidates";
 import { normalizeDraft } from "./edit-types";
 import { ownerScopeForTeam, ownerScopeForUser } from "./owner-scope";
@@ -112,7 +113,27 @@ describe("team alignment targets", () => {
     expect(getAlignmentOptions(records, "QA Team", config, "team").map((option) => option.id)).toEqual(["SW-O1"]);
   });
 
-  it("offers nothing to a top-level team", () => {
+  it("finds Engineering metrics and other teams, excluding private and disabled targets", () => {
+    const cfg = {...config, teams: [...config.teams, team({name:"Hardware", owner:"HW"}),
+      team({name:"Hidden", owner:"Hidden", enabled:false})]};
+    const rows = [
+      record({okr_id:"HW", team:"Hardware", owner:"HW"}),
+      record({okr_id:"HW-K", team:"Hardware", owner:"HW", kr:"Board", parent_id:"HW"}),
+      record({okr_id:"P", team:"Hardware", owner:"HW", objective_scope:"member"}),
+      record({okr_id:"X", team:"Hidden", owner:"Hidden"}),
+      record({okr_id:"E", team:"Engineering", owner:"Lead"}),
+      record({okr_id:"E-K", team:"Engineering", owner:"Lead", kr:"Reliability", target:"per IPC", parent_id:"E"}),
+      record({okr_id:"SW", team:"Software", owner:"Lead"})
+    ];
+    const options = getAlignmentOptions(rows, "QA Team", cfg);
+    expect(options.map(o => o.id)).toEqual(["SW","E","HW","E-K","HW-K"]);
+    const [match] = filterAlignmentOptionGroups(options, " ipc ");
+    expect(match.objective?.id).toBe("E");
+    expect(match.keyResults.map(o => o.id)).toEqual(["E-K"]);
+    expect(getAlignmentOptions(rows, "Software", cfg).map(o => o.id)).toContain("HW-K");
+  });
+
+  it("excludes a top-level team's own goals", () => {
     const records = [record({ okr_id: "SW-O1", team: "Software", owner: "Software Lead" })];
 
     expect(getAlignmentOptions(records, "Software", config, "team")).toEqual([]);
