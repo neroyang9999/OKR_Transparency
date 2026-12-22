@@ -4,7 +4,7 @@ import { isMemberScopedRecord, ownerScopeForTeam } from "./owner-scope";
 import type { OkrRecord } from "./types";
 
 /**
- * Who is picking an alignment target. A team aligns up to its parent team; a member aligns up to
+ * Who is picking an alignment target. A team aligns to Engineering or another team; a member aligns up to
  * the team-level OKR of their own team.
  */
 export type AlignmentScope = "team" | "member";
@@ -26,7 +26,7 @@ export function getAlignmentOptions(
   const recordById = new Map(records.map((record) => [record.okr_id, record]));
   const candidates = scope === "member"
     ? teamLevelRecordsOf(records, team, config)
-    : parentTeamRecordsOf(records, team, config);
+    : otherTeamRecordsOf(records, team, config);
 
   return candidates
     .sort((left, right) => Number(Boolean(left.kr)) - Number(Boolean(right.kr)))
@@ -38,6 +38,9 @@ export function getAlignmentOptions(
         team: record.team,
         owner: record.owner,
         title: record.kr || record.objective,
+        target: record.target || undefined,
+        searchText: [record.localized?.objective?.zh, record.localized?.objective?.en,
+          record.localized?.kr?.zh, record.localized?.kr?.en, record.owner].join(" "),
         parentId: record.kr ? record.parent_id : undefined,
         parentTitle: record.kr ? parent?.objective ?? record.objective : undefined,
         progress: record.score === null ? null : Math.round(record.score * 100),
@@ -61,10 +64,21 @@ function teamLevelRecordsOf(records: OkrRecord[], team: string, config: AdminCon
   );
 }
 
-function parentTeamRecordsOf(records: OkrRecord[], team: string, config: AdminConfig) {
-  const parentTeam = config.teams.find((item) => item.name === team && item.enabled)?.parentTeam || null;
-  if (!parentTeam) return [];
-  return records.filter((record) => record.team === parentTeam);
+function otherTeamRecordsOf(records: OkrRecord[], team: string, config: AdminConfig) {
+  const source = config.teams.find(item => item.enabled && item.name === team);
+  if (!source || team === "Engineering") return [];
+  const enabled = new Set(config.teams.filter(item => item.enabled).map(item => item.name));
+  const aliases = teamOwnerAliases(team, config);
+  const recommended = new Set(records.filter(row => row.team === "Engineering" &&
+    row.owner && row.owner !== "待确认" && aliases.has(normalizeToken(row.owner)))
+    .map(row => row.parent_id || row.okr_id));
+  const rank = (row: OkrRecord) => {
+    if (row.team === "Engineering") return recommended.has(row.parent_id || row.okr_id) ? 0 : 2;
+    return row.team === source.parentTeam ? 1 : 3;
+  };
+  return records.filter(row => row.team !== team && !isMemberScopedRecord(row) &&
+    (enabled.has(row.team) || row.team === "Engineering"))
+    .sort((a, b) => rank(a) - rank(b));
 }
 
 /**

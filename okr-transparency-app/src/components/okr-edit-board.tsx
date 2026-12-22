@@ -86,7 +86,7 @@ export function OkrEditBoard({ initialDraft, previousProgress = {}, unresolved =
   const copy = lang === "en" ? en : zh;
   const typeOptions = useMemo(() => typeChoices(lang), [lang]);
   const confidenceOptions = useMemo(() => confidenceChoices(lang), [lang]);
-  const showAlignment = ownerScoped || draft.team !== "Software";
+  const showAlignment = ownerScoped || draft.team !== "Engineering";
 
   const save = useCallback(async () => {
     if (pendingChoice) return null;
@@ -401,6 +401,8 @@ export function OkrEditBoard({ initialDraft, previousProgress = {}, unresolved =
               <div className="min-w-0">
                 {showAlignment && (
                   <AlignmentPicker
+                    period={draft.periodId.replace("-", " ").toUpperCase()}
+                    member={ownerScoped}
                     value={objective.alignedToId}
                     options={alignmentOptions}
                     copy={copy}
@@ -801,6 +803,7 @@ function PasteImportButton({
 }
 
 function AlignmentPicker({
+  period, member,
   value,
   options,
   copy,
@@ -809,6 +812,8 @@ function AlignmentPicker({
   disabled = false,
   warning
 }: {
+  period: string;
+  member: boolean;
   value?: string;
   options: AlignmentOption[];
   copy: typeof zh;
@@ -824,7 +829,10 @@ function AlignmentPicker({
   const searchInputRef = useRef<HTMLInputElement>(null);
   const listboxId = useId();
   const selected = options.find((option) => option.id === value);
-  const groups = useMemo(() => filterAlignmentOptionGroups(options, query), [options, query]);
+  const [source, setSource] = useState("");
+  const sources = useMemo(() => [...new Set(options.map(o => o.team))], [options]);
+  const scopedOptions = useMemo(() => source ? options.filter(o => o.team === source) : options, [options, source]);
+  const groups = useMemo(() => filterAlignmentOptionGroups(scopedOptions, query), [scopedOptions, query]);
   const visibleOptions = useMemo(() => flattenAlignmentOptionGroups(groups), [groups]);
   const optionIndexById = new Map(visibleOptions.map((option, index) => [option.id, index]));
   const activeOptionId = activeIndex >= 0 ? `${listboxId}-option-${activeIndex}` : undefined;
@@ -840,6 +848,7 @@ function AlignmentPicker({
   }, [open]);
 
   function openPicker() {
+    setSource("");
     const initialOptions = flattenAlignmentOptionGroups(filterAlignmentOptionGroups(options));
     const selectedIndex = initialOptions.findIndex((option) => option.id === value);
     setQuery("");
@@ -847,8 +856,8 @@ function AlignmentPicker({
     setOpen(true);
   }
 
-  function updateQuery(nextQuery: string) {
-    const nextOptions = flattenAlignmentOptionGroups(filterAlignmentOptionGroups(options, nextQuery));
+  function updateQuery(nextQuery: string, candidates = scopedOptions) {
+    const nextOptions = flattenAlignmentOptionGroups(filterAlignmentOptionGroups(candidates, nextQuery));
     const selectedIndex = nextOptions.findIndex((option) => option.id === value);
     const matchingIndex = nextOptions.findIndex((option) => alignmentOptionMatchesQuery(option, nextQuery));
     setQuery(nextQuery);
@@ -890,7 +899,7 @@ function AlignmentPicker({
           {copy.alignmentLabel}
         </span>
         <div className="ml-auto flex items-center gap-2">
-          {selected && !disabled && (
+          {value && !disabled && (
             <button
               type="button"
               onClick={() => choose(undefined)}
@@ -917,7 +926,7 @@ function AlignmentPicker({
         <AlignmentSelectionCard option={selected} copy={copy} />
       ) : (
         <div className="mt-2 rounded-md border border-dashed border-blue-200 bg-white/70 px-3 py-2">
-          <div className="text-sm font-medium text-slate-700">{copy.unalignedState}</div>
+          <div className="text-sm font-medium text-slate-700">{value ? copy.unavailableAlignment : copy.unalignedState}</div>
           <div className="mt-0.5 text-xs text-slate-500">{copy.alignmentOptional}</div>
         </div>
       )}
@@ -928,8 +937,24 @@ function AlignmentPicker({
         <div className="mt-3 rounded-lg border border-blue-200 bg-white p-3 shadow-lg">
           <div className="mb-2">
             <div className="text-sm font-semibold text-slate-900">{copy.chooseFor(sourceLabel)}</div>
-            <div className="mt-0.5 text-xs text-slate-500">{copy.hierarchyHint}</div>
+            <div className="mt-0.5 text-xs text-slate-500">{period} · {member ? copy.memberHint : copy.hierarchyHint}</div>
           </div>
+          {!member && sources.length > 1 && (
+            <div className="mb-2 flex flex-wrap gap-1">
+              {["", ...sources].map(name => (
+                <button key={name} type="button" aria-pressed={source === name}
+                  className={cn("rounded-md px-2 py-1 text-xs", source === name
+                    ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-700 hover:bg-blue-50")}
+                  onClick={() => {
+                    setSource(name);
+                    updateQuery(query, name ? options.filter(o => o.team === name) : options);
+                    searchInputRef.current?.focus();
+                  }}>
+                  {name || copy.allSources}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
             <input
@@ -950,7 +975,7 @@ function AlignmentPicker({
           </div>
           <div id={listboxId} role="listbox" aria-label={copy.alignmentListLabel} className="mt-2 max-h-80 overflow-auto rounded-md border border-slate-100">
             {visibleOptions.length === 0 ? (
-              <div className="px-3 py-4 text-sm text-slate-400">{copy.noAlignmentResults}</div>
+              <div className="px-3 py-4 text-sm text-slate-400">{options.length ? copy.noAlignmentResults : copy.noTargets}</div>
             ) : (
               groups.map((group) => {
                 const groupLabel = group.objective?.title ?? group.parentTitle ?? copy.otherKeyResults;
@@ -1017,16 +1042,17 @@ function AlignmentSelectionCard({ option, copy }: { option: AlignmentOption; cop
         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
           <span className="font-semibold text-blue-700">{option.team}</span>
           <span>/</span>
-          <span>{option.owner}</span>
+          <span>{option.owner} · {option.period}</span>
           <span className="rounded bg-blue-50 px-1.5 py-0.5 font-semibold text-blue-700">{option.kind === "O" ? copy.objectiveKind : copy.krKind}</span>
         </div>
         {option.kind === "KR" && option.parentTitle && (
           <div className="mt-2 text-xs leading-5 text-slate-500">{copy.parentObjective}: {option.parentTitle}</div>
         )}
         <div className="mt-1 line-clamp-2 text-sm font-semibold leading-5 text-slate-900">{option.title}</div>
+        {option.target && option.target !== option.title && <div className="text-xs text-slate-600">{option.target}</div>}
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
           <span>{copy.progress}: {option.progress === null ? "N/A" : `${option.progress}%`}</span>
-          <Badge tone={alignmentTone(option.confidence)}>{option.confidence}</Badge>
+          {option.team !== "Engineering" && <Badge tone={alignmentTone(option.confidence)}>{option.confidence}</Badge>}
         </div>
       </div>
     </div>
@@ -1081,15 +1107,15 @@ function AlignmentOptionRow({
       </span>
       <span className="min-w-0 flex-1">
         <span className="line-clamp-2 text-sm font-semibold leading-5 text-slate-900">{option.title}</span>
+        {option.target && option.target !== option.title && <span className="block text-xs leading-5 text-slate-600">{option.target}</span>}
         <span className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500">
-          {!nested && <span>{option.team} / {option.owner}</span>}
-          {nested && <span>{option.owner}</span>}
+          <span>{option.team} / {option.owner} · {option.period}</span>
           <span>·</span>
           <span>{copy.progress}: {option.progress === null ? "N/A" : `${option.progress}%`}</span>
         </span>
       </span>
       <span className="flex shrink-0 items-center gap-2">
-        <Badge tone={alignmentTone(option.confidence)}>{option.confidence}</Badge>
+        {option.team !== "Engineering" && <Badge tone={alignmentTone(option.confidence)}>{option.confidence}</Badge>}
         {isSelected && <Check className="h-4 w-4 text-blue-600" />}
       </span>
     </button>
@@ -1247,17 +1273,21 @@ const zh = {
   exit: "退出编辑",
   save: "保存",
   publish: "发布",
-  alignmentLabel: "上级对齐",
+  alignmentLabel: "目标对齐",
   chooseAlignment: "选择",
   changeAlignment: "更换",
   clearAlignment: "清除对齐",
-  unalignedState: "当前尚未对齐上级 OKR",
+  unalignedState: "当前尚未对齐 OKR",
   alignmentOptional: "建议补充对齐关系，但不影响发布。",
-  chooseFor: (sourceLabel: string) => `为 ${sourceLabel} 选择上级对齐目标`,
-  hierarchyHint: "Objective 与其 Key Result 按层级展示，选择 KR 时会保留所属 Objective。",
-  searchAlignment: "搜索上级团队的 Objective 或 KR",
-  noAlignmentResults: "没有匹配的 OKR",
-  alignmentListLabel: "上级 OKR 候选项",
+  chooseFor: (sourceLabel: string) => `为 ${sourceLabel} 选择对齐目标`,
+  hierarchyHint: "搜索 Engineering 总表和其他团队已发布的 O / KR，优先推荐相关负责人和直属上级的目标。对齐后独立更新进度。",
+  searchAlignment: "搜索目标、KR、指标、团队或负责人",
+  allSources: "全部来源",
+  memberHint: "仅显示本团队已发布的团队目标。",
+  unavailableAlignment: "原对齐目标已不可用，请重新选择或清除。",
+  noTargets: "本季度暂无可选目标，请检查季度或目标发布状态。",
+  noAlignmentResults: "没有匹配的 O 或 KR，请更换关键词或检查筛选范围。",
+  alignmentListLabel: "OKR 候选项",
   temporarilyUnaligned: "暂不对齐",
   temporarilyUnalignedHint: "可以继续填写，并在发布前或之后补充。",
   objectiveKind: "O",
@@ -1309,7 +1339,7 @@ const zh = {
   atLeastOneKr: "请至少添加 1 个 Key Result",
   krWeightsMustTotal: "KR 权重合计需为 100%",
   ownerRequired: "请选择 Owner",
-  alignmentSuggestion: "建议选择对齐的上级 OKR（不影响发布）",
+  alignmentSuggestion: "建议选择对齐目标（不影响发布）",
   fixBeforePublish: (count: number) => `还有 ${count} 项需要完善`,
   firstIssueFocused: "已定位到第一处问题，修复后可继续发布。",
   krWeightTotal: (total: number) => `当前 KR 权重合计 ${Math.round(total * 10) / 10}%，发布前需为 100%。`,
@@ -1332,17 +1362,21 @@ const en: typeof zh = {
   exit: "Exit edit",
   save: "Save",
   publish: "Publish",
-  alignmentLabel: "Upper-level alignment",
+  alignmentLabel: "Goal alignment",
   chooseAlignment: "Choose",
   changeAlignment: "Change",
   clearAlignment: "Clear alignment",
-  unalignedState: "Not aligned to an upper-level OKR yet",
+  unalignedState: "Not aligned to an OKR yet",
   alignmentOptional: "Alignment is recommended but does not block publishing.",
-  chooseFor: (sourceLabel: string) => `Choose an upper-level alignment for ${sourceLabel}`,
-  hierarchyHint: "Objectives and Key Results are grouped together. A selected KR keeps its parent Objective visible.",
-  searchAlignment: "Search upper-level Objective or KR",
-  noAlignmentResults: "No matching OKR",
-  alignmentListLabel: "Upper-level OKR options",
+  chooseFor: (sourceLabel: string) => `Choose an alignment target for ${sourceLabel}`,
+  hierarchyHint: "Search Engineering and other teams’ published goals and KRs, relevant owners and parent team first. Progress stays independent.",
+  searchAlignment: "Search goals, KRs, metrics, teams or owners",
+  allSources: "All sources",
+  memberHint: "Published goals from your team only.",
+  unavailableAlignment: "Target unavailable. Choose another or clear the link.",
+  noTargets: "No available targets. Check the quarter or publication status.",
+  noAlignmentResults: "No matching objective or KR. Try another keyword or check your filters.",
+  alignmentListLabel: "OKR options",
   temporarilyUnaligned: "Leave unaligned for now",
   temporarilyUnalignedHint: "Continue editing and add the alignment later.",
   objectiveKind: "O",
@@ -1394,7 +1428,7 @@ const en: typeof zh = {
   atLeastOneKr: "Add at least one Key Result",
   krWeightsMustTotal: "KR weights must add up to 100%",
   ownerRequired: "Select an owner",
-  alignmentSuggestion: "Consider aligning to an upper-level OKR (does not block publishing)",
+  alignmentSuggestion: "Consider aligning to an OKR (does not block publishing)",
   fixBeforePublish: (count: number) => `${count} ${count === 1 ? "item needs" : "items need"} attention`,
   firstIssueFocused: "The first issue is in focus. Fix it to continue publishing.",
   krWeightTotal: (total: number) => `KR weights currently total ${Math.round(total * 10) / 10}%; they must total 100% before publishing.`,

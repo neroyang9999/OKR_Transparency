@@ -5,6 +5,8 @@ import { memberLinks } from "@/lib/okr/member-links";
 import { redirect } from "next/navigation";
 import { ArrowLeft, CalendarDays } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
+import { engineeringTargets } from "@/lib/engineering/team-targets";
+import { quarterHref } from "@/app/engineering/model";
 import { previewEnabled } from "@/lib/engineering/preview";
 import { LoginPanel } from "@/components/login-panel";
 import { ConfidenceBadge, Score, TypeBadge } from "@/components/okr-status";
@@ -42,6 +44,9 @@ export default async function OkrDetailPage({
   const okrId = decodeURIComponent(id);
   const viewerPeriods = periodsForViewer(adminConfig, pageAccess.access.role);
   const period = resolveViewerPeriod(query.period, adminConfig, pageAccess.access.role);
+  if (okrId.startsWith(`ENG-${period}-`) && (await engineeringTargets(period, false)).some(row => row.okr_id === okrId)) {
+    redirect(quarterHref(period, lang === "en"));
+  }
   const records = await readPeriodRecords(period) ?? [];
   const record = records.find((item) => item.okr_id === okrId);
 
