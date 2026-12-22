@@ -1,7 +1,6 @@
 
 import Workspace from "@lab/Workspace";
 import {opensWorkspace,getCalendar} from "@/lib/quarter-workspace";
-import { LockKeyhole } from "lucide-react";
 import { cookies } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
@@ -19,7 +18,7 @@ import { EngineeringBoard } from "./board";
 import { Q4Board } from "./q4-board";
 import { HistoryBrowser } from "./history-browser";
 import { QuarterPicker, type QuarterChoice } from "./quarter-picker";
-import { actionQuarterCaption } from "../my/quarter";
+import { actionQuarterCaption, actionQuarterStage } from "../my/quarter";
 import { activePeriod, validMonth, period, quarterHref, quarterLabel, quarterStatus, type Group } from "./model";
 import s from "./board.module.css";
 
@@ -55,7 +54,7 @@ export default async function EngineeringPage({ searchParams }: Props) {
     .filter(row => row.source !== "team" || teamPeriods.some(p => p.id === row.id))
     .map(row => ({
       id: row.id, href: boards.find(board => board.id === row.id)?.href ?? quarterHref(row.id, english),
-      stage: row.source === "workspace" ? row.status : undefined, caption: actionQuarterCaption(row, english)
+      stage: row.source === "workspace" ? row.status : undefined, phase: actionQuarterStage(row), caption: actionQuarterCaption(row, english)
     })) : boards;
   if (!choices.some(option => option.id === selected)) notFound();
   // The master may cover quarters that do not exist in Team OKRs.
@@ -67,7 +66,6 @@ export default async function EngineeringPage({ searchParams }: Props) {
         <div className={s.hero}>
           <h1>{english ? "Engineering OKRs" : "工程总表"}</h1>
           <QuarterPicker current={selected} choices={choices} english={english}/>
-          <span className={s.subtitle}>{choices.find(choice => choice.id === selected)?.caption}</span>
         </div>
         <div className="rounded-lg border border-border bg-white px-5 py-16 text-center text-sm text-muted-foreground">
           {english ? "No Engineering OKRs for this quarter." : "本季度暂无工程总表。"}
@@ -122,8 +120,8 @@ export default async function EngineeringPage({ searchParams }: Props) {
       <div className={s.board} data-meeting={false}>
         <div className={s.hero}>
           <h1>{english ? "Engineering OKRs" : "工程总表"}</h1>
-          <QuarterPicker current={selected} choices={choices} english={english} />
-          <span className={s.archived}><LockKeyhole size={14} />{quarterStatus(selected, english)} · {english ? "Read only" : "只读"}</span>
+          <QuarterPicker current={selected} choices={choices} english={english}
+            status={quarterStatus(selected, english) + (english ? " · Read only" : " · 只读")}/>
         </div>
         <HistoryBrowser key={selected} period={selected} teams={snapshot.teams} selected={q.group ?? q.scope} lang={lang} past={past}/>
       </div>

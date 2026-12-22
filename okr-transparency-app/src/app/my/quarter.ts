@@ -9,7 +9,7 @@ export type ActionQuarter = {
   hasBoard?: boolean;
 };
 
-export function actionQuarterStage(row: ActionQuarter) {
+export function actionQuarterStage(row: ActionQuarter): "planning" | "active" | "archived" {
   // Legacy team write access does not reopen an archived quarter in My Actions.
   const status = row.source === "engineering" || row.hasBoard
     ? row.id === planningPeriod ? "setting" : row.id === activePeriod ? "active" : "locked"

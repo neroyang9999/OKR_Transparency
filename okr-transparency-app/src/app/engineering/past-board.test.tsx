@@ -34,34 +34,70 @@ const example: PastQuarter = { start:4,teams:[{name:"Example",label:"Example",so
   {o:1,kr:3,goal:"准确率 ≥ 90%",title:"准确率",entries:[null,entry(70,"历史值"),null]}
 ]}],english:{"检索":"Search","准确率":"Accuracy"} };
 
-it("uses a single archive view for old monthly and meeting links, including when no report exists", () => {
-  for (const query of ["", "tab=monthly&month=5&meeting=1","tab=plan"]) {
+const section = (html: string, team: string) => html.split("data-team=").find(part => part.startsWith('"' + team + '"'))!;
+const row = (html: string, title: string) => html.split("data-id=").find(part => part.includes(title))!;
+
+it("shows every team on one page for old monthly and meeting links, including when no report exists", () => {
+  for (const query of ["", "tab=monthly&month=5&meeting=1","tab=plan","group=Other"]) {
     const html = board("2026-q2",query,example,teams);
-    expect(html).toContain("最终完成度");
     expect(html).toContain("实际成果");
     expect(html).toContain("六月记录");
-    expect(html).toContain("0%");
-    expect(html).not.toMatch(/四月记录|历史值|70%|会议模式|月度进展|月度记录|季末均值|tab=monthly/);
+    expect(html).toContain("Read 5 books");
+    expect(html).not.toMatch(/四月记录|会议模式|月度进展|季末均值|tab=monthly|<aside/);
   }
   const other = board("2026-q2","tab=monthly&scope=Other",null,teams);
   expect(other).toContain("Read 5 books");
-  expect(other).not.toMatch(/独立月报|月报仅覆盖|月度进展|0%|六月记录/);
+  expect(other).toContain("暂无月报");
+  expect(other).not.toMatch(/独立月报|月报仅覆盖|月度进展|>0%|六月记录|无 6 月分数/);
 });
 
-it("keeps all records and wording inside KR details, without filling a missing final result", () => {
-  const html = board("2026-q2","detail=O1-KR1",example,teams);
-  expect(html).toContain("月度记录");
-  expect(html).toContain("四月记录");
-  expect(html).toContain("五月记录");
-  expect(html).toContain("查看原文");
-  expect(html).toContain("Find 3 items");
+it("never presents an earlier month as the missing closing result", () => {
+  const html = board("2026-q2","",example,teams);
+  const missing = row(html, "准确率");
+  expect(missing).toContain("<b>无 6 月分数</b>");
+  expect(missing).toContain("缺 → 70 → 缺");
+  expect(missing).toContain("5 月：历史值");
+  expect(missing).not.toContain("70%");
+  expect(row(html, "检索")).toContain("30 → 45 → 0");
+  expect(row(html, "检索")).toContain("比 5 月低 45 分");
+});
+
+it("counts each KR once by closing status and names what each team is missing", () => {
+  const html = board("2026-q2","",example,teams);
+  expect(html).toContain("2 个目标，4 条 KR");
+  expect(html).toMatch(/data-status="zero"[^>]*>.*?<b>1<\/b>/);
+  expect(html).toMatch(/data-status="none"[^>]*>.*?<b>3<\/b> <span>无 6 月分数/);
+  const nav = html.split('aria-label="按团队"')[1].split("</nav>")[0];
+  expect(nav).toContain("2 条无分数");
+  expect(nav).toContain("无 6 月月报");
+  expect(section(html, "Example")).not.toContain("Read 5 books");
+});
+
+it("keeps disputed scores out of averages and marks them unverified", () => {
+  const data = structuredClone(example);
+  data.teams[0].items = [data.teams[0].items[0]];
+  data.teams[0].items[0].entries[2]!.review = {kind:"basis",zh:"口径",en:"Basis"};
+  const only = [{...teams[0],objectives:[{...teams[0].objectives[0],results:[teams[0].objectives[0].results[0]]}]}];
+  const html = board("2026-q2","",data,only);
+  expect(html).toMatch(/data-status="unverified"[^>]*>.*?<b>1<\/b>/);
+  expect(html).toContain("口径待核");
+  // A quarter without teams has no team navigation or headings.
+  expect(html).not.toMatch(/按团队|<h2/);
+});
+
+it("labels a bare figure in the English outcome", () => {
+  const data = structuredClone(example);
+  Object.assign(data.teams[0].items[0].entries[2]!, {analysis:"",actual:"3"});
+  expect(board("2026-q2","lang=en",data,teams)).toContain("Reported result: 3");
+});
+
+it("opens the KR of the linked team and keeps its records and wording in the details", () => {
+  const html = board("2026-q2","group=Example&detail=O1-KR1",example,teams).split("<aside>")[1];
+  for (const text of ["月度记录","四月记录","五月记录","查看原文","Find 3 items","改进搜索"]) expect(html).toContain(text);
   expect(html).not.toContain("历史值");
-  const en = board("2026-q2","detail=O1-KR3&lang=en",example,teams);
-  expect(en).toContain("Monthly records");
-  expect(en).toContain("70%");
-  expect(en).toContain("No record");
-  expect(en).toContain("Accuracy ≥ 90%");
-  expect(en).toContain("View original");
+  const en = board("2026-q2","detail=O1-KR3&lang=en",example,teams).split("<aside>")[1];
+  for (const text of ["Monthly records","70%","No record","Accuracy ≥ 90%","View original"]) expect(en).toContain(text);
+  expect(board("2026-q2","group=Other&detail=O1-KR1",example,teams).split("<aside>")[1]).toContain("Read 5 books");
 });
 
 it("shows the summary in the list and separates reported values, explanations and scores in details", () => {
@@ -130,13 +166,15 @@ describe.skipIf(!existsSync(".local-preview/history-progress.json"))("archived e
         for (const lang of ["zh","en"]) {
           const query = new URLSearchParams({scope:team.name,lang,tab:"monthly",meeting:"1"});
           const html = board(master.period,query.toString(),data,master.teams);
-          expect(html).not.toMatch(/月度进展|会议模式|Monthly progress|Exit meeting|月度记录|Monthly records/);
-          expect(html.match(/aria-haspopup="dialog"/g)?.length).toBe(rows.length);
+          expect(html).not.toMatch(/月度进展|会议模式|Monthly progress|Exit meeting|<aside/);
+          expect(section(html,team.name).match(/aria-haspopup="dialog"/g)?.length).toBe(rows.length);
           for (const row of rows) {
             expect(html).not.toMatch(/周报参考|Weekly reference|团队原文|Team document/);
             if (!row.item?.entries.some(Boolean)) continue;
+            query.set("group",team.name);
             query.set("detail",row.id);
-            const detail = board(master.period,query.toString(),data,master.teams);
+            // One team is enough for its own details. Every team was rendered together above.
+            const detail = board(master.period,query.toString(),data,[team]);
             expect(detail).toContain(lang === "zh" ? "月度记录" : "Monthly records");
             expect(detail.match(/<section[^>]*data-selected=/g)?.length).toBe(3);
             expect(detail).not.toMatch(/周报参考|Weekly reference|周报原文|Weekly report|团队原文|Team document/);

@@ -78,6 +78,19 @@ describe("Q1 localization", () => {
     expect(html).not.toContain("Report A");
   });
 
+  it("keeps milestones under the target once reporting starts and filters by status", () => {
+    const groups = [{ ...data.groups[0], rows: [{ ...kr, timeline: [["1/01", "Start", "S"] as [string,string,string]] }, { ...kr, id: "1-2", title: "Second" }] }];
+    const slots = {owner: () => "Owner A", progress: () => "Report A", editor: () => null, mean: () => null};
+    const render = (filter: string) => renderToStaticMarkup(<Quarter groups={groups} slots={slots} changes={[]} owner="" filter={filter}
+      updates={{latest:{},changes:{}}} statusOf={item => item.id === "1-2" ? "done" : "zero"} english revision={false} collapsed={[]}
+      onToggle={vi.fn()} onDetail={vi.fn()} onReset={vi.fn()}/>);
+    expect(render("")).toContain("1/01");
+    expect(render("")).toContain("Report A");
+    expect(render("done")).toContain("Second");
+    expect(render("done")).toContain("KR2");
+    expect(render("done")).not.toContain("1/01");
+  });
+
   it("shows the translated criteria and note without repeating source text", () => {
     const props = { ...englishQ1(data), owner: "", english: true, revision: true, collapsed: [],
       onToggle: vi.fn(), onDetail: vi.fn(), onReset: vi.fn() };
