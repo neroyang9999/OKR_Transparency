@@ -11,10 +11,14 @@ describe("shared local calendar",()=>{
     expect(periods.map(p=>actionQuarterCaption(p,false))).toEqual(["计划","进行中","已归档","已归档","已归档","已归档"])
     expect(periods.map(p=>actionQuarterCaption(p,true))).toEqual(["Planning","In progress","Archived","Archived","Archived","Archived"])
   })
-  it("groups workspace stages into three My actions labels",()=>{
+  it("reads the last pre-workspace quarter's stage from the admin config once it has one",()=>{
+    const caption=(status?:string)=>actionQuarterCaption(buildCalendar(status?[{id:"2026-q4",status,shortLabel:"2026 Q4"}]:[],["2026-q4"],[]).periods[0],false)
+    expect([undefined,"active","closing","locked"].map(caption)).toEqual(["进行中","进行中","收尾中","已归档"])
+  })
+  it("names every stage that decides what can still be edited",()=>{
     const stages=["planned","setting","active","closing","locked"] as const
     expect(stages.map(status=>actionQuarterCaption({id:"2028-q1",source:"workspace",status},false)))
-      .toEqual(["计划","计划","进行中","进行中","已归档"])
+      .toEqual(["计划","计划","进行中","收尾中","已归档"])
   })
   it("separates historical write scope from the current execution quarter",()=>{
     const result=buildCalendar(legacy,["2026-q3","2026-q4"],[draft,open])
@@ -24,7 +28,7 @@ describe("shared local calendar",()=>{
     const prior=result.periods.at(-1)
     expect(prior.teamStatus).toBe("active")
     expect(periodCaption(prior,false,true)).toBe("工程归档")
-    expect(periodCaption(prior)).toBe("原团队填报开放")
+    expect(periodCaption(prior)).toBe("已归档")
     expect(nextId(open.id)).toBe(draft.id)
   })
   it("does not activate a draft without a master or reopen a superseded quarter",()=>{

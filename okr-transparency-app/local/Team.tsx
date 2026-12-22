@@ -1,6 +1,6 @@
 import React from "react";
 import { BookOpen, ChevronDown, CircleDot, Link2, Settings2 } from "lucide-react";
-import { ProgressPicker, progressSummary, ResultLine } from "./Progress";
+import { fillLabel, ProgressPicker, progressSummary, ResultLine } from "./Progress";
 import { TeamSidebar } from "@/components/team-sidebar";
 import { ObjectiveList } from "@/components/objective-list";
 import { MemberName } from "@lab/local";
@@ -117,7 +117,7 @@ export default function Team({ ctx }) {
 }
 
 function ObjectiveBlock({ index, group, records, ctx }) {
-  const { team, english, actor, manager, tl, queue, personal, open, openGoal, drafts } = ctx;
+  const { team, english, actor, manager, tl, queue, personal, open, openGoal } = ctx;
   const expected = records.filter(required);
   const reported = expected.filter(filed).length;
   const scored=records.filter(r=>!needsTeam(r)&&!r.terminated&&Number.isFinite(r.finalScore))
@@ -143,15 +143,15 @@ function ObjectiveBlock({ index, group, records, ctx }) {
         {!queue && (progress!=null ? <>
           <span className={styles.track} aria-hidden><span style={{width: progress + "%"}}/></span>
           <strong className={styles.percent}>{progress}%</strong>
-        </> : <strong className={styles.percent}>{ctx.db.stage==='setting'?ctx.phaseLabel:english ? "No updates due" : "本月免更新"}</strong>)}
+        </> : <strong className={styles.percent}>{ctx.db.stage==='setting'?ctx.phaseLabel:expected.length ? (english ? "No scores yet" : "暂无计分") : records.length&&records.every(needsTeam) ? (english ? "Unassigned" : "待分配") : english ? "No updates due" : "本月免更新"}</strong>)}
       </summary>
       {records.map(g => {
         const pending = needsTeam(g);
         const candidate = queue && ctx.candidates.find(c => c.home === team?.id && c.match === g.id);
         const mayClaim = ctx.editable && queue && (manager || tl) && team && team.id !== "eng" && (candidate || pending && g.suggest === team.id);
-        const mayTransfer = ctx.editable && !pending && (manager || tl && g.team === team?.id && g.latestTeam===g.team && g.latestLead===actor);
+        const mayTransfer = ctx.reassignable && !pending && (manager || tl && g.team === team?.id && g.latestTeam===g.team && g.latestLead===actor);
         const {result,status,score:pct} = progressSummary(g,ctx);
-        const editable = !queue && !g.accepted && canWrite(g, actor);
+        const editable = !queue && ctx.mayFill(g);
         const editing = editable && ctx.editing===g.id;
         return <React.Fragment key={g.id}><article data-id={g.id} className={styles.kr+" quarter-result"}>
           <CircleDot size={15} aria-hidden/>
@@ -166,8 +166,7 @@ function ObjectiveBlock({ index, group, records, ctx }) {
               {candidate ? (english ? "Review draft" : "核对草案") : (english ? "Claim" : "确认承接")}
             </button> : editable &&
               <button className={action} aria-expanded={editing} onClick={() => ctx.editRow(g.id)}>
-                {editing ? (english?"Collapse":"收起") : drafts[g.id] ? (english ? "Resume" : "续填") : g.review ? (english ? "Review" : "复核") :
-                  g.report ? (english ? "Edit" : "修正") : (english ? "Update" : "填写")}
+                {fillLabel(g,ctx)}
               </button>}
             {mayTransfer && !queue && <button className={action+" handoff-action"} onClick={() => ctx.transfer(g.id)}>{english ? "Transfer" : "交接"}</button>}
             {g.supports.map(id => {const parent=byId(ctx.rows,id); return parent && <button key={id} onClick={() => openGoal(id)}

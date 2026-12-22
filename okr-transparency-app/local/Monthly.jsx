@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react'
 import { Check, ChevronDown, ChevronUp, Copy, Equal, Pencil, RotateCcw, Search, Send } from 'lucide-react'
-import { canWrite, canConfirm, required, due, filed, acceptanceConflict, laterIssue } from './model.mjs'
+import { canWrite, canConfirm, required, due, acceptanceConflict, laterIssue } from './model.mjs'
 import { carryOver, conflict, prepare, progressOnly, startDraft } from './reports.js'
+import { useDraftStatus } from './client'
 
 
 const flagged = r => !!(r?.risk || r?.decision)
@@ -57,7 +58,7 @@ function ReadOnlyDraft({ draft, reset, notify, t, accepted }) {
   </div>
 }
 
-function Editor({ row, draft, error, change, reset, reuse, quick, t, monthLabel, mayConfirm, db, month }) {
+function Editor({ row, draft, error, change, reset, reuse, quick, t, monthLabel, mayConfirm, db, month, actor, stillValid }) {
   const value = draft || startDraft(row)
   const [expanded, setExpanded] = useState(null)
   const more = expanded ?? flagged(value)
@@ -68,7 +69,9 @@ function Editor({ row, draft, error, change, reset, reuse, quick, t, monthLabel,
     value: value[key], placeholder, onChange: e => change({ [key]: e.target.value })
   })
   return <div className="mon-editor">
-    {row.review && <div className="mon-risk">{t('验收标准已变，请复核本月进展。', 'The criteria changed. Review this month’s result.')}</div>}
+    {!canWrite(row, actor) && <div className="mon-caption">{t('代 '+row.owner+' 填写，负责人不变，记录会注明由你提交。','Filing for '+row.owner+'. The owner stays the same and the record shows you submitted it.')}</div>}
+    {row.review && <div className="mon-risk">{t('验收标准已变，请核对原内容是否仍然有效。', 'The criteria changed. Check whether this result still holds.')}
+      {!draft && <button className="mon-text" onClick={stillValid}><Check size={14}/>{t('仍然有效','Still valid')}</button>}</div>}
     <div className="mon-inputs">
       <textarea rows={quick ? 3 : 2} autoFocus={quick} aria-label={row.title + t(' 本月实际结果', ' Actual result')} placeholder={t('一句话说明 ' + monthLabel(month) + '实际结果','Summarize results for ' + monthLabel(month))}
         value={value.actual} onChange={e => change({ actual: e.target.value, ...manual })}/>
@@ -123,20 +126,26 @@ function Editor({ row, draft, error, change, reset, reuse, quick, t, monthLabel,
 }
 
 export default function Monthly({ ctx, quickId, inline = false, onClose }) {
-  const rows = [...ctx.rows, ...(ctx.personalRows || [])]
+  const rows = [...ctx.rows, ...(ctx.allPersonal || ctx.personalRows || [])]
   const { actor, month, teams, scopeRows = rows, submit, close, notify, drafts, setDrafts, monthLabel } = ctx
   const t = (zh, en) => ctx.english ? en : zh
+  const status = useDraftStatus('progress:' + month)
+  const saved = { saved: t('草稿已保留','Draft saved'), pending: t('正在保存','Saving…'), saving: t('正在保存','Saving…'),
+    signin: t('登录已过期，内容还在本页。请在新标签页打开本站登录','Signed out. The text stays on this page. Sign in on a new tab.'),
+    failed: t('草稿未保存','Draft not saved') }[status] || t('网络中断，内容还在本页，恢复后自动保存','Offline. Saves when the connection is back.')
   const [tab, setTab] = useState(ctx.modal?.kind === 'drafts' ? 'drafts' : 'due')
   const [query, setQuery] = useState('')
   const [editing, setEditing] = useState({})
   const [errors, setErrors] = useState({})
   const [selection, setSelection] = useState({})
   const [summary, setSummary] = useState('')
+  const [sending, setSending] = useState(false)
   const finish = onClose || close
   const all = new Map(rows.map(r => [r.id, r]))
   const duplicateTitle = row => rows.some(other => other.id !== row.id && other.title === row.title)
-  const writable = r => !!r && !r.accepted && canWrite(r, actor)
-  const assigned = scopeRows.filter(writable)
+  const writable = ctx.mayFill
+  // Batches list a person's own work. Filing for someone else is one KR at a time.
+  const assigned = scopeRows.filter(r => !r.accepted && canWrite(r, actor))
   const expected=scopeRows.filter(required)
   const pending = assigned.filter(due)
   const ids = Object.keys(drafts)
@@ -145,7 +154,7 @@ export default function Monthly({ ctx, quickId, inline = false, onClose }) {
     let changed = false
     for (const id of ids) {
       const row = all.get(id)
-      if (row && canConfirm(row,teams,actor)) continue
+      if (row && canConfirm(row,teams,actor,ctx.power)) continue
       next[id] = progressOnly(drafts[id])
       if (next[id] !== drafts[id]) changed = true
     }
@@ -202,18 +211,23 @@ export default function Monthly({ ctx, quickId, inline = false, onClose }) {
     setSelection({})
     setSummary('')
   }
-  async function save() {
+  async function save(edited = drafts, list = targets) {
     const items = [], invalid = {}
-    for (const id of targets) {
+    for (const id of list) {
       const row = all.get(id)
-      const { item, error } = prepare(row, drafts[id], canConfirm(row,teams,actor))
+      const { item, error } = prepare(row, edited[id], canConfirm(row,teams,actor,ctx.power))
       if (error) invalid[id] = error
       else items.push(item)
     }
+    setSending(true)
     const result = items.length ? await submit(items) : { ok: [], errors: {} }
-    const remaining = { ...drafts }
-    for (const id of result.ok) delete remaining[id]
-    setDrafts(remaining)
+    setSending(false)
+    // Only what was sent is done with. Text typed meanwhile, here or in another tab, stays.
+    setDrafts(now => {
+      const remaining = { ...now }
+      for (const id of result.ok) if (JSON.stringify(remaining[id]) === JSON.stringify(edited[id])) delete remaining[id]
+      return remaining
+    })
     const issues = { ...invalid, ...result.errors }
     const failed = Object.keys(issues).length
     const message = t('已提交 ' + result.ok.length + ' 条' + (failed ? '，' + failed + ' 条未提交，请核对' : ''),
@@ -268,7 +282,8 @@ export default function Monthly({ ctx, quickId, inline = false, onClose }) {
 
         </div>}
         <div className="mon-last"><Result {...{t, monthLabel}} report={row.review ? row.report : row.previous} label={row.review ? t('原标准下的提交','Previous criteria') : ''}/></div>
-        {editingNow ? <Editor {...{ row, draft, reset, t, monthLabel, month }} db={ctx.db} error={errors[id]} quick={!!quickId} mayConfirm={canConfirm(row,teams,actor)}
+        {editingNow ? <Editor {...{ row, draft, reset, t, monthLabel, month }} db={ctx.db} error={errors[id]} quick={!!quickId} mayConfirm={canConfirm(row,teams,actor,ctx.power)}
+          actor={actor} stillValid={() => save({ [id]: startDraft(row) }, [id])}
           change={fields => change(id, fields)} reuse={eligible.includes(id) ? () => reuse([id]) : null}/> :
           <div className="mon-done"><Result {...{t, monthLabel}} report={row.report} issues={row.issues}/><button className="btn small" onClick={() => setEditing({ ...editing, [id]: true })}><Pencil/>{t('修正', 'Revise')}</button></div>}
       </article>
@@ -280,11 +295,11 @@ export default function Monthly({ ctx, quickId, inline = false, onClose }) {
       {!search && tab === 'due' && !!assigned.length && <button className="mon-text" onClick={() => setTab('all')}>{t('查看全部可更新项', 'View all editable KRs')}</button>}
     </div>}
     <div className="mon-save">
-      <div aria-live="polite">{summary || (targets.length ? t('草稿已保留','Draft saved') : '')}
+      <div aria-live="polite">{targets.length && !['saved','pending','saving'].includes(status) ? <span className="mon-error" role="alert">{saved}</span> : summary || (targets.length ? saved : '')}
         {hidden > 0 && <button className="mon-text" onClick={() => { setTab('drafts'); setQuery('') }}>{t('查看 ' + hidden + ' 条隐藏的修改','Show ' + hidden + ' hidden changes')}</button>}</div>
       <div>
         <button className="btn" onClick={finish}>{t('返回', 'Back')}</button>
-        <button className="btn primary" disabled={!targets.length} onClick={save}><Send/>{inline ? t('提交 ' + monthLabel(month) + '进展','Submit ' + monthLabel(month) + ' update') : quickId ? t('提交','Submit') :
+        <button className="btn primary" disabled={!targets.length || sending} onClick={() => save()}><Send/>{sending ? t('提交中…','Submitting…') : inline ? t('提交 ' + monthLabel(month) + '进展','Submit ' + monthLabel(month) + ' update') : quickId ? t('提交','Submit') :
           t('提交当前可见修改','Submit visible changes') + ' (' + targets.length + ')'}</button>
       </div>
     </div>

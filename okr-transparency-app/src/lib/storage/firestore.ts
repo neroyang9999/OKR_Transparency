@@ -19,6 +19,8 @@ type FirestoreWriteOptions = {
 };
 
 const firestoreScope = "https://www.googleapis.com/auth/datastore";
+// Without a limit one stalled request holds up everything queued behind it.
+const requestTimeoutMs = 15_000;
 
 export async function readFirestoreDocument<T>(documentPath: string): Promise<T | null> {
   return (await readFirestoreDocumentWithMetadata<T>(documentPath))?.value ?? null;
@@ -40,7 +42,7 @@ export async function writeFirestoreDocument(documentPath: string, value: Record
   // The emulator drops the timestamp precondition from PATCH queries. A JSON
   // commit keeps the original compare-and-set without relaxing conflict checks.
   if (process.env.OKR_INTEGRATION === "loopback" && options.updateTime) {
-    return (await commitBatch([{path:documentPath,value,currentDocument:options}])) ?? "";
+    return (await commitBatch([{path:documentPath,value,currentDocument:options}]))[0] ?? "";
   }
   const params = new URLSearchParams();
   if (options.updateTime) params.set("currentDocument.updateTime", options.updateTime);
@@ -50,9 +52,7 @@ export async function writeFirestoreDocument(documentPath: string, value: Record
     method: "PATCH",
     body: JSON.stringify({ fields: encodeFirestoreFields(value) })
   });
-  if ((response.status === 409 || response.status === 412) && (options.updateTime || options.exists !== undefined)) {
-    throw new FirestorePreconditionError();
-  }
+  if ((options.updateTime || options.exists !== undefined) && await failedPrecondition(response)) throw new FirestorePreconditionError();
   await assertOk(response, `write ${documentPath}`);
   const document = await response.json() as FirestoreDocument;
   return document.updateTime ?? "";
@@ -64,25 +64,29 @@ type DocumentUpdate = {
   value: Record<string, unknown>;
   currentDocument?: FirestoreWriteOptions;
 }
-export async function commitFirestoreDocuments(updates: DocumentUpdate[]):Promise<void>{
-  await commitBatch(updates)
+/** Resolves to the new update time of each document, in the order given. */
+export async function commitFirestoreDocuments(updates: DocumentUpdate[]): Promise<string[]> {
+  return commitBatch(updates);
 }
-async function commitBatch(updates: DocumentUpdate[]) {
+async function commitBatch(updates: DocumentUpdate[]): Promise<string[]> {
   const prefix = `projects/${await getProjectId()}/databases/${process.env.FIRESTORE_DATABASE_ID || "(default)"}/documents/`;
   const writes = updates.map(({path, value, currentDocument}) => ({
     update: {name: prefix + path, fields: encodeFirestoreFields(value)}, currentDocument
   }));
   const response = await firestoreFetch(":commit", {method:"POST", body: JSON.stringify({writes})});
-  if (response.status === 409 || response.status === 412) throw new FirestorePreconditionError();
-  if (response.status === 400) {
-    const body = await response.clone().json().catch(() => null);
-    if (body?.error?.status === "FAILED_PRECONDITION") throw new FirestorePreconditionError();
-  }
+  if (await failedPrecondition(response)) throw new FirestorePreconditionError();
   await assertOk(response, "commit");
-  if(process.env.OKR_INTEGRATION === "loopback") {
-    const body=await response.json() as {writeResults?:{updateTime:string}[]};
-    return body.writeResults?.[0]?.updateTime;
-  }
+  // The commit already succeeded, so an unreadable body must not be reported as a failed write.
+  const body = await response.json().catch(() => null) as { writeResults?: { updateTime?: string }[] } | null;
+  return (body?.writeResults ?? []).map((result) => result.updateTime ?? "");
+}
+
+/** A stale update time is answered with 400 FAILED_PRECONDITION rather than a conflict status. */
+async function failedPrecondition(response: Response) {
+  if (response.status === 409 || response.status === 412) return true;
+  if (response.status !== 400) return false;
+  const body = await response.clone().json().catch(() => null) as { error?: { status?: string } } | null;
+  return body?.error?.status === "FAILED_PRECONDITION";
 }
 
 export async function deleteFirestoreDocument(documentPath: string) {
@@ -218,6 +222,7 @@ async function firestoreFetch(documentOrCollectionPath: string, init: RequestIni
   const url = documentsUrl + (emulated ? path.replaceAll("+","%20") : path);
 
   return fetch(url, {
+    signal: AbortSignal.timeout(requestTimeoutMs),
     ...init,
     ...(emulated ? {cache:"no-store" as const, redirect:"error" as const}:{}),
     headers: {
@@ -249,7 +254,7 @@ async function getAccessToken() {
  * every module graph that reaches this file — including pure-logic tests that never
  * authenticate, where it cost seconds per test file.
  */
-async function getGoogleAuth() {
+async function createGoogleAuth() {
   const { google } = await import("googleapis");
   const credentialsJson = process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
   if (credentialsJson) {
@@ -260,6 +265,17 @@ async function getGoogleAuth() {
   }
 
   return new google.auth.GoogleAuth({ scopes: [firestoreScope] });
+}
+
+// The client caches its access token, so it has to outlive a single request.
+let googleAuth: ReturnType<typeof createGoogleAuth> | undefined;
+
+function getGoogleAuth() {
+  googleAuth ??= createGoogleAuth().catch((error) => {
+    googleAuth = undefined;
+    throw error;
+  });
+  return googleAuth;
 }
 
 async function assertOk(response: Response, action: string) {

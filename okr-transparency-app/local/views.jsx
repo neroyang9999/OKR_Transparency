@@ -1,5 +1,5 @@
 import Copy from './Copy'
-import {current as currentWorkspace} from './client'
+import {current as currentWorkspace,discardDraft} from './client'
 import React,{createContext,useContext,useEffect,useState} from 'react'
 import {Target,CheckCheck,Clock3,Flag,GitPullRequest,ArrowRight,ChevronDown,ChevronRight,Search,Link2,ArrowRightLeft,Plus,Pencil,UsersRound,FileText,RotateCcw,Inbox,CheckCircle2,ClipboardCheck,TriangleAlert,ArrowDownToLine,CornerDownRight,X,PenLine,Layers3,ArrowUpRight} from 'lucide-react'
 import {required,due,canConfirm,acceptanceConflict,kindLabel,periodName,byId,clean,months,canWrite,attention,watch,needsTeam,project,leads,filed,scopeTeam,planOwner} from './model.mjs'
@@ -83,11 +83,11 @@ function Overview(){
   </section>
 }
 function Detail({g}){
-  const {change,editable,db,teams,rows,open,go,month,manager,actor,transfer,modal,team,home,meeting:ctxMeeting,monthLabel,canPlan,follow}=useApp()
+  const {change,editable,reassignable,db,teams,rows,open,go,month,manager,actor,transfer,modal,home,meeting:ctxMeeting,monthLabel,canPlan,follow,power,mayFill,english}=useApp()
   const history=db.reports.filter(r=>r.id===g.id).reverse().sort((a,b)=>b.month-a.month)
   const related=rows.filter(r=>r.supports.includes(g.id))
   const events=db.events.filter(e=>e.affected.includes(g.id)||e.changes.some(c=>c.id===g.id))
-  const canUpdate=canWrite(g,actor)&&!g.accepted
+  const canUpdate=mayFill(g)
   const canManage=!g.personal&&(manager||canPlan&&g.master||leads(teams,actor,g.team)&&g.latestTeam===g.team&&g.latestLead===actor)
   const canEdit=g.personal?g.owner===actor:manager||canPlan&&g.home==='eng'||g.home===g.team&&leads(teams,actor,g.home)
   const claimTeam=canPlan?g.suggest:home?.id
@@ -101,14 +101,14 @@ function Detail({g}){
       <div className="row"><span className="muted"><Copy en="Owner">负责人</Copy></span>{g.owner?<><Avatar name={g.owner}/><b>{g.owner}</b><span>{g.mode==='lead'?'跟随 TL':'指定负责人'}</span></>:'待团队承接'}</div>
       {g.editors.length>0&&<div><Copy en="Contributors">月报协作人</Copy>　{g.editors.join('、')}</div>}
       <div className="row">
-        {!readonly&&editable&&canManage&&!needsTeam(g)&&!g.terminated&&<button className="link" onClick={()=>transfer(g.id)}><ArrowRightLeft size={14}/><Copy en="Hand off">交接负责人</Copy></button>}
+        {!readonly&&reassignable&&canManage&&!needsTeam(g)&&!g.terminated&&<button className="link" onClick={()=>transfer(g.id)}><ArrowRightLeft size={14}/><Copy en="Hand off">交接负责人</Copy></button>}
         {!readonly&&g.team!=='eng'&&<button className="link" onClick={()=>go('team',{team:g.team})}><Copy en="Team page">查看团队</Copy> <ArrowUpRight size={15}/></button>}
         {!readonly&&editable&&canEdit&&!g.terminated&&<button className="link" onClick={()=>open('edit',g.id)}><Pencil size={13}/>{g.master?'编辑目标':'编辑目标与关联'}</button>}
       </div>
     </div>
-    {(g.accepted||(!g.terminated&&!readonly&&canConfirm(g,teams,actor)&&filed(g)&&!history.some(r=>r.month>month)))&&<div className="row text-sm">
+    {(g.accepted||(!g.terminated&&!readonly&&canConfirm(g,teams,actor,power)&&filed(g)&&!history.some(r=>r.month>month)))&&<div className="row text-sm">
       {g.accepted&&<span>{monthLabel(g.accepted.month)}已验收 · {g.accepted.by} · 次月起免更新{g.accepted.acceptNote&&' · 验收说明 '+g.accepted.acceptNote}</span>}
-      {!readonly&&!g.terminated&&canConfirm(g,teams,actor)&&
+      {!readonly&&!g.terminated&&canConfirm(g,teams,actor,power)&&
         (g.accepted?<button className="link" onClick={()=>{
           if(window.confirm('从 '+monthLabel(month)+'起恢复更新任务？原验收记录仍会保留。'))follow(g,'reopen')
         }}><Copy en="Resume updates">恢复月更</Copy></button>:<button className="link" onClick={()=>{
@@ -118,19 +118,19 @@ function Detail({g}){
           }else if(window.confirm('确认该交付已验收？次月起免更新，未解决事项仍会跟进。'))follow(g,'accept')
         }}><Copy en="Accept delivery">确认验收完成</Copy></button>)}
     </div>}
-    {!readonly && canWrite(g,actor) && !canConfirm(g,teams,actor) && g.owner===actor && (g.issues.length>0||filed(g)) &&
+    {!readonly && canWrite(g,actor) && !canConfirm(g,teams,actor,power) && g.owner===actor && (g.issues.length>0||filed(g)) &&
       <p className="muted">本项已交接，可更正当月进展。验收与未结事项请由现任负责人或 TL 处理。</p>}
     {!!g.issues.length&&<section><h3><Copy en="Open ·">仍需跟进 ·</Copy> {g.issues.length} 件</h3>
       {g.issues.map(issue=><div key={issue.id} className="option">
         <div><b>{kindLabel(issue.kind)}</b> · {issue.text}<p>{monthLabel(issue.month)}提出 · {issue.by}</p></div>
-        {!readonly&&canConfirm(g,teams,actor)&&<button className="link" onClick={()=>{
+        {!readonly&&canConfirm(g,teams,actor,power)&&<button className="link" onClick={()=>{
           if(window.confirm('确认已解决这条'+kindLabel(issue.kind)+'？\n'+issue.text))follow(g,'resolve',issue.id)
         }}><Copy en="Resolve">确认解决</Copy></button>}
       </div>)}
     </section>}
     {!readonly&&<div className="row">
       {editable&&needsTeam(g)&&(canPlan||home&&(!g.suggest||home.id===g.suggest))&&<button className="btn primary" onClick={()=>open('claim',g.id,{unit:claimTeam})}><Layers3/>{canPlan?'分配团队':'团队承接'}</button>}
-      {canUpdate&&<button className={'btn '+(needsTeam(g)?'':'primary')} onClick={()=>open('quick',g.id)}><PenLine/>{g.review?'复核':g.report?'修正':'填写'} {monthLabel(month)}<Copy en="Progress">进展</Copy></button>}
+      {canUpdate&&<button className={'btn '+(needsTeam(g)?'':'primary')} onClick={()=>open('quick',g.id)}><PenLine/>{g.review?(english?'Review':'复核'):g.report?(english?'Edit':'修正'):canWrite(g,actor)?(english?'Update':'填写'):(english?'File':'代填')} {monthLabel(month)}<Copy en="Progress">进展</Copy></button>}
       {editable&&canPlan&&g.master&&!needsTeam(g)&&!g.terminated&&<button className="btn" onClick={()=>open('place',g.id)}>{g.home==='eng'?'下放至团队':'移出总表'}</button>}
     </div>}
     {g.terminated?<p className="hint">已终止 · {g.reason}</p>:!readonly&&editable&&!g.personal&&(g.master?canPlan:canManage)&&<button className="link" onClick={()=>{
@@ -153,7 +153,7 @@ function Detail({g}){
         const asOf=byId(project(db,m).all,g.id)
         return <div className={'timeline '+(m===month?'current':'')} key={m}><b>{monthLabel(m)}</b><div>{r?<><strong>{asOf?.review?'旧口径 · ':''}{r.actual}{r.pct!=null?' · '+r.pct+'%':''}</strong>
         {r.risk&&<p className="warning-line">提交时的风险 · {r.risk}</p>}{r.decision&&<p className="warning-line">提交时待决策 · {r.decision}</p>}
-        <p className="muted">{r.by} 提交 · {r.team}{r.owner&&r.owner!==asOf?.owner?' · 提交时主责 '+r.owner:''} · {r.simulated?'演示数据':'第 '+r.version+' 版'}{r.same?' · 无变化':''}</p></>:<span className="muted">{asOf?.exempt?monthLabel(asOf.accepted.month)+'已验收，免更新':asOf?.terminated?'已终止':asOf&&needsTeam(asOf)?'待分配':asOf?.stage==='setting'?'制定中':asOf?.stage==='locked'?'未更新':asOf?'待更新':'尚未生效'}</span>}
+        <p className="muted">{r.owner&&r.by!==r.owner&&!asOf?.editors?.includes(r.by)?english?'Filed by '+r.by+' for '+r.owner:'由 '+r.by+' 代 '+r.owner+' 填写':r.by+(english?' submitted':' 提交')} · {r.team}{r.owner&&r.owner!==asOf?.owner?(english?' · Owner then ':' · 提交时主责 ')+r.owner:''} · {r.simulated?'演示数据':'第 '+r.version+' 版'}{r.same?' · 无变化':''}</p></>:<span className="muted">{asOf?.exempt?monthLabel(asOf.accepted.month)+'已验收，免更新':asOf?.terminated?'已终止':asOf&&needsTeam(asOf)?'待分配':asOf?.stage==='setting'?'制定中':asOf?.stage==='locked'?'未更新':asOf?'待更新':'尚未生效'}</span>}
         {asOf&&<p className="muted">当月负责人　{asOf.owner}</p>}</div></div>
       })}
     </section>
@@ -161,19 +161,32 @@ function Detail({g}){
     {events.length>0&&<section><h3><Copy en="Changes">变更记录</Copy></h3>{events.map((e,i)=><p key={i} className="event">{monthLabel(e.month)} · {e.by||'—'}　{e.label}</p>)}</section>}
   </div>
 }
+function Person({name}){
+  const {rows,allPersonal}=useApp()
+  const team=rows.filter(r=>r.owner===name||r.editors.includes(name)), own=allPersonal.filter(r=>r.owner===name)
+  return <div className="stack">
+    <h3><Copy en="Team results owned or supported">负责或协作的结果</Copy></h3>{team.map(r=><Relation key={r.id} x={r}/>)}
+    {!team.length&&<p><Copy en="None this month.">本月暂无直接负责的结果</Copy></p>}
+    {own.length>0&&<><h3><Copy en="Personal OKRs">个人 OKR</Copy></h3>{own.map(r=><Relation key={r.id} x={r}/>)}</>}
+  </div>
+}
 function Relation({x}){
   const {teams,openGoal}=useApp()
   return <button className="option" onClick={()=>openGoal(x.id)}><div><b>{x.title}</b><p>{tname(teams,x.team)} · {x.exempt?'已验收':x.report?.actual||'本月待更新'}{watch(x)&&<span className="warning-line"> · {x.review?'待复核':x.decision||x.risk}</span>}</p></div><ChevronRight size={15}/></button>
 }
 function Info(){
-  const {modal,open,go,db,all,rows,teams,manager,actor,period,canPlan,monthLabel}=useApp()
+  const {modal,open,go,db,all,rows,teams,actor,period,canPlan,monthLabel,english,notify,close}=useApp()
   const [q,setQ]=useState('')
   if(modal.kind==='source')return <div className="stack">
     {(db.importedMaster?db.events[0].changes:rows).filter(g=>g.sourceText).map(g=>
       <div className="box stack tight" key={g.id}><b>{g.id} · {g.groupEn||g.group}</b>
         <p className="whitespace-pre-line">{g.sourceText}</p></div>)}
   </div>
-  if(modal.kind==='held')return <div className="stack"><p><Copy en="Read-only draft · Copy to keep">只读草稿，可复制保存</Copy></p>{modal.saved.groups.map(o=><div key={o.key}><b>{o.title}</b>{o.rows.map(r=><p key={r.key}>{r.title}　{r.criterion}</p>)}</div>)}</div>
+  if(modal.kind==='held')return <div className="stack"><p><Copy en="Read-only draft · Copy to keep">只读草稿，可复制保存</Copy></p>{modal.saved.groups.map(o=><div key={o.key}><b>{o.title}</b>{o.rows.map(r=><p key={r.key}>{r.title}　{r.criterion}</p>)}</div>)}
+    {modal.discard&&<button className="link" onClick={async()=>{
+      if(!window.confirm(english?'Discard this draft?':'放弃这份草稿？'))return
+      try{await discardDraft('personal',modal.discard,1);close();notify(english?'Draft discarded':'草稿已放弃')}catch(e){notify(e.message,true)}
+    }}><Copy en="Discard draft">放弃草稿</Copy></button>}</div>
   if(modal.kind==='teamReview')return <div className="stack">{teams.filter(t=>t.id!=='eng'&&(canPlan||t.lead===actor||teams.find(s=>s.id===t.parent)?.lead===actor)).map(t=>{
     const assigned=rows.filter(r=>r.team===t.id&&!r.terminated)
     const drafts=currentWorkspace().drafts['team:'+t.id]
@@ -187,7 +200,7 @@ function Info(){
     {all.filter(g=>g.moved).map(g=><div className="box stack tight" key={g.id}><b>{g.title}</b><p>{g.criterion}</p><div className="row"><span className="muted">{tname(teams,g.team)}</span>
     {g.team==='pending'?canPlan&&<button className="link" onClick={()=>open('assign',g.id)}><Copy en="Assign team">分配团队</Copy></button>:<button className="link" onClick={()=>open('detail',g.id)}><Copy en="Details">查看详情</Copy></button>}</div></div>)}</div>
   if(modal.kind==='log'){
-    const entries=[...db.events.filter(e=>!e.personal||e.by===actor),...db.reports.filter(r=>r.at&&byId(all,r.id)).map(r=>({...r,label:r.by+' 更新了 '+(byId(all,r.id)?.title||r.id),desc:r.actual}))].sort((a,b)=>b.at-a.at)
+    const entries=[...db.events,...db.reports.filter(r=>r.at&&byId(all,r.id)).map(r=>({...r,label:r.by+' 更新了 '+(byId(all,r.id)?.title||r.id),desc:r.actual}))].sort((a,b)=>b.at-a.at)
     return <div className="stack"><p>团队变更按操作时间倒序排列。</p>
       {db.importedMaster&&<details><summary><Copy en="Before import">接入前的修订记录</Copy> · {db.importedMaster.changes.length}</summary>
         {db.importedMaster.changes.map(c=><div className="event" key={c.id}>
@@ -208,7 +221,7 @@ function Info(){
     <h3><Copy en="Where to start">本季度从哪里开始？</Copy></h3>
     <div className="box stack tight">
       <b>工程负责人 · 工程总表</b>
-      <p>点季度名称新建总表，进入「制定 OKR」。可以直接分组填写多个目标，也可以批量导入，核对草稿后一次发布。指定主责团队后自动进入团队页，未分配的由 TL 承接。</p>
+      <p>管理员新建季度后，进入「制定 OKR」。可以直接分组填写多个目标，也可以批量导入，核对草稿后一次发布。指定主责团队后自动进入团队页，未分配的由 TL 承接。</p>
       <button className="link" onClick={()=>open('period')}><Copy en="Switch quarter">切换季度</Copy> <ArrowRight size={14}/></button>
     </div>
     <div className="box stack tight">
@@ -223,7 +236,7 @@ function Info(){
     </div>
     <p>所有 KR 按月更新。交付验收后，在 KR 详情点击「确认验收完成」，次月起免更新。仅填写 100% 不会停止月更。未解决的风险和待决策事项会持续保留。</p>
     <p>按月份填写实际结果，单条或批量提交均可。草稿不计入更新数，确认无变化或填入 0% 都算已更新。完成度另看验收标准。</p>
-    <p className="hint">新季度计划发布后，在季度管理中选择「开始执行」。</p>
+    <p className="hint">新季度计划发布后，由管理员在季度管理中选择「开始执行」。</p>
     <div className="row"><button hidden={!currentWorkspace().simulated} className="btn" onClick={()=>open('identity')}><Copy en="Switch role">切换模拟身份</Copy></button>
     {period==='2027-q1'&&<button className="btn" onClick={()=>open('source')}><FileText/>查看 Q1 原文</button>}</div>
   </div>
@@ -292,7 +305,7 @@ export function Overlay(){
         {['quick','batch','drafts'].includes(kind)?<Monthly ctx={kind==='batch'?scopedBatch(ctx):ctx} quickId={kind==='quick'?id:undefined}/>:
           kind==='period'?<Quarter ctx={ctx}/>:kind==='meeting'?<Meeting/>:kind==='overview'?<Overview/>:
           kind==='identity'?<Identity ctx={ctx}/>:kind==='feedback'?<Feedback/>:
-          kind==='person'?<div className="stack"><h3>负责或协作的结果</h3>{rows.filter(r=>r.owner===modal.person||r.editors.includes(modal.person)).map(r=><Relation key={r.id} x={r}/>)}{!rows.some(r=>r.owner===modal.person||r.editors.includes(modal.person))&&<p>本月暂无直接负责的结果</p>}</div>:
+          kind==='person'?<Person name={modal.person}/>:
           kind==='org'&&manager?<Org {...{teams,people,rows,month:ctx.calendarMonth(month),openGoal,transfer,manager,actor,period:ctx.period}} applyOrg={change} onSelectTeam={id=>{if(id!=='eng')chooseTeam(id)}} initialTeam={team?.id||'eng'}/>:
           kind==='detail'?<Detail g={g}/>:kind==='transfer'?<Transfer ctx={ctx} g={g}/>:
           ['new','personal','edit','claim','pick','place','assign'].includes(kind)?<Relations ctx={ctx} g={g}/>:<Info/>}

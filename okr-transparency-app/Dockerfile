@@ -8,7 +8,8 @@ WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-RUN mkdir -p engineering-snapshots
+# The snapshots are private and absent from Git. Without them the image builds, starts and serves empty pages.
+RUN node scripts/check-snapshots.mjs
 RUN npm run build
 RUN ./node_modules/.bin/tsc scripts/ap-roster.ts --outDir dist --target es2022 --module commonjs --esModuleInterop --skipLibCheck --strict
 

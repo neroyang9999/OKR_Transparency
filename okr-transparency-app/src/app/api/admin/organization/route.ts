@@ -53,6 +53,8 @@ async function organization(request: NextRequest, save: boolean) {
   const { team, retired, summary } = next.organizationChanges.at(-1)!;
   if (workspace) {
     const { execute } = await import("@lab/store.mjs");
+    const unknown = [team.lead, ...team.members].find(email => email && !workspace.people.get(email));
+    if (unknown && !retired) return fail(unknown + " 的账号尚未同步到该季度，请核对账号后重试", 409);
     const updated = retired ? { ...workspace.current.find(t => t.id === team.id), retired: true } : {
       id: team.id, name: team.name, parent: "eng", color: team.color, lead: workspace.people.get(team.lead),
       members: team.members.map(email => workspace.people.get(email))

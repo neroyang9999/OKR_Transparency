@@ -6,7 +6,7 @@ import {directEngineering,isSoftware} from "@lab/team-structure.mjs"
 import type {AdminPeriodStatus} from "@/lib/admin/config"
 import type {Lang} from "@/lib/i18n"
 
-export type CalendarRow={id:string; shortLabel:string; source:"team"|"engineering"|"workspace"; status:AdminPeriodStatus; rev:number; teams:number;covered:number;latest?:number;hasMaster:boolean;hasBoard?:boolean;teamStatus?:AdminPeriodStatus}
+export type CalendarRow={id:string; shortLabel:string; source:"team"|"engineering"|"workspace"; status:AdminPeriodStatus; rev:number; teams:number;covered:number;unassigned?:number;latest?:number;hasMaster:boolean;hasBoard?:boolean;teamStatus?:AdminPeriodStatus}
 export type Calendar={periods:CalendarRow[];defaultId:string}
 
 export function useCalendar(enabled=true){

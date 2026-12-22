@@ -1,8 +1,9 @@
 import { acceptanceConflict } from './model.mjs'
 
 // Drafts capture the versions the author actually saw, including any copied source.
+// After a change of criteria the previous answer is the starting point, not a blank form.
 export function startDraft(row) {
-  const value = row.review ? null : row.report
+  const value = row.report
   return {
     title: row.title, criterion: row.criterion, criteriaKey: row.criteriaKey,
     version: row.report?.version || 0, sourceVersion: null, same: false,

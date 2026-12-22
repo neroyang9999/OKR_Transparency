@@ -19,11 +19,19 @@ export function decemberGrants(): DecemberGrants | null {
   }
 }
 
+const accountKey = (email: string) => createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
+
+/** The account that was approved to file one KR. */
+export function grantedAccount(config: AdminConfig, id: string, approval: DecemberGrants | null) {
+  const key = approval?.grants.find(item => item.ids.includes(id))?.account;
+  return key ? config.users.find(user => user.enabled && accountKey(user.email) === key) : undefined;
+}
+
 export function approvedOwner(access: UserAccess, config: AdminConfig, plan: Q4Plan, approval: DecemberGrants | null): string {
   if (access.source !== "iap" || !approval || approval.period !== activePeriod || approval.month !== 12) return "";
   const email = access.email.trim().toLowerCase();
   if (!email) return "";
-  const key = createHash("sha256").update(email).digest("hex");
+  const key = accountKey(email);
   const grants = approval.grants.filter(item => item.account === key);
   if (grants.length !== 1) return "";
   const [grant] = grants;

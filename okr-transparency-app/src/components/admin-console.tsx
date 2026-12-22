@@ -1,7 +1,7 @@
 "use client";
 import {useCalendar,type Calendar,type CalendarRow} from "./quarter-calendar"
 import { QuarterOrganization } from "./quarter-organization";
-import {canActivate,nextId,periodCaption} from "@lab/calendar.mjs"
+import {canActivate,nextId} from "@lab/calendar.mjs"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { signIn, signOut, useSession } from "next-auth/react";
@@ -33,7 +33,7 @@ import {
 import { useAppIdentity } from "@/components/auth-provider";
 import type { RosterSummary } from "@/lib/admin/ap-roster";
 import type { AdminConfig, AdminEvent, AdminPeriod, AdminRole, AdminTeam, AdminUser } from "@/lib/admin/config";
-import { getAdminRuntimeSummary, type VersionRecordChange } from "@/lib/admin/dashboard";
+import { getAdminRuntimeSummary, pendingListText, periodMoveConfirmation, quarterMoveConfirmation, type AdminQuarter, type PendingUpdates, type VersionRecordChange } from "@/lib/admin/dashboard";
 import { adminUserLabel, filterAdminUsers, matchesAdminRoleCategory, type AdminPersonNames } from "@/lib/admin/user-filter";
 import { resolveTeamOwner, selectableTeamOwners } from "@/lib/admin/team-owners";
 import { deleteAdminTeam, teamDeleteBlockReason } from "@/lib/admin/team-delete";
@@ -43,8 +43,9 @@ import type { UserFeedback } from "@/lib/feedback";
 import type { SnapshotVersion } from "@/lib/okr/snapshot-versions";
 import type { OkrRecord, OkrTreeResponse } from "@/lib/okr/types";
 import { nextQuarterPeriod } from "@/lib/periods";
-import { allowedPeriodMoves, deriveDefaultPeriodId, isOpenPeriod, movePeriod, periodStageLabel } from "@/lib/period-stages";
+import { allowedPeriodMoves, deriveDefaultPeriodId, isOpenPeriod, landingPeriodId, movePeriod, periodStageLabel } from "@/lib/period-stages";
 import { cn } from "@/lib/utils";
+import { quarterStatusOf } from "@/app/my/quarter";
 
 type TabId = "status" | "periods" | "organization" | "feedback" | "recovery";
 type SystemInfo = { appVersion: string; storageMode: "file" | "firestore" };
@@ -291,9 +292,11 @@ export function AdminConsole() {
               <h2 className="text-2xl font-semibold text-slate-950">{currentTab.label}</h2>
               <p className="mt-1 text-sm text-muted-foreground">{currentTab.description}</p>
             </div>
-            {activeTab === "status" && <RuntimeStatus current={current} config={config} events={events} versions={versions} records={records} onNavigate={setActiveTab} />}
-            {activeTab === "periods" && (!identity.localWorkspace?<PeriodManagement config={config} setConfig={setConfig} />:calendar?<><SharedPeriodManagement calendar={calendar} onRefresh={setCalendar} disabled={busy||dirty||calendarError}/>
-  <details className="mt-4"><summary className="cursor-pointer text-sm text-slate-600">历史团队周期设置</summary><div className="mt-3"><PeriodManagement config={config} setConfig={setConfig} legacy /></div></details></>:<p role="status">{calendarError?'季度读取失败，正在重试':'正在读取季度…'}</p>)}
+            {activeTab === "status" && (identity.localWorkspace && !calendar
+              ? <p role="status">{calendarError ? "季度读取失败，正在重试" : "正在读取季度…"}</p>
+              : <RuntimeStatus current={current} quarters={calendar?.periods} config={config} events={events} versions={versions} records={records} onNavigate={setActiveTab} />)}
+            {activeTab === "periods" && (!identity.localWorkspace?<PeriodManagement config={config} setConfig={setConfig} />:calendar?<><SharedPeriodManagement calendar={calendar} onRefresh={next=>{setCalendar(next);void loadAdminData()}} disabled={busy||dirty||calendarError}/>
+  <details className="mt-4"><summary className="cursor-pointer text-sm text-slate-600">历史团队周期设置</summary><div className="mt-3"><PeriodManagement config={config} setConfig={setConfig} quarters={calendar.periods} /></div></details></>:<p role="status">{calendarError?'季度读取失败，正在重试':'正在读取季度…'}</p>)}
             {activeTab === "organization" && (identity.localWorkspace ? calendar ?
               <QuarterOrganization config={config} calendar={calendar} names={personNames} refresh={loadAdminData}
                 disabled={dirty || busy || calendarError}
@@ -457,10 +460,65 @@ function FeedbackReview({ feedback, onFeedbackChange }: { feedback: UserFeedback
   );
 }
 
-function RuntimeStatus({ config, events, versions, records, onNavigate, current }: {current?:CalendarRow; config: AdminConfig; events: AdminEvent[]; versions: SnapshotVersion[]; records: OkrRecord[]; onNavigate: (tab: TabId) => void }) {
-  const summary = useMemo(() => getAdminRuntimeSummary(config, events, records), [config, events, records]);
+const noQuarters: CalendarRow[] = [];
+
+/** `undefined` until the first answer: an unknown count must not read as zero. */
+function usePendingUpdates(quarters: CalendarRow[]) {
+  const [pending, setPending] = useState<PendingUpdates | null>();
+  const [failed, setFailed] = useState(false);
+  const revision = quarters.filter((quarter) => quarter.source === "workspace").map((quarter) => `${quarter.id}:${quarter.rev}`).join();
+  useEffect(() => {
+    if (!revision) return;
+    let alive = true;
+    fetch("/api/admin/pending", { cache: "no-store" })
+      .then((response) => response.ok ? response.json() as Promise<PendingUpdates | null> : Promise.reject(new Error("pending")))
+      .then((next) => { if (alive) { setPending(next); setFailed(false); } })
+      .catch(() => { if (alive) setFailed(true); });
+    return () => { alive = false; };
+  }, [revision]);
+  return { pending, failed };
+}
+
+function PendingListButton({ pending }: { pending: PendingUpdates }) {
+  const [copied, setCopied] = useState<PendingUpdates>();
+  const [manual, setManual] = useState("");
+  async function copy() {
+    const text = pendingListText(pending, window.location.origin);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(pending);
+      setManual("");
+    } catch {
+      setManual(text);
+    }
+  }
+  return (
+    <>
+      <button type="button" onClick={() => void copy()} className="inline-flex h-8 items-center gap-1 rounded-md border border-border px-3 text-sm font-medium text-slate-700 hover:bg-slate-50">{copied === pending ? "已复制" : "复制催填名单"}</button>
+      {manual && (
+        <label className="order-last block basis-full text-xs text-slate-500">
+          浏览器不允许自动复制，请手动复制下面的文字。
+          <textarea readOnly rows={8} value={manual} onFocus={(event) => event.currentTarget.select()} className="mt-1 block w-96 max-w-full rounded-md border border-border p-2 text-sm text-slate-800" />
+        </label>
+      )}
+    </>
+  );
+}
+
+function RuntimeStatus({ config, events, versions, records, onNavigate, current, quarters = noQuarters }: {current?:CalendarRow; quarters?: CalendarRow[]; config: AdminConfig; events: AdminEvent[]; versions: SnapshotVersion[]; records: OkrRecord[]; onNavigate: (tab: TabId) => void }) {
+  const { pending, failed } = usePendingUpdates(quarters);
+  const summary = useMemo(() => getAdminRuntimeSummary(config, events, records, quarters, pending), [config, events, records, quarters, pending]);
   const activePeriod = config.periods.find((period) => period.id === summary.activePeriodId);
-  const otherOpenPeriods = config.periods.filter((period) => period.id !== summary.activePeriodId && isOpenPeriod(period.status));
+  // The workspace holds plans that have not started. People are working in the quarter everyone lands on.
+  const runningId = current && landingPeriodId(quarters.map((quarter) => ({ id: quarter.id, status: quarterStatusOf(quarter) })));
+  const running = quarters.find((quarter) => quarter.id === runningId);
+  const runningStatus = running && quarterStatusOf(running);
+  const otherOpenPeriods = (current ? quarters.map((quarter) => ({ id: quarter.id, shortLabel: quarter.shortLabel, status: quarterStatusOf(quarter) })) : config.periods)
+    .filter((period) => period.id !== (runningId ?? summary.activePeriodId) && isOpenPeriod(period.status));
+  const reported: AdminQuarter | undefined = quarters.find((quarter) => quarter.id === pending?.period) ?? current;
+  const unknown = failed || !!current && pending === undefined;
+  // One list covers every quarter, so the button appears once.
+  const firstMissing = summary.attention.find((item) => item.id.startsWith("missing-updates"))?.id;
   return (
     <div className="space-y-4">
       <section className="grid gap-4 xl:grid-cols-[1.25fr_0.75fr]">
@@ -468,38 +526,50 @@ function RuntimeStatus({ config, events, versions, records, onNavigate, current 
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <div className="text-sm text-slate-300">当前运行周期</div>
-              <div className="mt-2 text-3xl font-semibold">{current?.shortLabel ?? activePeriod?.shortLabel ?? summary.activePeriodId}</div>
+              <div className="mt-2 text-3xl font-semibold">{running?.shortLabel ?? activePeriod?.shortLabel ?? summary.activePeriodId}</div>
               <div className="mt-2 text-sm text-slate-300">{current ? "工程总表与团队 OKR" : activePeriod?.label}</div>
-              {!current && otherOpenPeriods.length > 0 && (
+              {otherOpenPeriods.length > 0 && (
                 <div className="mt-2 text-sm text-slate-300">同时开放：{otherOpenPeriods.map((period) => `${period.shortLabel}（${periodStageLabel(period.status, "zh")}）`).join("、")}</div>
               )}
             </div>
-            {current?<PeriodStatus status={current.status}/>:activePeriod && <PeriodStatus status={activePeriod.status} />}
+            {runningStatus?<PeriodStatus status={runningStatus}/>:activePeriod && <PeriodStatus status={activePeriod.status} />}
           </div>
           <div className="mt-8 grid gap-3 sm:grid-cols-3">
-            <RuntimeMetric label={current?"团队承接":"团队发布"} value={current?current.covered+"/"+current.teams:`${summary.publishedTeamCount}/${summary.enabledTeamCount}`} />
+            <RuntimeMetric label={current?(current.id===runningId?"":current.shortLabel+" ")+"团队承接":"团队发布"} value={current?current.covered+"/"+current.teams:`${summary.publishedTeamCount}/${summary.enabledTeamCount}`} />
             <RuntimeMetric label={current?"最近变更":"最近发布"} value={current?(current.latest?formatDate(new Date(current.latest).toISOString()):"暂无"):summary.lastPublishAt ? formatDate(summary.lastPublishAt) : "暂无"} />
             <RuntimeMetric label={current?"历史快照版本":"可恢复版本"} value={String(versions.length)} />
           </div>
         </Panel>
         <Panel>
-          <div className="flex items-center gap-2"><CheckCircle2 className="h-5 w-5 text-emerald-600" /><h3 className="font-semibold text-slate-950">{current?periodLabel(config,config.defaultPeriodId)+" · 历史数据健康":"数据健康"}</h3></div>
+          <div className="flex items-center gap-2"><CheckCircle2 className="h-5 w-5 text-emerald-600" /><h3 className="font-semibold text-slate-950">{reported ? `${reported.shortLabel} · 填报情况` : "数据健康"}</h3></div>
           <div className="mt-4 space-y-3">
-            <HealthRow label="缺少负责人" value={summary.quality.missingOwnerCount} />
-            <HealthRow label="超过 14 天未更新" value={summary.quality.staleCount} />
+            {reported ? <>
+              <HealthRow label="未分配团队" value={reported.unassigned ?? pending?.unassigned} />
+              <HealthRow label={pending ? `${pending.calendarMonth} 月未更新` : "本月未更新"} value={pending === null ? 0 : pending?.items.length} />
+              <HealthRow label="负责人账号已停用" value={pending === null ? 0 : pending?.inactiveOwners} />
+            </> : <>
+              <HealthRow label="缺少负责人" value={summary.quality.missingOwnerCount} />
+              <HealthRow label="超过 14 天未更新" value={summary.quality.staleCount} />
+            </>}
           </div>
         </Panel>
       </section>
 
       <Panel>
-        <div className="flex items-center justify-between gap-3"><div><h3 className="font-semibold text-slate-950">{current?periodLabel(config,config.defaultPeriodId)+" · 历史待处理事项":"待处理事项"}</h3><p className="mt-1 text-sm text-muted-foreground">只显示需要管理员采取行动的问题。</p></div><StatusBadge tone={summary.attention.length ? "amber" : "green"}>{summary.attention.length ? `${summary.attention.length} 项` : "运行正常"}</StatusBadge></div>
+        <div className="flex items-center justify-between gap-3"><div><h3 className="font-semibold text-slate-950">待处理事项</h3><p className="mt-1 text-sm text-muted-foreground">只显示需要管理员采取行动的问题。</p></div><StatusBadge tone={summary.attention.length ? "amber" : unknown ? "neutral" : "green"}>{summary.attention.length ? `${summary.attention.length} 项` : unknown ? "未确认" : "运行正常"}</StatusBadge></div>
+        {unknown && <p role={failed ? "alert" : "status"} className="mt-3 text-sm text-slate-600">{failed ? "待更新情况读取失败，请刷新页面重试。" : "正在读取待更新情况…"}</p>}
         <div className="mt-4 divide-y divide-border rounded-lg border border-border">
-          {summary.attention.length === 0 ? (
+          {summary.attention.length === 0 ? unknown ? null : (
             <div className="flex items-center gap-3 px-4 py-5 text-sm text-slate-600"><CheckCircle2 className="h-5 w-5 text-emerald-600" />当前没有需要管理员处理的问题。</div>
           ) : summary.attention.map((item) => (
             <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
               <div className="flex min-w-0 items-start gap-3"><AlertTriangle className={cn("mt-0.5 h-4 w-4 shrink-0", item.level === "critical" ? "text-rose-600" : "text-amber-600")} /><div><div className="text-sm font-medium text-slate-900">{item.title}</div><div className="mt-1 text-xs text-slate-500">{item.description}</div></div></div>
-              <button type="button" onClick={() => onNavigate(item.destination)} className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-sm font-medium text-blue-700 hover:bg-blue-50">处理<ArrowRight className="h-4 w-4" /></button>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {item.id === firstMissing && pending && <PendingListButton pending={pending} />}
+                {item.href
+                  ? <a href={item.href} className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-sm font-medium text-blue-700 hover:bg-blue-50">处理<ArrowRight className="h-4 w-4" /></a>
+                  : <button type="button" onClick={() => onNavigate(item.destination)} className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-sm font-medium text-blue-700 hover:bg-blue-50">处理<ArrowRight className="h-4 w-4" /></button>}
+              </div>
             </div>
           ))}
         </div>
@@ -516,6 +586,9 @@ function RuntimeStatus({ config, events, versions, records, onNavigate, current 
   );
 }
 
+// The last quarter kept in the old settings. Every other Engineering archive is locked whatever its stored stage says.
+const closableArchive = "2026-q4";
+
 function SharedPeriodManagement({calendar,onRefresh,disabled}:{calendar:Calendar;onRefresh:(next:Calendar)=>void;disabled:boolean}) {
  const [pending,setPending]=useState(false)
  const [error,setError]=useState("")
@@ -523,23 +596,22 @@ function SharedPeriodManagement({calendar,onRefresh,disabled}:{calendar:Calendar
  const latest=calendar.periods[0]
  const next=nextId(latest.id)
  async function update(row:CalendarRow,to?:AdminPeriod['status'],importQ1=false){
-   const activation=to==="active"&&selected.status==="active"?"，"+selected.shortLabel+" 将自动进入收尾":""
    const question=importQ1?"将 2027 Q1 总表的 5 个目标和 14 条 KR 接入工作台？保留原负责人和修订记录，团队承接时确认填报人。接入后仍在制定中，不启动执行。":
-     to?"确认将 "+row.shortLabel+" 设为"+periodStageLabel(to,"zh")+activation+"？":"创建 "+next.toUpperCase().replace('-',' ')+" 并开放制定？当前进行中的季度不变。"
+     to?quarterMoveConfirmation(row,to,calendar.periods):"创建 "+next.toUpperCase().replace('-',' ')+" 并开放制定？当前进行中的季度不变。"
    if(!window.confirm(question))return
    setPending(true);setError("")
    try{
      const response=await fetch('/api/periods',{method:"POST",headers:{"Content-Type":"application/json"},
        body:JSON.stringify({id:to||importQ1?undefined:next,period:row.id,rev:row.rev,to,importQ1})})
-     const result=await response.json()
-     if(!response.ok)throw Error(result.error)
+     const result=await response.json().catch(()=>({}))
+     if(!response.ok)throw Error(result.error||"保存失败，请刷新后重试")
      onRefresh(result)
    }catch(e){setError(e instanceof Error?e.message:"保存失败，请刷新后重试")}
    finally{setPending(false)}
  }
  return <div className="space-y-3">
    <Panel><div className="flex flex-wrap items-center justify-between gap-3">
-     <div><h3 className="font-semibold text-slate-950">周期状态</h3><p className="mt-1 text-sm text-muted-foreground">总表和团队使用同一季度。启动新季度后，上一季度仅可补录进展。</p></div>
+     <div><h3 className="font-semibold text-slate-950">周期状态</h3><p className="mt-1 text-sm text-muted-foreground">总表和团队使用同一季度。启动新季度后，上一季度转为收尾中，只能补录进展。补录完成后请在这里手动锁定。</p></div>
      <button className="inline-flex h-9 items-center gap-2 rounded-md bg-blue-600 px-3 text-sm font-medium text-white disabled:opacity-40" disabled={disabled||pending} onClick={()=>update(selected)}><Plus size={16}/>创建周期</button>
    </div>{error&&<p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}</Panel>
    {calendar.periods.filter(p=>p.source==="workspace").map(p=>{
@@ -556,21 +628,24 @@ function SharedPeriodManagement({calendar,onRefresh,disabled}:{calendar:Calendar
      </Panel>
    })}
    <Panel><h3 className="mb-2 font-semibold">历史季度</h3>
-     {calendar.periods.filter(p=>p.source!=="workspace").map(p=><div key={p.id} data-quarter={p.id} className="flex flex-wrap items-center gap-4 border-t border-border py-3 text-sm">
-       <b className="flex-1">{p.shortLabel}</b><span>{periodCaption(p,false)}</span>
+     {calendar.periods.filter(p=>p.source!=="workspace").map(p=>{
+       const to=p.id!==closableArchive?undefined:p.teamStatus==="closing"?"locked":p.teamStatus==="locked"?"closing":undefined
+       return <div key={p.id} data-quarter={p.id} className="flex flex-wrap items-center gap-4 border-t border-border py-3 text-sm">
+       <b className="flex-1">{p.shortLabel}</b><PeriodStatus status={quarterStatusOf(p)??"locked"}/>
+       {to&&<button className="h-9 rounded-md border border-border px-3 disabled:opacity-40" disabled={disabled||pending} onClick={()=>update(p,to)}>{periodMoveLabel(p.teamStatus!,to)}</button>}
        {p.id==="2027-q1"&&p.source==="engineering"&&<button className="h-9 rounded-md bg-blue-600 px-3 text-white disabled:opacity-40" disabled={disabled||pending} onClick={()=>update(p,undefined,true)}>接入季度工作台</button>}
        {p.source==="team"&&<a href={"/?period="+p.id} className="text-blue-700">团队 OKR</a>}
        <a className="text-blue-700" href={"/engineering?period="+p.id}>工程总表</a>
-     </div>)}
+     </div>})}
    </Panel>
  </div>
 }
 
-function PeriodManagement({ config, setConfig,legacy=false }: AdminSectionProps & {legacy?:boolean}) {
+function PeriodManagement({ config, setConfig, quarters }: AdminSectionProps & { quarters?: CalendarRow[] }) {
   const activePeriod = config.periods.find((period) => period.status === "active");
 
   function move(period: AdminPeriod, to: AdminPeriod["status"]) {
-    if (!window.confirm(periodMoveConfirmation(period, to, activePeriod))) return;
+    if (!window.confirm(periodMoveConfirmation(period, to, activePeriod?.id === period.id ? "" : activePeriod?.shortLabel))) return;
     const periods = movePeriod(config.periods, period.id, to);
     setConfig({ ...config, periods, defaultPeriodId: deriveDefaultPeriodId(periods) });
   }
@@ -582,19 +657,20 @@ function PeriodManagement({ config, setConfig,legacy=false }: AdminSectionProps 
   return (
     <div className="space-y-4">
       <Panel>
-        <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold text-slate-950">周期状态</h3><p className="mt-1 max-w-3xl text-sm leading-6 text-muted-foreground">同一时间最多一个进行中的周期，另一个周期可以同时处于制定中或收尾中。制定中：可以填写和发布 OKR；进行中：OKR 和进展都能改；收尾中：只能更新进展；计划中的周期只有管理员能看到。</p></div>{!legacy&&<button type="button" onClick={addPeriod} className="inline-flex h-9 items-center gap-2 rounded-md bg-blue-600 px-3 text-sm font-medium text-white hover:bg-blue-700"><Plus className="h-4 w-4" />创建周期</button>}</div>
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold text-slate-950">周期状态</h3><p className="mt-1 max-w-3xl text-sm leading-6 text-muted-foreground">同一时间最多一个进行中的周期，另一个周期可以同时处于制定中或收尾中。制定中：可以填写和发布 OKR；进行中：OKR 和进展都能改；收尾中：只能更新进展；计划中的周期只有管理员能看到。</p></div>{!quarters&&<button type="button" onClick={addPeriod} className="inline-flex h-9 items-center gap-2 rounded-md bg-blue-600 px-3 text-sm font-medium text-white hover:bg-blue-700"><Plus className="h-4 w-4" />创建周期</button>}</div>
       </Panel>
       <div className="space-y-3">
-        {config.periods.map((period) => (
-          <Panel key={period.id} className={period.status === "active" ? "border-blue-300 ring-1 ring-blue-100" : ""}>
+        {config.periods.map((period) => {
+          const archived = !!quarters?.some((quarter) => quarter.id === period.id && quarter.hasBoard && quarter.id !== closableArchive);
+          return <Panel key={period.id} className={!archived && period.status === "active" ? "border-blue-300 ring-1 ring-blue-100" : ""}>
             <div className="grid gap-4 lg:grid-cols-[1fr_1fr_auto] lg:items-end">
               <TextField label="周期名称" value={period.label} onChange={(label) => updatePeriod(config, setConfig, period.id, { label })} />
               <TextField label="英文名称" value={period.labelEn} onChange={(labelEn) => updatePeriod(config, setConfig, period.id, { labelEn })} />
-              <div className="flex items-center gap-2 lg:pb-0.5"><PeriodStatus status={period.status} /></div>
+              <div className="flex items-center gap-2 lg:pb-0.5"><PeriodStatus status={archived ? "locked" : period.status} /></div>
               <TextField label="短名称" value={period.shortLabel} onChange={(shortLabel) => updatePeriod(config, setConfig, period.id, { shortLabel })} />
               <div className="text-xs leading-5 text-slate-500">周期标识 <span className="font-mono">{period.id}</span> 由系统自动维护；管理员只需要管理名称和运行状态。</div>
               <div className="flex flex-wrap items-center justify-end gap-2">
-                {allowedPeriodMoves(period, config.periods).map((option, index) => option.blockedBy ? (
+                {archived ? <span className="text-xs text-slate-500">已归档，不能再开放。</span> : allowedPeriodMoves(period, config.periods).map((option, index) => option.blockedBy ? (
                   <span key={option.to} className="text-xs text-slate-500">{option.blockedBy} 正在进行中，需先把它转为收尾中才能{periodMoveLabel(period.status, option.to)}。</span>
                 ) : (
                   <button
@@ -608,8 +684,8 @@ function PeriodManagement({ config, setConfig,legacy=false }: AdminSectionProps 
                 ))}
               </div>
             </div>
-          </Panel>
-        ))}
+          </Panel>;
+        })}
       </div>
     </div>
   );
@@ -1044,7 +1120,7 @@ function StatusBadge({ children, tone }: { children: React.ReactNode; tone: "neu
 }
 
 function RuntimeMetric({ label, value }: { label: string; value: string }) { return <div className="rounded-lg bg-white/10 px-3 py-3"><div className="text-xs text-slate-300">{label}</div><div className="mt-1 text-lg font-semibold">{value}</div></div>; }
-function HealthRow({ label, value }: { label: string; value: number }) { return <div className="flex items-center justify-between gap-3"><span className="text-sm text-slate-600">{label}</span><StatusBadge tone={value > 0 ? "amber" : "green"}>{value}</StatusBadge></div>; }
+function HealthRow({ label, value }: { label: string; value?: number }) { return <div className="flex items-center justify-between gap-3"><span className="text-sm text-slate-600">{label}</span><StatusBadge tone={value === undefined ? "neutral" : value > 0 ? "amber" : "green"}>{value ?? "—"}</StatusBadge></div>; }
 function EventRow({ event }: { event: AdminEvent }) { return <div className="grid gap-2 px-4 py-3 text-sm md:grid-cols-[145px_120px_1fr]"><span className="text-slate-500">{formatDate(event.createdAt)}</span><span className={event.status === "ok" ? "text-emerald-700" : "text-rose-700"}>{eventTypeLabel(event.type)}</span><span className="text-slate-800">{event.message}</span></div>; }
 function EmptyState({ text }: { text: string }) { return <div className="px-4 py-8 text-center text-sm text-muted-foreground">{text}</div>; }
 function PeriodStatus({ status }: { status: AdminPeriod["status"] }) {
@@ -1066,30 +1142,6 @@ function periodMoveLabel(from: AdminPeriod["status"], to: AdminPeriod["status"])
   return periodMoveLabels[to];
 }
 
-/** Every move changes what people can do, so the confirmation spells that out. */
-function periodMoveConfirmation(period: AdminPeriod, to: AdminPeriod["status"], activePeriod: AdminPeriod | undefined) {
-  const name = period.shortLabel;
-  switch (to) {
-    case "setting":
-      return `开放 ${name} 制定？所有人都能看到这个周期并开始填写、发布 OKR，但还不能更新进展。`;
-    case "active": {
-      const outgoing = activePeriod && activePeriod.id !== period.id
-        ? `${activePeriod.shortLabel} 将转为收尾中：仍可更新进展和打分，但不能再修改 OKR 内容。`
-        : "";
-      return period.status === "closing"
-        ? `把 ${name} 退回进行中？OKR 内容和进展都会重新开放编辑。`
-        : `启动 ${name}？它会成为大家默认看到的周期，OKR 和进展都可以编辑。${outgoing}`;
-    }
-    case "planned":
-      return `把 ${name} 撤回为计划？普通用户将看不到这个周期，已填写的草稿会保留。`;
-    case "closing":
-      return period.status === "locked"
-        ? `重新开放 ${name} 的收尾？成员可以再次更新进展，OKR 内容仍然冻结。`
-        : `${name} 进入收尾？之后不能再修改 OKR 内容，只能更新进展和打分。`;
-    case "locked":
-      return `锁定 ${name}？锁定后所有人都不能再修改它的 OKR 和进展。`;
-  }
-}
 function DiffMetric({ label, value, tone }: { label: string; value: number; tone: "green" | "blue" | "rose" }) { return <div className="rounded-lg border border-border bg-white px-4 py-3"><div className="text-xs text-slate-500">{label}</div><div className={cn("mt-1 text-2xl font-semibold", tone === "green" && "text-emerald-700", tone === "blue" && "text-blue-700", tone === "rose" && "text-rose-700")}>{value}</div></div>; }
 
 function TextField({ label, value, onChange, hint, disabled = false }: { label: string; value: string; onChange: (value: string) => void; hint?: string; disabled?: boolean }) { return <label className="block"><span className="text-xs font-medium text-slate-500">{label}</span><input value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-border px-3 text-sm outline-none focus:border-blue-400 disabled:bg-slate-50 disabled:text-slate-500" />{hint && <span className="mt-1 block text-xs leading-5 text-slate-500">{hint}</span>}</label>; }

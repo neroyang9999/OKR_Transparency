@@ -10,10 +10,11 @@ export default function Transfer({ctx,g}){
   const [selected,setSelected]=useState(g.editors)
   const [preview,setPreview]=useState(false)
   const current=teams.find(t=>t.id===g.team)
-  if(!manager&&!ctx.canPlan&&(current.lead!==actor||g.latestTeam!==g.team||g.latestLead!==actor))
+  if(!manager&&!(ctx.canPlan&&g.master)&&(current.lead!==actor||g.latestTeam!==g.team||g.latestLead!==actor))
     return <div className="muted">请由现任主责团队负责人或管理员交接这条 KR。</div>
   const pending=needsTeam(g)
-  const canMove=(manager||ctx.canPlan)&&!pending
+  // Once a quarter is closing, only the people change. The KR stays with its team.
+  const canMove=ctx.editable&&(manager||ctx.canPlan&&g.master)&&!pending
   const team=canMove?target:g.team
   const next=teams.find(t=>t.id===team)
   const members=pending?[]:teamMembers(ctx,team)

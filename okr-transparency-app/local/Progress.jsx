@@ -1,6 +1,12 @@
 import React from 'react'
-import {filed,months,needsTeam} from './model.mjs'
+import {canWrite,filed,months,needsTeam} from './model.mjs'
 import {ChevronDown} from 'lucide-react'
+
+export function fillLabel(g,ctx){
+  const t=(zh,en)=>ctx.english?en:zh
+  return ctx.editing===g.id?t('收起','Collapse'):ctx.drafts[g.id]?t('续填','Resume'):g.review?t('复核','Review'):
+    g.report?t('修正','Edit'):canWrite(g,ctx.actor)?t('填写','Update'):t('代填','File for them')
+}
 
 export function ProgressPicker({ctx,className}){
   const {month,monthLabel,english,meeting,master}=ctx

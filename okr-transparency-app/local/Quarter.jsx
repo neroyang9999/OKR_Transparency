@@ -20,7 +20,7 @@ export function QuarterControl({ctx}){
 }
 
 export default function Quarter({ctx}){
-  const {period,periods,canPlan,teams,switchQuarter,english}=ctx
+  const {period,periods,canStage,teams,switchQuarter,english}=ctx
   const last=periods.at(-1)
   const next=Number(last.at(-1))%4+1
   const [year,setYear]=useState(Number(last.slice(0,4))+Number(next===1))
@@ -30,15 +30,15 @@ export default function Quarter({ctx}){
   const lead=byId(teams,'eng')?.lead
   return <div className="stack">
     <p>{english?'Engineering lead':'工程负责人'} · <b>{lead}</b></p>
-    {canPlan&&!ctx.db.archive&&ctx.db.stage!=='locked'&&<div className="row">
+    {canStage&&!ctx.db.archive&&ctx.db.stage!=='locked'&&<div className="row">
       <span>{ctx.periodLabel} · {ctx.phaseLabel}</span>
       <button className="btn small" disabled={ctx.db.stage==="setting"&&!permitted} title={ctx.db.stage==="setting"&&!permitted?(english?"Publish the master before starting this quarter":"请先发布总表并核对周期顺序"):undefined} onClick={ctx.advance}>{{setting:'开始执行',active:'进入收尾',closing:'归档季度'}[ctx.db.stage]}</button>
     </div>}
-    {canPlan&&!ctx.db.archive&&ctx.db.stage==='locked'&&<button className="link" onClick={()=>ctx.advance('closing')}>{english?'Reopen for final updates':'重新开放收尾'}</button>}
-    {canPlan&&!ctx.db.archive&&ctx.db.stage==='closing'&&permitted&&<button className="link" onClick={()=>ctx.advance('active')}>{english?'Resume quarter':'恢复执行'}</button>}
-    {canPlan?<div className="box stack">
+    {canStage&&!ctx.db.archive&&ctx.db.stage==='locked'&&<button className="link" onClick={()=>ctx.advance('closing')}>{english?'Reopen for final updates':'重新开放收尾'}</button>}
+    {canStage&&!ctx.db.archive&&ctx.db.stage==='closing'&&permitted&&<button className="link" onClick={()=>ctx.advance('active')}>{english?'Resume quarter':'恢复执行'}</button>}
+    {canStage?<div className="box stack">
       <h3>{english?'New quarter':'新建季度总表'}</h3>
-      <p>{english?'Publish the plan and start the quarter. The previous active quarter will move to closing.':'发布计划后点击「开始执行」。上一执行季度将自动转入收尾。'}</p>
+      <p>{english?'Publish the plan and start the quarter. The quarter before it moves to closing: progress can still be added, goals are frozen.':'发布计划后点击「开始执行」。上一季度同时进入收尾：可补录进展，目标不能再改。'}</p>
       <div className="row">
         <label className="field">{english?'Year':'年份'}<input aria-label="年份" type="number" min="2000" max="9999" value={year} onChange={e=>setYear(e.target.value)}/></label>
         <label className="field">{english?'Quarter':'季度'}<select aria-label="新季度" value={q} onChange={e=>setQ(Number(e.target.value))}>
@@ -47,6 +47,6 @@ export default function Quarter({ctx}){
       </div>
       {periods.includes(id)&&<p className="warning-line">该季度已有总表，请在页面标题旁切换。</p>}
       <button className="btn primary" disabled={!/^[2-9]\d{3}$/.test(String(year))||periods.includes(id)} onClick={()=>switchQuarter(id,true)}>{english?'Create quarter':'创建季度总表'}</button>
-    </div>:<p className="hint">{english?'The engineering lead or an administrator can create a quarter. Independent team plans are supported.':'如需新季度，请由工程负责人或授权管理员在工程总表创建。团队不承接总表也可以单独制定 OKR。'}</p>}
+    </div>:<p className="hint">{english?'An administrator creates and starts quarters. The Engineering lead maintains the master plan. Teams can plan without the master.':'新季度由管理员创建和启动，工程负责人维护总表。团队不承接总表也可以单独制定 OKR。'}</p>}
   </div>
 }

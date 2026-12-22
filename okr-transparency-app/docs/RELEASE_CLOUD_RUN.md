@@ -207,7 +207,14 @@ gcloud auth login xinyang.yang@unitxlabs.com
 
 从 v0.9.1 起，快照源目录还需包含 `history-translations.json`，用完整原文作为键，另一种语言的译文作为值。打包时会逐条检查季度计划的双语覆盖。从 v0.11.2 起，还需包含历史月报的完整偏差说明译文（含待核记录）和文字实绩译文。复用私有快照时应使用已核验的最新版本，并确认历史原始分数、待核标记和缺失记录未变。
 
-从 v0.9.0 起，在干净的应用目录内准备工程总表快照。用 `node scripts/package-engineering-snapshots.mjs <审核过的快照源目录绝对路径>` 生成 `engineering-snapshots/`，或复用上次私有发布中已核验的同名目录。检查清单和季度范围，确认没有模拟填报。缺少清单会关闭工程总表。不要提交快照、原始月报或本地预览目录到 Git，也不要把它们放进 public。仅在受控的私有构建环境中打包。
+从 v0.9.0 起，在干净的应用目录内准备工程总表快照。用 `node scripts/package-engineering-snapshots.mjs <审核过的快照源目录绝对路径>` 生成 `engineering-snapshots/`，或复用上次私有发布中已核验的同名目录。检查清单和季度范围，确认没有模拟填报。不要提交快照、原始月报或本地预览目录到 Git，也不要把它们放进 public。仅在受控的私有构建环境中打包。
+
+打包脚本不会生成 `december-grants.json`（12 月填报授权名单），需从上次发布核验过的快照目录复制。构建镜像时先运行 `node scripts/check-snapshots.mjs`，提交构建前可在本地先跑一遍。
+
+- 缺少 `manifest.json`、`history.json`、`history-progress.json`、`plan.json`、`q4-plan.json` 或 `december-grants.json`，或任一文件不是有效 JSON，构建直接失败。
+- 缺少 `history-english.json`、`history-translations.json`、`q1-en.json` 或 `q4-en.json` 只警告，对应内容只显示原文。
+
+同一个 Dockerfile 构建的镜像都要带快照，包括只供 AP 名册任务使用的镜像。构建命令漏写 `--ignore-file=.dockerignore` 时，快照会被 `.gitignore` 排除，构建同样会失败。
 
 tag 要同时包含版本、PR 范围和提交 SHA，便于追溯：
 
@@ -329,6 +336,8 @@ gcloud run services update-traffic okr-transparency-app \
 ```
 
 例如 `okr-transparency-app-v081-pr18-02850ae` 是 `v0.8.1` 的回滚修订。
+
+从 v0.14.0 切回 v0.13.1 时，进展、分数和草稿都能正常读取。如果新版已经合并过团队，切回期间不要调整组织或新建季度，旧版会把已移走的成员放回合并后的团队。切回后请用户刷新已打开的页面。
 
 ## 发布记录模板
 

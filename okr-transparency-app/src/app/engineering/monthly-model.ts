@@ -1,5 +1,13 @@
 import { isHandedOff, monthKey, type Entry, type GoalChange, type Kr, type Q4Plan, type Reference } from "./model";
 
+/** `by` names the administrator who filed the entry. It is absent when the owner filed it. */
+export type FiledEntry = Entry & { by?: string };
+
+export function filedBy(entry: FiledEntry | undefined, english: boolean) {
+  if (!entry?.by) return "";
+  return english ? "Filed by " + entry.by : "由 " + entry.by + " 代填";
+}
+
 export type Row = {
   kr: Kr;
   number: number;

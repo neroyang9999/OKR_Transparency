@@ -156,6 +156,14 @@ export async function writeAdminConfig(config: AdminConfig, actor = "Admin", exp
   return nextConfig;
 }
 
+/** The write that saves an updated config, for committing it together with other documents. Null when nothing changes. */
+export async function prepareAdminConfigWrite(update: (config: AdminConfig) => AdminConfig) {
+  const { config, updateTime } = await readAdminConfigState();
+  const next = normalizeAdminConfig({ ...update(config), version: 2, revision: config.revision + 1 });
+  if (summarizeAdminConfigChanges(config, next).length === 0) return null;
+  return { path: configDocumentPath, value: next, currentDocument: updateTime ? { updateTime } : { exists: false } };
+}
+
 export function validateAdminConfig(config: AdminConfig) {
   const errors: string[] = [];
   const periodIds = config.periods.map((period) => period.id.trim()).filter(Boolean);

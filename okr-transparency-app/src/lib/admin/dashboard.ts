@@ -1,7 +1,8 @@
 import { getOkrQualityStats } from "../okr/graph-validation";
 import type { OkrRecord } from "../okr/types";
-import type { AdminConfig, AdminEvent } from "./config";
+import type { AdminConfig, AdminEvent, AdminPeriod, AdminPeriodStatus } from "./config";
 import { isOpenPeriod, periodStageLabel } from "../period-stages";
+import { quarterStatusOf, type ActionQuarter } from "../../app/my/quarter";
 
 export type AdminAttentionItem = {
   id: string;
@@ -9,7 +10,30 @@ export type AdminAttentionItem = {
   title: string;
   description: string;
   destination: "periods" | "organization" | "recovery";
+  /** A page outside the console where the problem is fixed. */
+  href?: string;
 };
+
+/** A calendar row. Summaries stored by older builds have no `unassigned`, which means unknown rather than 0. */
+export type AdminQuarter = ActionQuarter & { shortLabel: string; unassigned?: number };
+
+/** What the workspace quarter in progress still waits for, as returned by /api/admin/pending. */
+export type PendingUpdates = {
+  period: string;
+  /** 1 to 3 within the quarter. */
+  month: number;
+  calendarMonth: number;
+  stage: string;
+  unassigned: number;
+  inactiveOwners: number;
+  /** The KRs behind `inactiveOwners`. */
+  inactive?: { id: string; title: string; owner: string }[];
+  items: PendingItem[];
+  /** Other quarters that still wait for their last month, December 2026 on the Engineering master included. */
+  closing?: { period: string; calendarMonth: number; items: PendingItem[] }[];
+};
+type PendingItem = { owner: string; email: string; team: string; id: string; title: string };
+const openReports = (pending: PendingUpdates) => [...pending.closing ?? [], pending].filter((quarter) => quarter.items.length > 0);
 
 export type AdminRuntimeSummary = {
   activePeriodId: string;
@@ -20,7 +44,13 @@ export type AdminRuntimeSummary = {
   attention: AdminAttentionItem[];
 };
 
-export function getAdminRuntimeSummary(config: AdminConfig, events: AdminEvent[], records: OkrRecord[]): AdminRuntimeSummary {
+export function getAdminRuntimeSummary(
+  config: AdminConfig,
+  events: AdminEvent[],
+  records: OkrRecord[],
+  quarters: AdminQuarter[] = [],
+  pending?: PendingUpdates | null
+): AdminRuntimeSummary {
   const enabledTeams = config.teams.filter((team) => team.enabled);
   const publishedTeams = new Set(records.map((record) => record.team));
   const measuredQuality = getOkrQualityStats(records);
@@ -28,7 +58,10 @@ export function getAdminRuntimeSummary(config: AdminConfig, events: AdminEvent[]
     ? measuredQuality
     : { ...measuredQuality, staleCount: 0 };
   const attention: AdminAttentionItem[] = [];
-  const openPeriods = config.periods.filter((period) => isOpenPeriod(period.status));
+  const workspace = quarters.filter((quarter) => quarter.source === "workspace");
+  const openPeriods = (workspace.length
+    ? quarters.map((quarter) => ({ shortLabel: quarter.shortLabel, status: quarterStatusOf(quarter) }))
+    : config.periods).filter((period) => isOpenPeriod(period.status));
   const enabledAdmins = config.users.filter((user) => user.enabled && user.role === "super_admin");
   const unpublished = enabledTeams.filter((team) => !publishedTeams.has(team.name));
   const failedEvents = events.filter((event) => event.status === "error");
@@ -48,13 +81,15 @@ export function getAdminRuntimeSummary(config: AdminConfig, events: AdminEvent[]
   if (enabledAdmins.length < 2) {
     attention.push({ id: "single-admin", level: "warning", title: "系统管理员少于 2 人", description: "建议至少保留两名启用的系统管理员，避免单点失效。", destination: "organization" });
   }
-  if (unpublished.length > 0) {
+  // The records belong to a quarter of the old settings, so once the workspace runs nobody can act on them.
+  if (workspace.length) attention.push(...workspaceAttention(workspace, pending));
+  if (!workspace.length && unpublished.length > 0) {
     attention.push({ id: "unpublished-teams", level: "warning", title: `${unpublished.length} 个团队尚未发布`, description: unpublished.slice(0, 4).map((team) => team.name).join("、"), destination: "organization" });
   }
-  if (quality.missingOwnerCount > 0) {
+  if (!workspace.length && quality.missingOwnerCount > 0) {
     attention.push({ id: "missing-owners", level: "critical", title: `${quality.missingOwnerCount} 个 KR 缺少负责人`, description: "发布前需要补齐 KR owner。", destination: "organization" });
   }
-  if (quality.staleCount > 0) {
+  if (!workspace.length && quality.staleCount > 0) {
     attention.push({ id: "stale-krs", level: "warning", title: `${quality.staleCount} 个 KR 超过 14 天未更新`, description: "需要提醒对应负责人完成周更新。", destination: "organization" });
   }
   if (failedEvents.length > 0) {
@@ -69,6 +104,96 @@ export function getAdminRuntimeSummary(config: AdminConfig, events: AdminEvent[]
     quality,
     attention
   };
+}
+
+function workspaceAttention(workspace: AdminQuarter[], pending?: PendingUpdates | null) {
+  const items: AdminAttentionItem[] = [];
+  for (const quarter of workspace.filter((row) => isOpenPeriod(row.status))) {
+    const unassigned = quarter.unassigned ?? (pending?.period === quarter.id ? pending.unassigned : 0);
+    if (unassigned > 0) items.push({
+      id: `unassigned-${quarter.id}`,
+      level: quarter.status === "setting" ? "warning" : "critical",
+      title: `${quarter.shortLabel} 有 ${unassigned} 条总表 KR 未分配团队`,
+      description: "没有主责团队的 KR 没有负责人，也不会计入待更新。",
+      destination: "periods",
+      href: `/engineering?period=${quarter.id}`
+    });
+  }
+  if (!pending) return items;
+  const label = workspace.find((row) => row.id === pending.period)?.shortLabel ?? pending.period;
+  for (const quarter of openReports(pending)) {
+    const owners = [...new Set(quarter.items.map((item) => item.owner))];
+    items.push({
+      id: `missing-updates-${quarter.period}`,
+      level: "warning",
+      title: `${quarter.period.toUpperCase().replace("-", " ")} · ${quarter.calendarMonth} 月有 ${quarter.items.length} 条 KR 未更新`,
+      description: `${owners.slice(0, 4).join("、")}${owners.length > 4 ? ` 等 ${owners.length} 人` : ""}`,
+      destination: "periods",
+      href: `/engineering?period=${quarter.period}&tab=monthly&month=${quarter.calendarMonth}`
+    });
+  }
+  if (pending.inactiveOwners > 0) items.push({
+    id: "inactive-owners",
+    level: "warning",
+    title: `${label} 有 ${pending.inactiveOwners} 条 KR 的负责人账号已停用`,
+    description: `${(pending.inactive ?? []).slice(0, 3).map((kr) => `${kr.title}（${kr.owner}）`).join("、") || "请更换负责人"}。打开后点「交接负责人」，或由团队负责人、管理员代填。`,
+    destination: "organization",
+    ...(pending.inactive?.length ? { href: `/engineering?period=${pending.period}&detail=${encodeURIComponent(pending.inactive[0].id)}` } : {})
+  });
+  return items;
+}
+
+/** Plain text for a chat message, in one block per person so that a block can also be sent on its own. */
+export function pendingListText(pending: PendingUpdates, origin: string) {
+  return openReports(pending).map((quarter) => {
+    const query = new URLSearchParams({ period: quarter.period, month: String(quarter.calendarMonth) });
+    const people = new Map<string, PendingItem[]>();
+    for (const item of quarter.items) {
+      const key = item.email || item.owner;
+      people.set(key, [...people.get(key) ?? [], item]);
+    }
+    return [
+      `${quarter.period.toUpperCase().replace("-", " ")} · ${quarter.calendarMonth} 月进展待更新，共 ${quarter.items.length} 条`,
+      ...[...people.values()].map((items) => [
+        `${[items[0].owner, items[0].email].filter(Boolean).join(" ")} · ${items.length} 条`,
+        ...items.map((item) => `- ${item.title.replace(/\s+/g, " ").trim()}`),
+        `填写：${origin}/my?${query}`
+      ].join("\n"))
+    ].join("\n\n");
+  }).join("\n\n");
+}
+
+/** Every move changes what people can do, so the confirmation spells that out. `outgoing` names what it moves to closing. */
+export function periodMoveConfirmation(period: Pick<AdminPeriod, "shortLabel" | "status">, to: AdminPeriodStatus, outgoing = "") {
+  const name = period.shortLabel;
+  switch (to) {
+    case "setting":
+      return `开放 ${name} 制定？所有人都能看到这个周期并开始填写、发布 OKR，但还不能更新进展。`;
+    case "active": {
+      const closing = outgoing ? `${outgoing} 将转为收尾中：仍可更新进展和打分，但不能再修改 OKR 内容。` : "";
+      return (period.status === "closing"
+        ? `把 ${name} 退回进行中？OKR 内容和进展都会重新开放编辑。`
+        : `启动 ${name}？它会成为大家默认看到的周期，OKR 和进展都可以编辑。`) + closing;
+    }
+    case "planned":
+      return `把 ${name} 撤回为计划？普通用户将看不到这个周期，已填写的草稿会保留。`;
+    case "closing":
+      return period.status === "locked"
+        ? `重新开放 ${name} 的收尾？成员可以再次更新进展，OKR 内容仍然冻结。`
+        : `${name} 进入收尾？之后不能再修改 OKR 内容，只能更新进展和打分。`;
+    case "locked":
+      return `锁定 ${name}？锁定后所有人都不能再修改它的 OKR 和进展。`;
+  }
+}
+
+/** The same question for a calendar quarter: starting one also closes the quarter in progress, wherever that is kept. */
+export function quarterMoveConfirmation(row: AdminQuarter, to: AdminPeriodStatus, quarters: AdminQuarter[]) {
+  const outgoing = quarters.filter((quarter) => quarter.id < row.id && quarterStatusOf(quarter) === "active");
+  const question = periodMoveConfirmation({ shortLabel: row.shortLabel, status: quarterStatusOf(row) ?? "locked" }, to,
+    to === "active" ? outgoing.map((quarter) => quarter.shortLabel).join("、") : "");
+  return to === "active" && row.unassigned
+    ? `${question}\n\n还有 ${row.unassigned} 条总表 KR 未分配团队，建议先分配再启动。`
+    : question;
 }
 
 export type VersionRecordChange = {

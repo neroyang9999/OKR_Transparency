@@ -2,7 +2,7 @@ import { cookies } from "next/headers";
 import { activePeriod, period as previewPeriod } from "../../../engineering/model";
 import { getPageAccess } from "../../../../lib/admin/page-access";
 import { allowsProgressUpdates } from "../../../../lib/period-stages";
-import { readLiveMonths, saveLiveMonth } from "../../../../lib/engineering/live-months";
+import { decemberDue, readLiveMonths, saveLiveMonth } from "../../../../lib/engineering/live-months";
 import { MonthError, readMonths, readQ4Months, saveMonth } from "../../../../lib/engineering/month-store";
 import { engineeringLive, previewEnabled, q4Plan } from "../../../../lib/engineering/preview";
 
@@ -12,6 +12,11 @@ async function liveRequest(request: Request) {
   try {
     if (request.method === "GET" && new URL(request.url).searchParams.get("period") !== activePeriod) {
       return Response.json({ error: "不支持该季度" }, { status: 422 });
+    }
+    // The workspace asks for this so that December stays visible after the next quarter has started.
+    if (request.method === "GET" && new URL(request.url).searchParams.get("due") === "1") {
+      const due = await decemberDue(access, adminConfig, q4Plan());
+      return Response.json({ mine: due?.mine.length ?? 0, others: due?.others ?? 0 }, { headers: { "Cache-Control": "no-store" } });
     }
     const entries = request.method === "PUT"
       ? await saveLiveMonth(access, adminConfig, q4Plan(), await request.json().catch(() => null))

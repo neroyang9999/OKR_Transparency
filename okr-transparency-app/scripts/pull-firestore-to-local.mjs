@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { google } from "googleapis";
+import { stopOnUnknownCollections } from "./firestore-collections.mjs";
 
 const projectId = process.argv.find((argument) => argument.startsWith("--project="))?.slice("--project=".length)
   || process.env.FIRESTORE_PROJECT_ID
@@ -11,6 +12,10 @@ const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const dataDir = path.join(rootDir, "data");
 
 if (!projectId) throw new Error("Pass --project=<google-cloud-project>");
+
+await stopOnUnknownCollections(documentsUrl(), await getAccessToken());
+console.log("This only copies the older team OKRs. The quarter workspace (quarterWorkspace, quarterRevisions; 2027 Q1 onwards)");
+console.log("and the December 2026 reports (engineeringMonths) stay online only.");
 
 const [config, snapshot, rollbackSnapshot, drafts, periods, progressNotes, versions] = await Promise.all([
   readDocument("okrAdmin/config"),

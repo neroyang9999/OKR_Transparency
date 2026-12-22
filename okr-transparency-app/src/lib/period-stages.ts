@@ -1,6 +1,6 @@
 import type { AdminConfig, AdminPeriod, AdminPeriodStatus, AdminRole } from "./admin/config";
 import type { Lang } from "./i18n";
-import type { Period } from "./periods";
+import { periodFromQuarterId, type Period } from "./periods";
 
 /**
  * A period moves planned → setting → active → closing → locked. Two of them can
@@ -54,6 +54,20 @@ export function deriveDefaultPeriodId(periods: Pick<AdminPeriod, "id" | "status"
   )?.id ?? "";
 }
 
+/**
+ * The quarter a page opens on without a link: the one people are working in,
+ * then one being finished, then the plan being drafted. Publishing next
+ * quarter's plan must not move everyone away from the one they still report on.
+ */
+export function landingPeriodId(periods: { id: string; status?: AdminPeriodStatus }[]) {
+  const newestFirst = sortNewestFirst(periods);
+  for (const status of ["active", "closing", "setting"] as const) {
+    const match = newestFirst.find((period) => period.status === status);
+    if (match) return match.id;
+  }
+  return (newestFirst.find((period) => period.status !== "planned") ?? newestFirst[0])?.id ?? "";
+}
+
 /** Quarter ids sort by date; anything else keeps the configured order, which lists the newest first. */
 export function sortNewestFirst<T extends Pick<AdminPeriod, "id">>(periods: T[]) {
   return periods
@@ -73,6 +87,23 @@ export function movePeriod<T extends Pick<AdminPeriod, "id" | "status">>(periods
     if (to === "active" && period.status === "active") return { ...period, status: "closing" as const };
     return period;
   });
+}
+
+/**
+ * Starting a workspace quarter also settles the quarters kept in the admin
+ * config: the one right before it closes, so its last month can be finished,
+ * and older ones lock. The previous quarter is added when only an Engineering
+ * archive knows about it; until then nothing could close or lock it.
+ */
+export function settleEarlierPeriods(periods: AdminPeriod[], startedId: string, archiveIds: string[] = [], workspaceIds: string[] = []): AdminPeriod[] {
+  const previous = archiveIds.concat(workspaceIds, periods.map((period) => period.id)).filter((id) => id < startedId).sort().at(-1);
+  const settled = periods.map((period) =>
+    period.id >= startedId || !isOpenPeriod(period.status) ? period
+      : { ...period, status: period.id === previous ? "closing" as const : "locked" as const });
+  // A workspace quarter keeps its own stage.
+  if (!previous || workspaceIds.includes(previous) || settled.some((period) => period.id === previous)) return settled;
+  const { id, label, labelEn, shortLabel } = periodFromQuarterId(previous);
+  return sortNewestFirst([...settled, { id, label, labelEn, shortLabel, status: "closing" }]);
 }
 
 export type PeriodMove = { to: AdminPeriodStatus; blockedBy?: string };

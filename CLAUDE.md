@@ -64,6 +64,20 @@ npm run seed:local:restore                          # 还原（务必执行）
 
 技术栈：Next.js 16 / React 19 / TypeScript / Tailwind 3 / vitest。
 
+## 哪个季度归哪套系统
+
+**`okr-transparency-app/local/`（代码里写作 `@lab`）是线上代码**，不是本地样例。它就是 2027 Q1 起的季度工作台。
+
+| 系统 | 代码 | 负责的季度 |
+|---|---|---|
+| 季度工作台 | `local/` | 2027 Q1 起的全部内容：总表、团队、个人、月报、组织 |
+| 工程月报 | `src/lib/engineering`、`src/app/engineering` | 2026 Q4 及以前的总表，只开放 2026 年 12 月填报 |
+| 团队 OKR | `src/lib/okr`、`src/components/okr-*` | 2026 Q4 及以前的团队和个人 OKR |
+
+- **新功能只加在季度工作台。** 另外两套只修错。
+- **不要直接改 `src/app/engineering/model.ts` 的 `period` 和 `activePeriod`。** 它们不是「当前季度」，往后改一个季度，2026 Q4 的 10–12 月分数会从页面消失。要等 Q4 锁定、合成只读归档后再删。季度阶段一律读存储值。
+- 数据存在哪个集合、谁写、脚本能不能删，见 `okr-transparency-app/DATA_STRUCTURE.md` 第 13 节。新增集合要同时改那张表和 `scripts/firestore-collections.mjs`，否则数据脚本会停下。
+
 ## 已经踩过的坑
 
 以下都是真实发生过的，别重复：

@@ -118,6 +118,7 @@ async function applyBatch(writes: Parameters<typeof commitFirestoreDocuments>[0]
     if (currentDocument?.updateTime && currentDocument.updateTime !== previous?.updateTime) throw new firestore.PreconditionError();
   }
   writes.forEach(write => firestore.put(write.path,write.value));
+  return [];
 }
 beforeEach(() => {
   vi.mocked(commitFirestoreDocuments).mockImplementation(applyBatch);
@@ -409,7 +410,7 @@ describe("scoped drafts retain every unremoved objective and KR", () => {
     vi.mocked(commitFirestoreDocuments).mockImplementationOnce(async writes => {
       const path = draftPath(period,team);
       firestore.put(path, { ...await readDraft(team,period), updatedAt:"2027-01-01" });
-      await applyBatch(writes);
+      return applyBatch(writes);
     });
     await expect(publishDraft(team,period,scope.owner,scope)).rejects.toThrow(/Draft changed/);
     expect(storedPeriod(period)).toEqual(before);
@@ -761,7 +762,7 @@ describe("progress updates under period snapshot contention", () => {
         firestore.put(path, firestore.docs.get(path)?.value);
         throw new firestore.PreconditionError();
       }
-      await applyBatch(writes);
+      return applyBatch(writes);
     });
   }
 

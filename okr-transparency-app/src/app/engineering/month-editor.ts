@@ -88,6 +88,7 @@ export function useMonthEntries(id: string, initial: Record<string, Entry>, meet
       if (!english) throw Error(result.error || "保存失败，请重试。");
       if (response.status === 409) throw Error("This entry has changed. Review the latest version before trying again.");
       if (response.status === 403) throw Error(production ? "You cannot update this KR for the selected month." : "Check your selected owner and whether updates are allowed.");
+      if (response.status === 503) throw Error("Several people are saving at once. Try again shortly.");
       throw Error("Unable to save. Check your entry and try again.");
     }
     revision.current++;

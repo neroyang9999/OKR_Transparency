@@ -54,10 +54,11 @@ function isEntry(entry: Entry | null): entry is Entry {
     entry.note.length <= 200 && typeof entry.flag === "boolean";
 }
 
-export function checkedEntry(groups: Group[], person: string, id: string, entry: Entry, previous: Entry | null) {
+/** Pass null as the person when an administrator files for whoever owns the KR. */
+export function checkedEntry(groups: Group[], person: string | null, id: string, entry: Entry, previous: Entry | null) {
   const kr = groups.flatMap(group => group.rows).find(row => row.id === id);
   if (!kr) throw new MonthError(404, "未找到本季度的关键结果");
-  if (!kr.owner || kr.owner === "待确认" || person !== kr.owner) {
+  if (person !== null && (!kr.owner || kr.owner === "待确认" || person !== kr.owner)) {
     throw new MonthError(403, "仅该 KR 的负责人可更新进展");
   }
   if (!isEntry(entry) || (previous !== null && !isEntry(previous))) {

@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { google } from "googleapis";
+import { stopOnUnknownCollections } from "./firestore-collections.mjs";
 
 const write = process.argv.includes("--write");
 const confirmation = process.argv.find((argument) => argument.startsWith("--confirm="))?.slice("--confirm=".length);
@@ -16,6 +17,10 @@ if (!projectId) throw new Error("Pass --project=<google-cloud-project> before in
 if (write && confirmation !== "DELETE_PRODUCTION_OKR_DATA") {
   throw new Error("Refusing to delete. Pass --confirm=DELETE_PRODUCTION_OKR_DATA with --write");
 }
+
+await stopOnUnknownCollections(documentsUrl(), await getAccessToken());
+console.log("This only clears the older team OKRs. The quarter workspace (quarterWorkspace, quarterRevisions; 2027 Q1 onwards)");
+console.log("and the December 2026 reports (engineeringMonths) are not touched, so this is not a full reset.");
 
 const documents = [];
 for (const collection of collections) documents.push(...await listDocuments(collection));

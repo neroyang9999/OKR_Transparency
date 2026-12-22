@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
 import { previewEnabled } from "@/lib/engineering/preview";
-import { openLatestPlan } from "@/lib/engineering/landing";
+import { openCurrentQuarter } from "@/lib/engineering/landing";
 import { TeamReference } from "./team-snapshot";
 import { LoginPanel } from "@/components/login-panel";
 import { OkrDetailDrawer, OkrDetailLink } from "@/components/okr-detail-drawer";
@@ -56,7 +56,7 @@ export default async function HomePage({
   searchParams: Promise<{ team?: string; period?: string; lang?: string; mode?: string; member?: string; detail?: string; master?: string; refTeam?: string; view?: string }>;
 }) {
   const query = await searchParams;
-  await openLatestPlan(query);
+  await openCurrentQuarter(query);
   if (await opensWorkspace(query)) return <Workspace/>;
   const { team, period, lang: rawLang, mode, member, detail, master, refTeam } = query;
   const pageAccess = await getTeamPageAccess(period);

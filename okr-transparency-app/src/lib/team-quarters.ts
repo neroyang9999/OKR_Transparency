@@ -1,6 +1,6 @@
 import type { AdminConfig, AdminPeriod } from "./admin/config";
 import { getPageAccess } from "./admin/page-access";
-import { getCalendar } from "./quarter-workspace";
+import { getCalendar, landingQuarter } from "./quarter-workspace";
 import { periodsForViewer, sortNewestFirst } from "./period-stages";
 import { notFound } from "next/navigation";
 import { actionQuarterStage } from "../app/my/quarter";
@@ -34,8 +34,12 @@ export async function getTeamPageAccess(period?: string) {
   const page = await getPageAccess(period);
   const calendar = page.access && await getCalendar();
   if (!page.access) return { ...page, quarters: null };
-  const selected = period ?? page.adminConfig.defaultPeriodId;
-  const adminConfig = await teamQuarterConfig(page.adminConfig, selected);
+  const landing = calendar && landingQuarter(calendar);
+  const selected = period ?? (landing && landing.source !== "workspace" ? landing.id : page.adminConfig.defaultPeriodId);
+  const projected = await teamQuarterConfig(page.adminConfig, selected);
+  // Pages without a link open on this quarter too, not on the one the old settings still call current.
+  // A requested quarter must not become the default: the default is visible to everyone.
+  const adminConfig = !period && projected.periods.some((item) => item.id === selected) ? { ...projected, defaultPeriodId: selected } : projected;
   const access = directEngineering(selected)
     ? quarterAccess(adminConfig, { ...page.access, teams: page.access.teams.filter(name => !isSoftware(name)) }) : page.access;
   if (!calendar) return { ...page, access, adminConfig, quarters: null };
