@@ -4,6 +4,8 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
+## v0.12.0 - 2026-12-22
+
 - Preview full and partial team splits or bulk KR handoffs, with explicit assignments and protection for archived periods and unsaved drafts.
 - Manage quarter-effective team creation, renames, leads, membership and retirement with a change history and archived-quarter safeguards.
 - List teams directly under Engineering from 2026 Q4, retire the Software group, and preserve the earlier reporting structure for historical quarters.
