@@ -7,6 +7,7 @@ import { LoginPanel } from "@/components/login-panel";
 import { Badge } from "@/components/ui/badge";
 import { buildMyKrEntryTeams, type MyKrEntryTeam } from "@/lib/action-center-entry";
 import { getTeamPageAccess } from "@/lib/team-quarters";
+import { organizationForQuarter, quarterAccess } from "@/lib/team-organization";
 import { hrefWithLang, normalizeLang, type Lang } from "@/lib/i18n";
 import { allowsOkrEdits, periodsForViewer, periodStageLabel, sortNewestFirst } from "@/lib/period-stages";
 
@@ -16,7 +17,8 @@ export default async function MyKrSetupPage({
   searchParams: Promise<{ lang?: string; period?: string }>;
 }) {
   if (await opensWorkspace(await searchParams)) return <Workspace/>;
-  const [query, pageAccess] = await Promise.all([searchParams, getTeamPageAccess()]);
+  const query = await searchParams;
+  const pageAccess = await getTeamPageAccess(query.period);
   const lang = normalizeLang(query.lang ?? pageAccess.adminConfig.settings.defaultLanguage);
   if (!pageAccess.access) {
     return (
@@ -32,7 +34,8 @@ export default async function MyKrSetupPage({
   const editablePeriods = sortNewestFirst(periodsForViewer(adminConfig, access.role).filter((item) => allowsOkrEdits(item.status)));
   const period = query.period ? editablePeriods.find((item) => item.id === query.period) : editablePeriods[0];
   const periodId = period?.id ?? query.period ?? adminConfig.defaultPeriodId;
-  const teams = buildMyKrEntryTeams(adminConfig, access);
+  const roster = query.period ? adminConfig : organizationForQuarter(adminConfig, periodId);
+  const teams = buildMyKrEntryTeams(roster, quarterAccess(roster, access));
   const periodLocked = !period;
 
   return (

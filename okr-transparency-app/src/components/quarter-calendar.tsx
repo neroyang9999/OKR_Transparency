@@ -2,6 +2,7 @@
 import {useEffect,useState} from "react"
 import {useAppIdentity} from "./auth-provider"
 import {actionQuarterCaption} from "@/app/my/quarter"
+import {directEngineering,isSoftware} from "@lab/team-structure.mjs"
 import type {AdminPeriodStatus} from "@/lib/admin/config"
 import type {Lang} from "@/lib/i18n"
 
@@ -51,6 +52,7 @@ export function HistoricalPicker({selected,lang,path,team}:{selected:string;lang
        if(typeof value==="string"&&value)query.set(k,value)
      }
    }
+   if(directEngineering(row.id)&&isSoftware(query.get("team")))query.delete("team")
    location.assign(path+"?"+query)
  }}>
  {calendar?calendar.periods.map(p=><option key={p.id} value={p.id}>{p.shortLabel} · {actionQuarterCaption(p,en)}</option>):<option value={selected}>{selected.toUpperCase().replace('-',' ')}</option>}

@@ -11,6 +11,9 @@ import { LoginPanel } from "@/components/login-panel";
 import { ConfidenceBadge, Score, TypeBadge } from "@/components/okr-status";
 import { Badge } from "@/components/ui/badge";
 import { getTeamPageAccess } from "@/lib/team-quarters";
+import { directEngineering, isSoftware } from "@lab/team-structure.mjs";
+import { visibleQuarterRecords } from "@/lib/team-organization";
+import { teamMark } from "@/lib/team-colors";
 import { loadPersonNames } from "@/lib/admin/person-names";
 import { hrefWithLang, normalizeLang, t, translateText, type Lang } from "@/lib/i18n";
 import { readPeriodRecords, readPeriodSnapshot } from "@/lib/okr/drafts";
@@ -29,7 +32,7 @@ export default async function TeamsPage({
   searchParams: Promise<{ team?: string; lang?: string; period?: string }>;
 }) {
   if (await opensWorkspace(await searchParams)) return <Workspace/>;
-  const { team, lang: rawLang, period } = await searchParams;
+  const { team: requestedTeam, lang: rawLang, period } = await searchParams;
   const pageAccess = await getTeamPageAccess(period);
   if (!pageAccess.access) {
     return (
@@ -40,6 +43,8 @@ export default async function TeamsPage({
   }
 
   const selectedPeriod = resolveViewerPeriod(period, pageAccess.adminConfig, pageAccess.access.role);
+  const flat = directEngineering(selectedPeriod);
+  const team = flat && isSoftware(requestedTeam) ? undefined : requestedTeam;
   const engineering = previewEnabled() && selectedPeriod === "2027-q1";
   const [snapshot, names] = await Promise.all([
     readPeriodSnapshot(selectedPeriod),
@@ -52,7 +57,8 @@ export default async function TeamsPage({
   const allLabel = t(lang, "all");
   const selectedTeam = team ?? allLabel;
   const currentRecords = team ? data.records.filter((record) => record.team === team) : data.records;
-  const teams = team ? [team] : data.stats.teams;
+  const directory = flat ? pageAccess.adminConfig.teams.filter(t => t.enabled).map(t => t.name) : data.stats.teams;
+  const teams = team ? [team] : directory;
   const configuredPeriods = periodsForViewer(pageAccess.adminConfig, pageAccess.access.role);
   const periodRows = await getPeriodRows(team, data.records, lang, configuredPeriods, selectedPeriod);
   const attentionRecords = currentRecords.filter((record) =>
@@ -77,7 +83,7 @@ export default async function TeamsPage({
 
       <div className="mb-5 flex flex-wrap gap-2">
         <TeamFilter label={allLabel} selected={!team} lang={lang} period={selectedPeriod} />
-        {data.stats.teams.map((teamName) => (
+        {directory.map((teamName) => (
           <TeamFilter key={teamName} label={teamName} team={teamName} selected={team === teamName} lang={lang} period={selectedPeriod} />
         ))}
       </div>
@@ -107,7 +113,8 @@ export default async function TeamsPage({
 
       <section className="mb-5 grid gap-3 xl:grid-cols-3">
         {teams.map((teamName) => (
-          <TeamHealthCard key={teamName} team={teamName} records={data.records.filter((record) => record.team === teamName)} lang={lang} period={selectedPeriod} />
+          <TeamHealthCard key={teamName} team={teamName} records={data.records.filter((record) => record.team === teamName)} lang={lang} period={selectedPeriod}
+            color={pageAccess.adminConfig.teams.find(t => t.name === teamName)?.color}/>
         ))}
       </section>
 
@@ -187,14 +194,14 @@ function SummaryTile({ label, value, detail }: { label: string; value: string | 
   );
 }
 
-function TeamHealthCard({ team, records, lang, period }: { team: string; records: OkrRecord[]; lang: Lang; period: string }) {
+function TeamHealthCard({ team, records, lang, period, color }: { team: string; records: OkrRecord[]; lang: Lang; period: string; color?: string }) {
   const summary = summarize(records);
   return (
     <Link href={hrefWithLang(`/teams?team=${encodeURIComponent(team)}&period=${encodeURIComponent(period)}`, lang)} className="block rounded-lg border border-border bg-white p-4 shadow-subtle hover:border-blue-200 hover:bg-blue-50/30">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <TeamAvatar name={team} />
+            <TeamAvatar name={team} period={period} color={color}/>
             <h2 className="truncate text-base font-semibold text-slate-950">{team}</h2>
           </div>
           <div className="mt-2 text-sm text-muted-foreground">{summary.objectives} Objective / {summary.krs} KR</div>
@@ -333,17 +340,19 @@ function IconLine({ icon, text }: { icon: React.ReactNode; text: string }) {
   );
 }
 
-function TeamAvatar({ name }: { name: string }) {
+function TeamAvatar({ name, period, color }: { name: string; period: string; color?: string }) {
+  const mark = teamMark(name, period, color);
   return (
-    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-blue-500 text-xs font-semibold text-white">
-      {initials(name)}
+    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-blue-500 text-xs font-semibold text-white"
+      style={{ backgroundColor: mark.color, fontSize: mark.initials.length === 3 ? 11 : undefined }}>
+      {mark.initials}
     </span>
   );
 }
 
 async function getPeriodRows(team: string | undefined, currentRecords: OkrRecord[], lang: Lang, configuredPeriods: Period[], defaultPeriodId: string): Promise<PeriodRow[]> {
   return Promise.all(configuredPeriods.map(async (period) => {
-    const records = period.id === defaultPeriodId ? currentRecords : await readPeriodRecords(period.id) ?? [];
+    const records = period.id === defaultPeriodId ? currentRecords : visibleQuarterRecords(period.id, await readPeriodRecords(period.id) ?? []);
     const scopedRecords = team ? records.filter((record) => record.team === team) : records;
     return {
       periodId: period.id,
@@ -407,15 +416,6 @@ function countKrs(records: OkrRecord[]) {
   return records.filter((record) => record.kr).length;
 }
 
-function initials(name: string) {
-  return name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0])
-    .join("")
-    .toUpperCase();
-}
 
 type TeamSummary = {
   total: number;

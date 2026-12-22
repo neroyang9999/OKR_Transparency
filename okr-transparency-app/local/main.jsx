@@ -59,8 +59,11 @@ function App(){
     const n=Number(q.get("month"))-calendarMonth(1)+1
     const month=months.includes(n)?n:project(db,3).latestMonth
     const v=project(db,month)
-    const team=v.teams.find(t=>[t.id,t.name].includes(q.get("team")))||v.teams.find(t=>t.lead===current().actor&&t.id!=="eng")||memberTeams(v,current().actor)[0]
-    return {...prev,setup,page,unit:team?.id||prev.unit,month,english:q.get("lang")==="en",
+    const preferred=v.teams.filter(t=>t.id!=='eng'&&t.lead===current().actor)
+    const previous=byId(v.teams,prev.unit)
+    const team=v.teams.find(t=>[t.id,t.name].includes(q.get("team")))||
+      (current().isAdmin||preferred.includes(previous)?previous:null)||preferred[0]||memberTeams(v,current().actor)[0]||v.teams.find(t=>t.parent==='eng')
+    return {...prev,setup,page,unit:team?.id,month,english:q.get("lang")==="en",
       filters:{master:{...baseFilter,org:q.get('group')||''},team:baseFilter,map:{mapTeam:q.get('team')?team?.id:'',personalScope:q.has('scope')?q.get('scope')==='team':undefined},my:{...baseFilter,recent:q.get('sort')==='recent',actionTab:q.get('view')||({fill:'followup',review:'draftPlans'})[q.get('filter')]||prev.filters?.my?.actionTab}},
       statsTeam:q.get('team')?team?.id:'',search:{q:q.get('q')||'',kind:q.get('type')||'',health:q.get('confidence')||'',status:q.get('status')||'',team:q.get('team')?team?.id:''},
       detail:q.get('detail')||q.get('edit'),editing:q.has('edit'),tab:q.get('tab')==='monthly'||q.has('month')?'monthly':'plan'}

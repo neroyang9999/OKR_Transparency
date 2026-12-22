@@ -6,6 +6,7 @@ import { AppShell } from "@/components/app-shell";
 import { LoginPanel } from "@/components/login-panel";
 import { OkrRecordCard } from "@/components/okr-record-card";
 import { getTeamPageAccess } from "@/lib/team-quarters";
+import { directEngineering, isSoftware } from "@lab/team-structure.mjs";
 import { loadPersonNames } from "@/lib/admin/person-names";
 import { readPeriodSnapshot } from "@/lib/okr/drafts";
 import { toOkrTreeResponse } from "@/lib/okr/store";
@@ -21,7 +22,7 @@ export default async function SearchPage({
   searchParams: Promise<{ q?: string; team?: string; confidence?: string; type?: string; lang?: string; period?: string }>;
 }) {
   if (await opensWorkspace(await searchParams)) return <Workspace/>;
-  const params = await searchParams;
+  const params = { ...await searchParams };
   const pageAccess = await getTeamPageAccess(params.period);
   if (!pageAccess.access) {
     return (
@@ -34,6 +35,7 @@ export default async function SearchPage({
   // While a quarter closes and the next is drafted, both are worth searching.
   const periods = periodsForViewer(pageAccess.adminConfig, pageAccess.access.role);
   const selectedPeriod = resolveViewerPeriod(params.period, pageAccess.adminConfig, pageAccess.access.role);
+  if (directEngineering(selectedPeriod) && isSoftware(params.team)) params.team = undefined;
   const [snapshot, names] = await Promise.all([readPeriodSnapshot(selectedPeriod), loadPersonNames(pageAccess.adminConfig)]);
   const data = toOkrTreeResponse(snapshot);
   const lang = normalizeLang(params.lang);

@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { teamQuarterConfig } from "@/lib/team-quarters";
+import { quarterAccess } from "@/lib/team-organization";
 import { allowsOkrEdits, periodsForViewer } from "../../../../lib/period-stages";
 import { requireApiAccess } from "@/lib/admin/api-access";
 import { readAdminConfig } from "@/lib/admin/config";
@@ -36,15 +37,16 @@ export async function GET(request: NextRequest) {
 export async function PUT(request: NextRequest) {
   try {
     const storedConfig = await readAdminConfig();
-    const access = await resolveRequestAccess(request, storedConfig);
-    if (!access) return NextResponse.json({ error: "Login required" }, { status: 401 });
-    const config = await teamQuarterConfig(storedConfig);
+    const account = await resolveRequestAccess(request, storedConfig);
+    if (!account) return NextResponse.json({ error: "Login required" }, { status: 401 });
 
     const body = await request.json() as OkrDraft & { ownerEmail?: string; editorVersion?: number };
     if (body.editorVersion !== 2) return NextResponse.json({
       error: "编辑器已升级。请先复制未保存的内容，刷新后核对再保存。Copy your edits and refresh before saving."
     }, { status: 409 });
     const draft = body as OkrDraft;
+    const config = await teamQuarterConfig(storedConfig, draft.periodId);
+    const access = quarterAccess(config, account);
     const ownerScope = body.ownerEmail
       ? ownerScopeForMember(config, draft.team, body.ownerEmail)
       : ownerScopeForTeam(config, draft.team);

@@ -44,9 +44,10 @@ export default async function MapPage({
   const teamOwners = teamOwnerDisplayNames(users, teams, user => names.user(user)[lang]);
   const memberHref = memberLinks(pageAccess.adminConfig, selectedPeriod, lang);
   const targets = referencesMaster(teamScope.records) ? await engineeringTargets(selectedPeriod) : [];
-  const mapTeams = targets.length && !teams.some(team => team.name === "Engineering")
-    ? [{ id: "eng", name: "Engineering", parentTeam: "", owner: "", enabled: true, color: "blue" }, ...teams]
-    : teams;
+  const mapTeams = targets.length && !teams.some(team => team.name === "Engineering") ? [
+    { id: "eng", name: "Engineering", parentTeam: "", owner: "", enabled: true, color: "blue" },
+    ...teams.map(t => ({ ...t, parentTeam: "Engineering" }))
+  ] : teams;
   const model = buildAlignmentMapModel([...targets, ...teamScope.records], mapTeams, teamOwners, names.record, memberHref);
   for (const band of [...model.groups, ...model.secondLevelGroups]) {
     const team = teams.find(item => item.enabled && item.name === band.team);

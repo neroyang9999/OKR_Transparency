@@ -20,6 +20,7 @@ export type UserAccess = {
   displayName: string;
   role: AdminRole;
   teams: string[];
+  leaderTeams?: string[];
   ownerAliases: string[];
   source: "google" | "iap" | "admin-token";
 };
@@ -150,7 +151,7 @@ export function getTeamEditPolicy(config: AdminConfig, team: string, access: Use
     };
   }
 
-  if (access.role === "team_leader" && canLeadTeam(config, access.teams, team)) {
+  if (access.role === "team_leader" && canLeadTeam(config, access.leaderTeams ?? access.teams, team)) {
     return {
       canEdit: true,
       canPublish: true,
@@ -160,13 +161,13 @@ export function getTeamEditPolicy(config: AdminConfig, team: string, access: Use
     };
   }
 
-  if (access.role === "user") {
+  if (access.role === "user" || access.leaderTeams) {
     return {
       canEdit: access.teams.includes(team),
       canPublish: false,
       ownerOptions: access.ownerAliases,
       editableOwnerAliases: access.ownerAliases,
-      role: access.role
+      role: "user"
     };
   }
 
@@ -178,7 +179,7 @@ export function canManageAdmin(access: UserAccess | null) {
 }
 
 export function canManageTeam(config: AdminConfig, team: string, access: UserAccess | null) {
-  return access?.role === "super_admin" || (access?.role === "team_leader" && canLeadTeam(config, access.teams, team));
+  return access?.role === "super_admin" || (access?.role === "team_leader" && canLeadTeam(config, access.leaderTeams ?? access.teams, team));
 }
 
 export function canEditOwner(access: UserAccess | null, owner: string) {
@@ -190,7 +191,7 @@ export function canEditOwner(access: UserAccess | null, owner: string) {
 export function canEditTeamOwner(config: AdminConfig, team: string, access: UserAccess | null, owner: string) {
   const policy = getTeamEditPolicy(config, team, access);
   if (!policy.canEdit) return false;
-  return access?.role === "super_admin" || access?.role === "team_leader" || canEditOwner(access, owner);
+  return policy.canPublish || canEditOwner(access, owner);
 }
 
 /** Drafting and publishing Objectives and KRs: open while a period is being set and while it runs. */
@@ -218,7 +219,7 @@ export function authorizeDraftChange(config: AdminConfig, access: UserAccess | n
   const policy = getTeamEditPolicy(config, next.team, access);
   if (!policy.canEdit) return { ok: false, error: "No edit permission for this team" };
 
-  if (access?.role === "super_admin" || access?.role === "team_leader") return { ok: true, error: "" };
+  if (policy.canPublish) return { ok: true, error: "" };
 
   return userDraftChangeIsAllowed(previous, next, policy.editableOwnerAliases)
     ? { ok: true, error: "" }

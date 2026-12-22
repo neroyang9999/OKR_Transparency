@@ -20,6 +20,7 @@ import { prepareNoteWrite, writeProgressNote, type ProgressNote } from "./progre
 import { engineeringTargets, referencesMaster } from "../engineering/team-targets";
 import { getAlignmentOptions } from "./alignment-candidates";
 import { previewEnabled } from "../engineering/preview";
+import { organizationForQuarter, visibleQuarterRecords } from "../team-organization";
 
 const draftPath = path.join(dataDir, "okr-drafts.json");
 const periodSnapshotPath = path.join(dataDir, "okr-period-snapshots.json");
@@ -77,7 +78,7 @@ export async function readStoredDraft(team: string, periodId: string, config: Ad
 }
 
 export async function readDraft(team: string, periodId: string): Promise<OkrDraft> {
-  const config = await readAdminConfig();
+  const config = organizationForQuarter(await readAdminConfig(), periodId);
   const stored = await readStoredDraft(team, periodId, config);
   if (stored) return stored;
   const resolvedTeam = resolveAdminTeamName(config, team);
@@ -183,7 +184,7 @@ export async function writeOwnerScopedDraft(draft: OkrDraft, ownerScope: OkrOwne
   return writeDraft(merged, ownerScope.owner, false, true, current.updatedAt);
 }
 
-async function validatePeriodGraph(period: string, rows: OkrRecord[], changed: OkrRecord[] = [], previous: OkrRecord[] = []) {
+export async function validatePeriodGraph(period: string, rows: OkrRecord[], changed: OkrRecord[] = [], previous: OkrRecord[] = []) {
   const master = referencesMaster(rows) ? await engineeringTargets(period, false) : [];
   const graph = [...rows, ...master];
   const result = validateOkrGraph(graph);
@@ -191,7 +192,7 @@ async function validatePeriodGraph(period: string, rows: OkrRecord[], changed: O
   const before = new Map(previous.map(row => [row.okr_id, row.aligned_to_id]));
   const links = changed.filter(row => row.aligned_to_id && row.aligned_to_id !== before.get(row.okr_id));
   if (links.length) {
-    const config = await readAdminConfig();
+    const config = organizationForQuarter(await readAdminConfig(), period);
     const allowed = new Set(getAlignmentOptions(graph, links[0].team, config, links[0].objective_scope ?? "team").map(o => o.id));
     for (const row of links) {
       if (!allowed.has(row.aligned_to_id!)) {
@@ -395,16 +396,16 @@ export async function readPeriodRecords(periodId: string, config?: AdminConfig) 
 
 export async function readPeriodSnapshot(periodId: string): Promise<OkrSnapshot> {
   const state = await readPeriodSnapshotState(periodId);
-  return buildPeriodSnapshot(periodId, state.records ?? [], state.updatedAt ?? new Date().toISOString(), `Period ${periodId}`);
+  return buildPeriodSnapshot(periodId, visibleQuarterRecords(periodId, state.records ?? []), state.updatedAt ?? new Date().toISOString(), `Period ${periodId}`);
 }
 
-async function readPeriodSnapshotState(periodId: string, knownConfig?: AdminConfig): Promise<PeriodSnapshotState> {
+export async function readPeriodSnapshotState(periodId: string, knownConfig?: AdminConfig): Promise<PeriodSnapshotState> {
   if (previewEnabled() && periodId === "2027-q1") {
     const { projectPreview, previewData } = await import("../engineering/projection");
     const records = projectPreview(await previewData());
     return { records, updatedAt: null, revision: "local-preview" };
   }
-  const config = knownConfig ?? await readAdminConfig();
+  const config = knownConfig ?? organizationForQuarter(await readAdminConfig(), periodId);
   const { stored, revision } = isFirestoreStorageEnabled()
     ? await readFirestorePeriodSnapshot(periodId)
     : await readFilePeriodSnapshot(periodId);
@@ -646,11 +647,11 @@ async function replaceFile(from: string, to: string) {
   }
 }
 
-function draftDocumentPath(team: string, periodId: string) {
+export function draftDocumentPath(team: string, periodId: string) {
   return `okrDrafts/${documentIdFromParts([periodId, team])}`;
 }
 
-function periodDocumentPath(periodId: string) {
+export function periodDocumentPath(periodId: string) {
   return `okrPeriodSnapshots/${documentIdFromParts([periodId])}`;
 }
 

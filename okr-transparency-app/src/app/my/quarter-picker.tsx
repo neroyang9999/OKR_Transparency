@@ -6,6 +6,7 @@ import { QuarterPicker } from "../engineering/quarter-picker";
 import board from "../engineering/board.module.css";
 import { actionQuarterCaption, actionQuarterStage, type ActionQuarter } from "./quarter";
 import s from "./actions.module.css";
+import { directEngineering, isSoftware } from "@lab/team-structure.mjs";
 
 export function ActionQuarterPicker({ selected, periods, lang, switchQuarterAction, path = "/my", team }: {
   selected: string; periods: ActionQuarter[]; lang: Lang; switchQuarterAction?: (id: string) => void;
@@ -14,7 +15,9 @@ export function ActionQuarterPicker({ selected, periods, lang, switchQuarterActi
   const english = lang === "en";
   const current = periods.find(p => p.id === selected);
   const stage = current && actionQuarterStage(current);
-  const href = (id: string) => hrefWithLang(path + "?" + new URLSearchParams({ period: id, ...(team ? { team } : {}) }), lang);
+  const href = (id: string) => hrefWithLang(path + "?" + new URLSearchParams({
+    period: id, ...(team && !(directEngineering(id) && isSoftware(team)) ? { team } : {})
+  }), lang);
   const choices = periods.map(p => ({ id: p.id, href: href(p.id), caption: actionQuarterCaption(p, english) }));
   return <div className={`${board.hero} ${s.quarter}`}>
     <QuarterPicker current={selected} choices={choices} english={english}

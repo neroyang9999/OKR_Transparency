@@ -1,5 +1,6 @@
 import {workspaceEnabled} from "@/lib/quarter-access";
 import {teamQuarterConfig} from "@/lib/team-quarters";
+import {organizationForQuarter} from "@/lib/team-organization";
 import { NextResponse, type NextRequest } from "next/server";
 import { readAdminConfig, readAdminEvents } from "@/lib/admin/config";
 import { canManageAdmin, resolveRequestAccess } from "@/lib/admin/permissions";
@@ -26,7 +27,12 @@ export async function GET(request: NextRequest) {
     listSnapshotVersions(200),
     readUserFeedback(),
     Promise.all(teamPeriods.map(async (period) => ({ periodId: period.id, records: await readPeriodRecords(period.id) ?? [] }))),
-    Promise.all(teamPeriods.flatMap((period) => enabledTeams.map(async (team) => readDraft(team.name, period.id))))
+    Promise.all(teamPeriods.flatMap(period => {
+      const effective = organizationForQuarter(config, period.id);
+      const names = new Map(enabledTeams.map(t => [t.id, t.name]));
+      for (const team of effective.teams) names.set(team.id, team.name);
+      return [...names.values()].map(name => readDraft(name, period.id));
+    }))
   ]);
   const engineeringMonths = isFirestoreStorageEnabled()
     ? { "2026-q4": await readFirestoreDocument("engineeringMonths/2026-q4") } : {};

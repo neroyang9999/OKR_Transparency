@@ -4,10 +4,13 @@ import { getCalendar } from "./quarter-workspace";
 import { periodsForViewer, sortNewestFirst } from "./period-stages";
 import { notFound } from "next/navigation";
 import { actionQuarterStage } from "../app/my/quarter";
+import { organizationForQuarter, quarterAccess } from "./team-organization";
+import { directEngineering, isSoftware } from "../../local/team-structure.mjs";
 
 // Project the shared calendar into the team editor without changing the stored
 // admin config. The shared workspace already owns its own quarters and writes.
-export async function teamQuarterConfig(config: AdminConfig): Promise<AdminConfig> {
+export async function teamQuarterConfig(config: AdminConfig, period?: string): Promise<AdminConfig> {
+  config = organizationForQuarter(config, period);
   const calendar = await getCalendar();
   if (!calendar) return config;
   const periods = new Map(config.periods.map(p => [p.id, p]));
@@ -30,10 +33,14 @@ export async function teamQuarterConfig(config: AdminConfig): Promise<AdminConfi
 export async function getTeamPageAccess(period?: string) {
   const page = await getPageAccess(period);
   const calendar = page.access && await getCalendar();
-  if (!calendar || !page.access) return { ...page, quarters: null };
-  const adminConfig = await teamQuarterConfig(page.adminConfig);
+  if (!page.access) return { ...page, quarters: null };
+  const selected = period ?? page.adminConfig.defaultPeriodId;
+  const adminConfig = await teamQuarterConfig(page.adminConfig, selected);
+  const access = directEngineering(selected)
+    ? quarterAccess(adminConfig, { ...page.access, teams: page.access.teams.filter(name => !isSoftware(name)) }) : page.access;
+  if (!calendar) return { ...page, access, adminConfig, quarters: null };
   const visible = new Set(periodsForViewer(adminConfig, page.access.role).map(p => p.id));
   if (period && !visible.has(period)) notFound();
   const quarters = calendar.periods.filter(row => row.source === "workspace" || visible.has(row.id));
-  return { ...page, adminConfig, quarters };
+  return { ...page, access, adminConfig, quarters };
 }

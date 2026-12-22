@@ -1,10 +1,11 @@
 import { promises as fs } from "fs";
 import path from "path";
 import { dataDir } from "../storage/data-dir";
-import { FirestorePreconditionError, listFirestoreCollection, readFirestoreDocumentWithMetadata, writeFirestoreDocument } from "../storage/firestore";
+import { commitFirestoreDocuments, FirestorePreconditionError, listFirestoreCollection, readFirestoreDocumentWithMetadata, writeFirestoreDocument } from "../storage/firestore";
 import { isFirestoreStorageEnabled } from "../storage/mode";
 import { canonicalOwnerName, canonicalTeamName } from "../team-names";
 import { deriveDefaultPeriodId, periodStatuses } from "../period-stages";
+import type { OrganizationChange } from "../organization-versions";
 
 const configPath = path.join(dataDir, "okr-admin-config.json");
 const eventsPath = path.join(dataDir, "okr-admin-events.json");
@@ -22,6 +23,7 @@ export type AdminPeriod = {
 
 export type AdminTeam = {
   id: string;
+  ownerEmail?: string;
   name: string;
   aliases?: string[];
   owner: string;
@@ -44,6 +46,7 @@ export type AdminUser = {
 
 export type AdminConfig = {
   version: 2;
+  organizationChanges?: OrganizationChange[];
   revision: number;
   defaultPeriodId: string;
   periods: AdminPeriod[];
@@ -115,7 +118,8 @@ export class AdminConfigConflictError extends Error {
   }
 }
 
-export async function writeAdminConfig(config: AdminConfig, actor = "Admin", expectedRevision = config.revision) {
+export async function writeAdminConfig(config: AdminConfig, actor = "Admin", expectedRevision = config.revision,
+  relatedWrites: Parameters<typeof commitFirestoreDocuments>[0] = []) {
   const { config: currentConfig, updateTime } = await readAdminConfigState();
   if (currentConfig.revision !== expectedRevision) throw new AdminConfigConflictError(currentConfig.revision);
   const nextConfig = normalizeAdminConfig({
@@ -128,12 +132,16 @@ export async function writeAdminConfig(config: AdminConfig, actor = "Admin", exp
   if (isFirestoreStorageEnabled()) {
     if (updateTime === "") throw new Error("Missing Firestore update time for admin configuration");
     try {
-      await writeFirestoreDocument(configDocumentPath, nextConfig, updateTime ? { updateTime } : { exists: false });
+      const condition = updateTime ? { updateTime } : { exists: false };
+      if (relatedWrites.length) {
+        await commitFirestoreDocuments([{path:configDocumentPath,value:nextConfig,currentDocument:condition}, ...relatedWrites]);
+      } else await writeFirestoreDocument(configDocumentPath, nextConfig, condition);
     } catch (error) {
       if (!(error instanceof FirestorePreconditionError)) throw error;
       throw new AdminConfigConflictError((await readAdminConfig()).revision);
     }
   } else {
+    if (relatedWrites.length) throw Error("批量交接需要事务存储");
     await fs.mkdir(dataDir, { recursive: true });
     await fs.writeFile(configPath, JSON.stringify(nextConfig, null, 2), "utf8");
   }
@@ -249,6 +257,7 @@ export function normalizeAdminConfig(input: AdminConfigInput): AdminConfig {
   return {
     version: 2,
     revision: normalizeRevision(input.revision),
+    ...(input.organizationChanges?.length ? { organizationChanges: input.organizationChanges } : {}),
     defaultPeriodId,
     periods,
     defaultTeam,
@@ -265,6 +274,10 @@ export function normalizeAdminConfig(input: AdminConfigInput): AdminConfig {
 
 export function summarizeAdminConfigChanges(previous: AdminConfig, next: AdminConfig) {
   const changes: string[] = [];
+  if (next.organizationChanges?.length !== previous.organizationChanges?.length) {
+    const entry = next.organizationChanges?.at(-1);
+    if (entry) changes.push(entry.period + " " + entry.summary);
+  }
   if (JSON.stringify(previous.periods) !== JSON.stringify(next.periods) || previous.defaultPeriodId !== next.defaultPeriodId) changes.push("periods");
   if (JSON.stringify(previous.teams) !== JSON.stringify(next.teams) || previous.defaultTeam !== next.defaultTeam) changes.push("teams");
   if (JSON.stringify(previous.users) !== JSON.stringify(next.users)) changes.push("users and access");

@@ -1,9 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { teamQuarterConfig } from "@/lib/team-quarters";
+import { quarterAccess } from "@/lib/team-organization";
 import { periodsForViewer } from "../../../lib/period-stages";
 import { requireApiAccess } from "../../../lib/admin/api-access";
 import { readAdminConfig } from "../../../lib/admin/config";
-import { canEditTeamOwner, resolveRequestAccess, validateProgressPeriod } from "../../../lib/admin/permissions";
+import { canEditTeamOwner, canManageTeam, resolveRequestAccess, validateProgressPeriod } from "../../../lib/admin/permissions";
 import { readPeriodRecords, updatePublishedRecordProgress } from "../../../lib/okr/drafts";
 import { SnapshotConflictError } from "../../../lib/okr/store";
 import { prepareProgressNote, readProgressNotesForObjective, writeProgressNote } from "../../../lib/okr/progress-notes";
@@ -38,9 +39,8 @@ export async function GET(request: NextRequest) {
 export async function PUT(request: NextRequest) {
   try {
     const storedConfig = await readAdminConfig();
-    const access = await resolveRequestAccess(request, storedConfig);
-    if (!access) return NextResponse.json({ error: "Login required" }, { status: 401 });
-    const config = await teamQuarterConfig(storedConfig);
+    const account = await resolveRequestAccess(request, storedConfig);
+    if (!account) return NextResponse.json({ error: "Login required" }, { status: 401 });
 
     const body = await request.json() as {
       team?: string;
@@ -65,6 +65,8 @@ export async function PUT(request: NextRequest) {
     if (!body.team || !body.periodId || !body.objectiveId) {
       return NextResponse.json({ error: "team, periodId, and objectiveId are required" }, { status: 400 });
     }
+    const config = await teamQuarterConfig(storedConfig, body.periodId);
+    const access = quarterAccess(config, account);
     if (!config.settings.allowProgressNotes || !config.teams.some(team => team.enabled && team.name === body.team)) {
       return NextResponse.json({ error: "Weekly updates unavailable" }, { status: 403 });
     }
@@ -74,7 +76,7 @@ export async function PUT(request: NextRequest) {
     const objective = periodRecords.find((record) => record.team === body.team && record.okr_id === body.objectiveId);
     if (!objective) return NextResponse.json({ error: "Published OKR record not found" }, { status: 404 });
     if (!canEditTeamOwner(config, body.team, access, objective.owner ?? "") ||
-        (access.role === "user" && objective.objective_scope === "member" &&
+        (objective.objective_scope === "member" && !canManageTeam(config, body.team, access) &&
           objective.owner_email?.trim().toLowerCase() !== access.email.toLowerCase())) {
       return NextResponse.json({ error: "No progress note permission for this team" }, { status: 403 });
     }

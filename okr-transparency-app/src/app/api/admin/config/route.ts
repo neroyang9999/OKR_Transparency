@@ -36,6 +36,18 @@ export async function PUT(request: NextRequest) {
   const expectedRevision = "config" in body ? body.expectedRevision : config.revision;
   try {
     if (expectedRevision !== currentConfig.revision) throw new AdminConfigConflictError(currentConfig.revision);
+    // Organization history can only be appended through the dated change endpoint.
+    if (currentConfig.organizationChanges) config.organizationChanges = currentConfig.organizationChanges;
+    else delete config.organizationChanges;
+    if (workspaceEnabled()) {
+      const changedRoster = JSON.stringify(currentConfig.teams) !== JSON.stringify(config.teams) ||
+        currentConfig.users.some(old => {
+          const user = config.users.find(u => u.email === old.email);
+          return !user || JSON.stringify(old.teams) !== JSON.stringify(user.teams) ||
+            JSON.stringify(old.leaderTeams ?? []) !== JSON.stringify(user.leaderTeams ?? []);
+        });
+      if (changedRoster) return NextResponse.json({ error: "请通过季度团队管理调整归属。已有账号请停用，保留历史身份。" }, { status: 422 });
+    }
     const errors = validateAdminConfigUpdate(config, access?.email ?? "");
     if (errors.length > 0) return NextResponse.json({ error: errors[0], errors }, { status: 422 });
     if(workspaceEnabled() && config.periods.some(p=>!currentConfig.periods.some(c=>c.id===p.id))) return NextResponse.json({error:"请在周期管理创建季度"},{status:422})

@@ -10,7 +10,7 @@ import { teamQuarterConfig } from "../team-quarters";
 import { writeAppLog } from "../app-log";
 import { documentIdFromParts } from "../storage/document-ids";
 import { commitFirestoreDocuments, readFirestoreDocument, readFirestoreDocumentWithMetadata, writeFirestoreDocument } from "../storage/firestore";
-import { rollbackRevision, rollbackTeamVersion, publishDraft, readDraft, readStoredDraft, readPeriodRecords, updatePublishedRecordProgress, writeOwnerScopedDraft } from "./drafts";
+import { rollbackRevision, rollbackTeamVersion, publishDraft, readDraft, readStoredDraft, readPeriodRecords, updatePublishedRecordProgress, validatePeriodGraph, writeOwnerScopedDraft } from "./drafts";
 import { reconcileDraftProgress, changeKrProgress, draftToRecords, recordsToDraft, filterDraftByOwner } from "./edit-types";
 import { readSnapshotVersion, writeSnapshotVersion } from "./snapshot-versions";
 import { readOkrSnapshotState, SnapshotConflictError, writeOkrSnapshot } from "./store";
@@ -146,29 +146,53 @@ beforeEach(() => {
 it("creates only the first saved team draft in a shared quarter and publishes into that quarter", async () => {
   const stored = await readAdminConfig();
   stored.periods = stored.periods.filter(p => p.id === "2026-q3");
-  const config = await teamQuarterConfig(stored);
-  const lead = { role: "team_leader" as const, teams: ["Software"], ownerAliases: ["Owner"],
+  const id = "2027-q1";
+  const config = await teamQuarterConfig(stored, id);
+  const lead = { role: "team_leader" as const, teams: ["Hardware"], ownerAliases: ["Owner"],
     email: "lead@example.org", displayName: "Owner", source: "iap" as const };
   const scope = { objectiveScope: "team" as const, owner: "Owner", aliases: ["Owner"] };
-  const id = "2027-q1";
-  expect(authorizePublish(config, lead, "Software", id).ok).toBe(true);
-  expect(authorizePublish(config, lead, "Hardware", id).ok).toBe(false);
-  expect(authorizePublish(config, lead, "Software", "2026-q3").ok).toBe(false);
+  expect(authorizePublish(config, lead, "Hardware", id).ok).toBe(true);
+  expect(authorizePublish(config, lead, "Software", id).ok).toBe(false);
+  expect(authorizePublish(config, lead, "Hardware", "2026-q3").ok).toBe(false);
   expect(validateProgressPeriod(config, id).ok).toBe(false);
   expect(validateProgressPeriod(config, "2026-q4").ok).toBe(true);
   const before = new Map(firestore.docs);
-  const draft = await readDraft("Software", id);
+  const draft = await readDraft("Hardware", id);
   expect(draft.objectives).toEqual([]);
   expect(firestore.docs).toEqual(before);
-  draft.objectives = recordsToDraft([record("O1", ""), record("KR1", "O1", "New result")], "Software", id).objectives;
+  draft.objectives = recordsToDraft([record("O1", "", "", "Hardware"), record("KR1", "O1", "New result", "Hardware")], "Hardware", id).objectives;
+  draft.objectives[0].alignedToId = "ENG-2027-q1-O1";
   const saved = await writeOwnerScopedDraft(draft, scope);
   expect(firestore.docs.size).toBe(before.size + 1);
-  expect(await readStoredDraft("Hardware", id, config)).toBeNull();
+  expect(await readStoredDraft("Software", id, config)).toBeNull();
   expect(storedPeriod(id)).toBeUndefined();
-  expect((await publishDraft("Software", id, scope.owner, scope, "Owner", saved.updatedAt)).errors).toEqual([]);
+  const targets = vi.mocked(engineeringTargets)
+    .mockResolvedValueOnce([record("ENG-2026-q4-O1", "", "", "Engineering")])
+    .mockResolvedValueOnce([record("ENG-2027-q1-O1", "", "", "Engineering")]);
+  try {
+    expect((await publishDraft("Hardware", id, scope.owner, scope, "Owner", saved.updatedAt)).errors.length).toBeGreaterThan(0);
+    expect(storedPeriod(id)).toBeUndefined();
+    expect((await publishDraft("Hardware", id, scope.owner, scope, "Owner", saved.updatedAt)).errors).toEqual([]);
+    expect(targets).toHaveBeenCalledWith(id, false);
+  } finally {
+    targets.mockResolvedValue([]);
+  }
+  expect(storedPeriod(id)?.records[0].aligned_to_id).toBe("ENG-2027-q1-O1");
   expect(storedPeriod(id)?.records.map(row => row.okr_id)).toEqual(["O1", "KR1"]);
   expect(firestore.docs.get(periodPath("2026-q3"))).toEqual(before.get(periodPath("2026-q3")));
   expect(storedPeriod("2026-q4")).toBeUndefined();
+});
+
+it("validates cross-team links against the organization effective in the publishing quarter", async () => {
+  const config = await readAdminConfig();
+  config.organizationChanges = [{
+    period:"2027-q1", team:{id:"new", name:"New team", color:"blue", lead:"lead@example.org", members:[]},
+    retired:false, actor:"Admin", at:"2027-01-01", summary:"New team"
+  }];
+  const source = { ...record("A", "", "", "Hardware"), aligned_to_id:"B-KR" };
+  const rows = [source, record("B", "", "", "New team"), record("B-KR", "B", "Result", "New team")];
+  expect((await validatePeriodGraph("2027-q1", rows, [source])).errors).toEqual([]);
+  expect((await validatePeriodGraph("2026-q4", rows, [source])).errors.join()).toContain("对齐目标不可用");
 });
 
 it("reads pending drafts without reloading config or seeding every missing team from the same snapshot", async () => {

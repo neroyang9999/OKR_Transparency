@@ -1,4 +1,5 @@
 import {resolveAlignment} from './alignment.mjs'
+import {directEngineering, engineeringRoster, isSoftware} from './team-structure.mjs'
 
 export const storageKey='unitx.local.v0101.unified.v1'
 export const initialPeriod='2027-q2'
@@ -91,6 +92,18 @@ function planAt(db,month){
     if(item.suggest)item.suggest=destination(item.suggest)
   }
   for(const team of teams)team.parent=destination(team.parent)
+  if (directEngineering(db.period)) {
+    const retired = new Set(teams.filter(t=>isSoftware(t.name)).map(t=>t.id))
+    const orgTeams = engineeringRoster(teams)
+    // Keep a master KR in the unassigned pool until its actual team claims it.
+    const visible = plans.filter(g=>g.master || !retired.has(g.team))
+    for (const g of visible) {
+      if (retired.has(g.team)) Object.assign(g,{team:'eng',awaiting:true})
+      if (retired.has(g.home)) g.home='eng'
+      if (retired.has(g.suggest)) g.suggest=''
+    }
+    return {teams:orgTeams.filter(t=>!t.mergedInto&&!t.retired),orgTeams,plans:visible,changes}
+  }
   return {teams:teams.filter(t=>!t.mergedInto),orgTeams:teams,plans,changes}
 }
 export function project(db,month,privateOwner){
@@ -131,7 +144,8 @@ export function memberTeams(view,actor){
 
 export function newQuarter(period,source,by){
   const base=project(source,3)
-  return {period,stage:'setting',startTeams:base.teams,people:base.people,orgRevision:source.orgRevision,names:source.names,rev:0,reports:[],
+  const startTeams=directEngineering(period)?engineeringRoster(base.teams):base.teams
+  return {period,stage:'setting',startTeams,people:base.people,orgRevision:source.orgRevision,names:source.names,rev:0,reports:[],
     events:[{label:'创建 '+periodName(period)+' 工程总表',by,month:1,at:Date.now(),changes:[],affected:[]}]}
 }
 export function canWrite(g,actor){return !g.terminated&&!!g.owner&&!g.archived&&['active','closing'].includes(g.stage)&&(g.owner===actor||(!g.personal&&(actor===admin||g.editors.includes(actor))))}

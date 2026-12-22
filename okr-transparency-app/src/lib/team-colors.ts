@@ -1,3 +1,5 @@
+import { directEngineering } from "../../local/team-structure.mjs";
+
 const teamColors: Record<string, string> = {
   emerald: "#10b981",
   violet: "#8b5cf6",
@@ -21,4 +23,17 @@ export function teamInitials(name: string) {
     .join("")
     .slice(0, 2)
     .toUpperCase();
+}
+
+const engineeringMarks: Record<string, [string, string]> = {
+  "Application Team": ["App", "#3566d9"], "System & Infra Team": ["S&I", "#087d91"],
+  "QA Team": ["QA", "#b26b10"], "Algorithm Team": ["Alg", "#6554c0"],
+  "TPM Team": ["TPM", "#3958b9"], Hardware: ["HW", "#128367"],
+  "Advanced Technology": ["AT", "#933da0"], "AP OPS": ["AP", "#b74462"]
+};
+
+export function teamMark(name: string, period: string, color?: string) {
+  const mark = directEngineering(period) ? engineeringMarks[name] : undefined;
+  const override = directEngineering(period) && color && (color !== "blue" || !mark);
+  return { initials: mark?.[0] ?? teamInitials(name), color: override ? teamColor(color) : mark?.[1] };
 }

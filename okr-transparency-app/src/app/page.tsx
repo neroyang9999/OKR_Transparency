@@ -1,4 +1,9 @@
 import Workspace from "@lab/Workspace";
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import { createHash } from "node:crypto";
+import { directEngineering, isSoftware } from "@lab/team-structure.mjs";
+import { myTeams, preferredTeam } from "@/lib/team-organization";
 import {opensWorkspace} from "@/lib/quarter-workspace";
 import { ActionQuarterPicker } from "./my/quarter-picker";
 import Link from "next/link";
@@ -20,7 +25,7 @@ import { PeriodSwitcher } from "@/components/period-switcher";
 import { ProgressNoteCard } from "@/components/progress-note-card";
 import { TeamSidebar, type TeamNavItem } from "@/components/team-sidebar";
 import { resolveTeamOwner, selectableTeamOwners } from "@/lib/admin/team-owners";
-import { teamInitials } from "@/lib/team-colors";
+import { teamInitials, teamMark } from "@/lib/team-colors";
 import { Badge } from "@/components/ui/badge";
 import { ConfidenceBadge, TypeBadge } from "@/components/okr-status";
 import { ObjectiveList } from "@/components/objective-list";
@@ -48,7 +53,7 @@ import { hrefWithLang, normalizeLang, t, translateText, type Lang } from "@/lib/
 export default async function HomePage({
   searchParams
 }: {
-  searchParams: Promise<{ team?: string; period?: string; lang?: string; mode?: string; member?: string; detail?: string; master?: string; refTeam?: string }>;
+  searchParams: Promise<{ team?: string; period?: string; lang?: string; mode?: string; member?: string; detail?: string; master?: string; refTeam?: string; view?: string }>;
 }) {
   const query = await searchParams;
   await openLatestPlan(query);
@@ -57,9 +62,22 @@ export default async function HomePage({
   const pageAccess = await getTeamPageAccess(period);
   const { adminConfig, sessionUser, access, quarters } = pageAccess;
   const lang = normalizeLang(rawLang ?? adminConfig.settings.defaultLanguage);
-  const selectedTeam = normalizeTeam(team, adminConfig);
   const periods = periodsForViewer(adminConfig, access?.role);
   const selectedPeriod = resolveViewerPeriod(period, adminConfig, access?.role);
+  const flat = directEngineering(selectedPeriod);
+  const mine = flat && access ? myTeams(adminConfig, access) : [];
+  const rememberKey = flat && access && (access.role === "super_admin" || mine.length > 1)
+    ? "okr-team-" + createHash("sha256").update(access.email).digest("hex").slice(0, 16) : undefined;
+  const previousId = rememberKey ? (await cookies()).get(rememberKey)?.value : undefined;
+  const previous = adminConfig.teams.find(t => t.enabled && t.id === previousId)?.name;
+  if (flat && access?.role === "super_admin" && !mine.length && !previous && !team && !member && !mode && !detail && query.view !== "team") {
+    redirect(hrefWithLang("/teams?period=" + selectedPeriod, lang));
+  }
+  const selectedTeam = flat && access && (!team || isSoftware(team))
+    ? preferredTeam(adminConfig, access, previous) : normalizeTeam(team, adminConfig);
+  if (flat && access && isSoftware(team) && selectedTeam) {
+    redirect(hrefWithLang(buildOverviewHref({ team: selectedTeam, period: selectedPeriod }), lang));
+  }
   const selectedPeriodInfo = periods.find((item) => item.id === selectedPeriod);
   const english = lang === "en";
   const okrEditable = allowsOkrEdits(selectedPeriodInfo?.status);
@@ -150,10 +168,13 @@ export default async function HomePage({
     ? await readStoredDraft(selectedTeam, selectedPeriod, adminConfig) : null;
   const hasDraft = !!emptyDraft && filterDraftByOwner(emptyDraft, selectedOwnerAliases, selectedOwner, selectedOwnerScope)
     .objectives.some(objective => objective.status === "draft");
+  const mark = teamMark(selectedTeam, selectedPeriod, adminConfig.teams.find(t => t.name === selectedTeam)?.color);
   const heading = (
     <>
       <div className={styles.identity}>
-        <span aria-hidden>{teamInitials(selectedMember ? displayOwner[lang] : selectedTeam)}</span>
+        <span aria-hidden style={{ background: selectedMember ? undefined : mark.color }}>
+          {selectedMember ? teamInitials(displayOwner[lang]) : mark.initials}
+        </span>
         <div className="min-w-0">
           <h1 title={title}>{title}</h1>
           <div className={styles.meta}>
@@ -187,7 +208,9 @@ export default async function HomePage({
   return (
     <AppShell active="overview" teamScope={{team:selectedTeam,period:selectedPeriod}}>
       <div className="grid gap-4 lg:grid-cols-[clamp(270px,20%,308px)_minmax(0,1fr)] lg:gap-5">
-        <TeamSidebar items={teamNav} selectedTeam={selectedTeam} selectedMemberEmail={selectedMember?.email} lang={lang} period={selectedPeriod} />
+        <TeamSidebar key={selectedPeriod} items={teamNav} selectedTeam={selectedTeam} selectedMemberEmail={selectedMember?.email}
+          lang={lang} period={selectedPeriod} mine={mine} rememberKey={rememberKey}
+          teamId={adminConfig.teams.find(t => t.name === selectedTeam)?.id}/>
 
         <section className="min-w-0">
           {draft ? (
@@ -533,7 +556,7 @@ function buildTeamNav(config: AdminConfig, names: Awaited<ReturnType<typeof load
   function teamItem(team: AdminTeam) {
     const owner = resolveTeamOwner(config.users, team);
     const members = users
-      .filter((user) => user.teams.includes(team.name) && user.role !== "team_leader" && !(user.leaderTeams ?? []).includes(team.name))
+      .filter(user => user.teams.includes(team.name) && user.email !== owner?.email && !(user.leaderTeams ?? []).includes(team.name))
       .map((user) => ({ email: user.email, displayName: names.user(user), role: user.role }))
       .sort((left, right) => left.displayName[lang].localeCompare(right.displayName[lang], lang));
     return {

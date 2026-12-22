@@ -20,6 +20,7 @@ import { loadPersonNames } from "@/lib/admin/person-names";
 import { buildActionCenter, teamPublications, type ActionCenterData, type ActionCenterKr, type AlignmentUpdate } from "@/lib/action-center";
 import { canPromptForMyKrs } from "@/lib/action-center-entry";
 import { getTeamPageAccess } from "@/lib/team-quarters";
+import { visibleQuarterRecords } from "@/lib/team-organization";
 import { getTeamEditPolicy } from "@/lib/admin/permissions";
 import { hrefWithLang, normalizeLang, translateText, type Lang } from "@/lib/i18n";
 import { readStoredDraft, readPeriodRecords } from "@/lib/okr/drafts";
@@ -46,7 +47,8 @@ export default async function MyActionsPage({
   searchParams: Promise<{ lang?: string; period?:string; view?: string; filter?: string; sort?: string }>;
 }) {
   if (await opensWorkspace(await searchParams)) return <Workspace/>;
-  const [query, pageAccess] = await Promise.all([searchParams, getTeamPageAccess()]);
+  const query = await searchParams;
+  const pageAccess = await getTeamPageAccess(query.period);
   const lang = normalizeLang(query.lang ?? pageAccess.adminConfig.settings.defaultLanguage);
   if (!pageAccess.access) {
     return (
@@ -83,17 +85,18 @@ export default async function MyActionsPage({
     team.enabled && getTeamEditPolicy(adminConfig, team.name, access).canEdit);
   const loadQuarter = async (period: Period): Promise<PeriodSection> => {
     const okrOpen = allowsOkrEdits(period.status);
-    const [records, saved, progressNotes] = await Promise.all([
+    const [stored, saved, progressNotes] = await Promise.all([
       readPeriodRecords(period.id, adminConfig),
       okrOpen ? Promise.all(draftTeams.map(team => readStoredDraft(team.name, period.id, adminConfig))) : [],
       adminConfig.settings.allowProgressNotes ? readProgressNotesInPeriod(period.id, { config: adminConfig }) : []
     ]);
+    const records = visibleQuarterRecords(period.id, stored ?? []);
     const drafts = saved.flatMap(draft => draft ? [draft] : []);
     const data = buildActionCenter({
       config: adminConfig,
       access,
       periodId: period.id,
-      records: records ?? [],
+      records,
       progressNotes,
       drafts,
       okrOpen,
@@ -105,7 +108,7 @@ export default async function MyActionsPage({
       period,
       data,
       progressNotes,
-      publications: showTeams ? teamPublications(adminConfig, access, records ?? [], drafts) : [],
+      publications: showTeams ? teamPublications(adminConfig, access, records, drafts) : [],
       attentionIds,
       updateDueIds,
       priorityKrs: data.ownedKrs.filter((item) => updateDueIds.has(item.record.okr_id) || attentionIds.has(item.record.okr_id)),
