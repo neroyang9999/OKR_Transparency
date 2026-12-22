@@ -158,7 +158,7 @@ export default function MyActions({ ctx }) {
     </button>)}
     {claimable > 0 && <button className="mb-3 flex w-full items-center justify-between rounded-lg border border-border bg-white px-5 py-3 text-sm text-slate-700"
       onClick={()=>open("pick","",{unit:leads.find(t=>t.id===ctx.team?.id)?.id || leads[0].id})}>
-      <span>{text(`总表还有 ${claimable} 条 KR 没有主责团队，可认领`,`${claimable} master KRs have no team yet`)}</span>
+      <span>{text(`总表还有 ${claimable} 条 KR 没有主责团队，待承接`,`${claimable} master KRs have no team yet`)}</span>
       <span className="font-medium text-blue-700">{text("查看","View")}</span>
     </button>}
     <details className={s.more}>

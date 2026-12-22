@@ -43,7 +43,7 @@ import type { UserFeedback } from "@/lib/feedback";
 import type { SnapshotVersion } from "@/lib/okr/snapshot-versions";
 import type { OkrRecord, OkrTreeResponse } from "@/lib/okr/types";
 import { nextQuarterPeriod } from "@/lib/periods";
-import { allowedPeriodMoves, deriveDefaultPeriodId, isOpenPeriod, movePeriod, periodStageLabel } from "@/lib/period-stages";
+import { allowedPeriodMoves, deriveDefaultPeriodId, isOpenPeriod, landingPeriodId, movePeriod, periodStageLabel } from "@/lib/period-stages";
 import { cn } from "@/lib/utils";
 import { quarterStatusOf } from "@/app/my/quarter";
 
@@ -509,8 +509,12 @@ function RuntimeStatus({ config, events, versions, records, onNavigate, current,
   const { pending, failed } = usePendingUpdates(quarters);
   const summary = useMemo(() => getAdminRuntimeSummary(config, events, records, quarters, pending), [config, events, records, quarters, pending]);
   const activePeriod = config.periods.find((period) => period.id === summary.activePeriodId);
+  // The workspace holds plans that have not started. People are working in the quarter everyone lands on.
+  const runningId = current && landingPeriodId(quarters.map((quarter) => ({ id: quarter.id, status: quarterStatusOf(quarter) })));
+  const running = quarters.find((quarter) => quarter.id === runningId);
+  const runningStatus = running && quarterStatusOf(running);
   const otherOpenPeriods = (current ? quarters.map((quarter) => ({ id: quarter.id, shortLabel: quarter.shortLabel, status: quarterStatusOf(quarter) })) : config.periods)
-    .filter((period) => period.id !== (current?.id ?? summary.activePeriodId) && isOpenPeriod(period.status));
+    .filter((period) => period.id !== (runningId ?? summary.activePeriodId) && isOpenPeriod(period.status));
   const reported: AdminQuarter | undefined = quarters.find((quarter) => quarter.id === pending?.period) ?? current;
   const unknown = failed || !!current && pending === undefined;
   // One list covers every quarter, so the button appears once.
@@ -522,16 +526,16 @@ function RuntimeStatus({ config, events, versions, records, onNavigate, current,
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <div className="text-sm text-slate-300">当前运行周期</div>
-              <div className="mt-2 text-3xl font-semibold">{current?.shortLabel ?? activePeriod?.shortLabel ?? summary.activePeriodId}</div>
+              <div className="mt-2 text-3xl font-semibold">{running?.shortLabel ?? activePeriod?.shortLabel ?? summary.activePeriodId}</div>
               <div className="mt-2 text-sm text-slate-300">{current ? "工程总表与团队 OKR" : activePeriod?.label}</div>
               {otherOpenPeriods.length > 0 && (
                 <div className="mt-2 text-sm text-slate-300">同时开放：{otherOpenPeriods.map((period) => `${period.shortLabel}（${periodStageLabel(period.status, "zh")}）`).join("、")}</div>
               )}
             </div>
-            {current?<PeriodStatus status={current.status}/>:activePeriod && <PeriodStatus status={activePeriod.status} />}
+            {runningStatus?<PeriodStatus status={runningStatus}/>:activePeriod && <PeriodStatus status={activePeriod.status} />}
           </div>
           <div className="mt-8 grid gap-3 sm:grid-cols-3">
-            <RuntimeMetric label={current?"团队承接":"团队发布"} value={current?current.covered+"/"+current.teams:`${summary.publishedTeamCount}/${summary.enabledTeamCount}`} />
+            <RuntimeMetric label={current?(current.id===runningId?"":current.shortLabel+" ")+"团队承接":"团队发布"} value={current?current.covered+"/"+current.teams:`${summary.publishedTeamCount}/${summary.enabledTeamCount}`} />
             <RuntimeMetric label={current?"最近变更":"最近发布"} value={current?(current.latest?formatDate(new Date(current.latest).toISOString()):"暂无"):summary.lastPublishAt ? formatDate(summary.lastPublishAt) : "暂无"} />
             <RuntimeMetric label={current?"历史快照版本":"可恢复版本"} value={String(versions.length)} />
           </div>

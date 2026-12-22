@@ -1,4 +1,4 @@
-import { approvedOwner, decemberGrants } from "./december-grants";
+import { approvedOwner, decemberGrants, grantedAccount } from "./december-grants";
 import { activePeriod, isHandedOff, monthKey, type Entry, type Q4Plan } from "../../app/engineering/model";
 import type { FiledEntry } from "../../app/engineering/monthly-model";
 import type { AdminConfig, AdminUser } from "../admin/config";
@@ -87,6 +87,20 @@ export async function decemberDue(access: UserAccess, config: AdminConfig, data:
     console.warn("December progress unavailable");
     return { mine: [], others: 0, failed: true };
   }
+}
+
+/** Every December KR nobody has filed yet, with who to remind. Empty once the quarter takes no more progress. */
+export async function decemberMissing(config: AdminConfig, data: Q4Plan) {
+  const period = config.periods.find(item => item.id === activePeriod);
+  if (period && !allowsProgressUpdates(period.status)) return [];
+  const entries = await readLiveMonths(data);
+  const grants = decemberGrants();
+  return data.groups.flatMap(group => group.rows)
+    .filter(kr => !isHandedOff(data, kr.id, 12) && !entries[monthKey(kr.id, 12)])
+    .map(kr => {
+      const account = grantedAccount(config, kr.id, grants);
+      return { owner: account?.displayName || kr.owner, email: account?.email ?? "", team: account?.teams[0] ?? "", id: kr.id, title: kr.title };
+    });
 }
 
 type Submission = { period: string; simulated?: boolean; id: string; month: number; entry: Entry; previous: Entry | null };

@@ -139,6 +139,7 @@ export default function Monthly({ ctx, quickId, inline = false, onClose }) {
   const [errors, setErrors] = useState({})
   const [selection, setSelection] = useState({})
   const [summary, setSummary] = useState('')
+  const [sending, setSending] = useState(false)
   const finish = onClose || close
   const all = new Map(rows.map(r => [r.id, r]))
   const duplicateTitle = row => rows.some(other => other.id !== row.id && other.title === row.title)
@@ -218,10 +219,15 @@ export default function Monthly({ ctx, quickId, inline = false, onClose }) {
       if (error) invalid[id] = error
       else items.push(item)
     }
+    setSending(true)
     const result = items.length ? await submit(items) : { ok: [], errors: {} }
-    const remaining = { ...drafts }
-    for (const id of result.ok) delete remaining[id]
-    setDrafts(remaining)
+    setSending(false)
+    // Only what was sent is done with. Text typed meanwhile, here or in another tab, stays.
+    setDrafts(now => {
+      const remaining = { ...now }
+      for (const id of result.ok) if (JSON.stringify(remaining[id]) === JSON.stringify(edited[id])) delete remaining[id]
+      return remaining
+    })
     const issues = { ...invalid, ...result.errors }
     const failed = Object.keys(issues).length
     const message = t('已提交 ' + result.ok.length + ' 条' + (failed ? '，' + failed + ' 条未提交，请核对' : ''),
@@ -293,7 +299,7 @@ export default function Monthly({ ctx, quickId, inline = false, onClose }) {
         {hidden > 0 && <button className="mon-text" onClick={() => { setTab('drafts'); setQuery('') }}>{t('查看 ' + hidden + ' 条隐藏的修改','Show ' + hidden + ' hidden changes')}</button>}</div>
       <div>
         <button className="btn" onClick={finish}>{t('返回', 'Back')}</button>
-        <button className="btn primary" disabled={!targets.length} onClick={() => save()}><Send/>{inline ? t('提交 ' + monthLabel(month) + '进展','Submit ' + monthLabel(month) + ' update') : quickId ? t('提交','Submit') :
+        <button className="btn primary" disabled={!targets.length || sending} onClick={() => save()}><Send/>{sending ? t('提交中…','Submitting…') : inline ? t('提交 ' + monthLabel(month) + '进展','Submit ' + monthLabel(month) + ' update') : quickId ? t('提交','Submit') :
           t('提交当前可见修改','Submit visible changes') + ' (' + targets.length + ')'}</button>
       </div>
     </div>

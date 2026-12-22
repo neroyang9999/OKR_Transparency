@@ -29,7 +29,7 @@ export type PendingUpdates = {
   /** The KRs behind `inactiveOwners`. */
   inactive?: { id: string; title: string; owner: string }[];
   items: PendingItem[];
-  /** Quarters that are only waiting for their last month. */
+  /** Other quarters that still wait for their last month, December 2026 on the Engineering master included. */
   closing?: { period: string; calendarMonth: number; items: PendingItem[] }[];
 };
 type PendingItem = { owner: string; email: string; team: string; id: string; title: string };
@@ -126,7 +126,7 @@ function workspaceAttention(workspace: AdminQuarter[], pending?: PendingUpdates 
     items.push({
       id: `missing-updates-${quarter.period}`,
       level: "warning",
-      title: `${workspace.find((row) => row.id === quarter.period)?.shortLabel ?? quarter.period} · ${quarter.calendarMonth} 月有 ${quarter.items.length} 条 KR 未更新`,
+      title: `${quarter.period.toUpperCase().replace("-", " ")} · ${quarter.calendarMonth} 月有 ${quarter.items.length} 条 KR 未更新`,
       description: `${owners.slice(0, 4).join("、")}${owners.length > 4 ? ` 等 ${owners.length} 人` : ""}`,
       destination: "periods",
       href: `/engineering?period=${quarter.period}&tab=monthly&month=${quarter.calendarMonth}`

@@ -17,7 +17,7 @@ import {Statistics,SearchPage} from './Secondary'
 import Planner from './Planner'
 import Monthly from './Monthly.jsx'
 import {QuarterControl} from './Quarter.jsx'
-import {canConfirm,canFill,currentMonth,due,initialPeriod,periodKey,periodName,memberTeams,teamMembers,admin,months,byId,project,canWrite,leads,scopeTeam,needsTeam} from './model.mjs'
+import {basisOf,canConfirm,canFill,currentMonth,due,initialPeriod,periodKey,periodName,memberTeams,teamMembers,admin,months,byId,project,canWrite,leads,scopeTeam,needsTeam} from './model.mjs'
 // Pages open on the current month. What is still missing from earlier ones is listed separately in "My actions".
 const startMonth=db=>db.archive?3:db.stage==='setting'?1:currentMonth(db.period)
 const planChanges=['new','personal','edit','transfer','claim','pick','place','assign','org']
@@ -177,7 +177,8 @@ function App(){
 
   function setDrafts(next){
     if(switchingRef.current||period!==current().period)return
-    const value=typeof next==='function'?next(drafts):next
+    // Someone may have typed since this page was drawn, here or in another tab.
+    const value=typeof next==='function'?next(current().drafts['progress:'+month]?.body||{}):next
     saveDraft('progress',unit,month,value)
   }
   function notify(text,error=false){
@@ -305,14 +306,27 @@ function App(){
   function refresh(){
     setDb(load(period));setPeriods(savedQuarters())
   }
-  async function mutate(payload){
+  const modalRef=useRef(modal)
+  useEffect(()=>{modalRef.current=modal})
+  // Closes a form only when the very thing it edits has changed. Saving it would put the old values back.
+  function closeOutdated(){
+    const shown=modalRef.current, data=load(period)
+    if(shown?.basis===undefined||basisOf(data,shown.kind,shown.id)===shown.basis)return false
+    const org=shown.kind==='org'
+    const by=data.events.findLast(e=>org?e.teams?.length:e.changes?.some(x=>x.id===shown.id))?.by
+    const title=org?english?'the organization':'组织设置':'「'+(byId(project(data,3).all,shown.id)?.title||'KR')+'」'
+    setModal(null)
+    notify(english?(by||'Someone else')+' just changed '+title+'. Open it again to see the new version.':(by||'其他人')+' 刚修改了'+title+'，请重新打开，核对后再改',true)
+    return true
+  }
+  async function mutate(payload,onError){
     if(switchingRef.current||period!==current().period)return false
     try{
       const result=await send({actor,period,month,rev:db.rev,...payload})
       refresh()
       return result||true
     }catch(e){
-      if(e.code!=='stale'){notify(e.message,true);return false}
+      if(e.code!=='stale'){(onError||(x=>notify(x.message,true)))(e);return false}
       // Someone published in the meantime. Show their version so that trying again can succeed.
       if(await reload())return {stale:true}
       notify(e.message,true)
@@ -338,10 +352,10 @@ function App(){
     if(!ok)return false
     if(ok.stale){
       if(action==='plan'||action==='personal')return ok
-      notify(english?'Someone else just made a change. This page is now up to date. Check it and confirm again.':'其他人刚更新了内容，已刷新到最新，请核对后再确认')
+      if(!closeOutdated())notify(english?'Someone else just made a change. This page is now up to date. Check it and confirm again.':'其他人刚更新了内容，已刷新到最新，请核对后再确认')
       return false
     }
-    setModal(modal?.kind==='org'?modal:null)
+    setModal(modal?.kind==='org'?{...modal,basis:basisOf(load(period),'org')}:null)
     if(action==='personal'){
       go('my');setFilters(prev=>({...prev,my:{...baseFilter,actionTab:'owned'}}))
     }else if(action==='new'||action==='plan'){
@@ -358,10 +372,9 @@ function App(){
     if(ok)notify(ok.stale?english?'Updated by someone else. Check again.':'其他人刚更新了内容，请核对后再操作':english?'Saved':'已保存')
   }
   async function submit(items){
-    const failed={ok:[],errors:Object.fromEntries(items.map(x=>[x.id,'记录已变化，请重新核对']))}
-    if(meeting||!reportable)return failed
-    const result=await mutate({type:'report',items})
-    return result?.ok?result:failed
+    let reason=english?'This record has changed. Check it again.':'记录已变化，请重新核对'
+    const result=!meeting&&reportable&&await mutate({type:'report',items},e=>{reason=e.message})
+    return result?.ok?result:{ok:[],errors:Object.fromEntries(items.map(x=>[x.id,reason]))}
   }
   useEffect(()=>{
     let alive=true,running=false
@@ -379,8 +392,7 @@ function App(){
           return
         }
         if(!planning&&load(period).rev!==db.rev){
-          setModal(v=>['batch','quick','drafts'].includes(v?.kind)?v:null)
-          notify(english?'Updated with changes from someone else':'另一位用户已更新，当前数据已同步')
+          if(!closeOutdated())notify(english?'Updated with changes from someone else':'另一位用户已更新，当前数据已同步')
         }
       }catch(e){if(alive&&e.code!=='offline')notify(e.message,true)}
       finally{running=false}
@@ -417,7 +429,7 @@ function App(){
       return
     }
     const back=modal&&['org','meeting','batch','quick','drafts'].includes(modal.kind)?modal:modal?.back
-    setModal({kind,id,back,...extra})
+    setModal({kind,id,back,...extra,...(planChanges.includes(kind)?{basis:basisOf(db,kind,id)}:{})})
   }
   const openGoal=id=>open('detail',id)
   const transfer=id=>open('transfer',id)

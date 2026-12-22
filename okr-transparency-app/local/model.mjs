@@ -81,10 +81,21 @@ function planAt(db,month){
   const changes=db.events.filter(e=>e.month<=month).sort((a,b)=>a.month-b.month)
   for (const e of changes){
     for(const link of e.objectiveLinks||[])objectiveTargets.set(link.objectiveId,link.target)
+    const joining=[]
     for(const [target,list] of [[teams,e.teams],[plans,e.changes]]) for(const diff of list||[]){
       const current=byId(target,diff.id)
+      const before=current&&target===teams?[current.lead,...(current.members||[])]:[]
       if(current) Object.assign(current,diff)
       else target.push({...diff})
+      if(target===teams&&current?.mergedInto&&current.membersMoved){
+        joining.push([current.id,[current.lead,...(current.members||[])].filter(n=>diff.mergedInto||!before.includes(n))])
+      }
+    }
+    // People move with their team when it merges, and so does anyone who joins it afterwards.
+    // Later changes to the receiving team still decide, so a merged member can move on.
+    for(const [id,names] of joining){
+      const target=byId(teams,destination(id))
+      target.members=clean([...(target.members||[]),...names]).filter(n=>n!==target.lead)
     }
   }
   function destination(id){
@@ -98,7 +109,7 @@ function planAt(db,month){
     }
     return node?.id||id
   }
-  // Merges now write the combined roster once. Older ones never did, so derive it for them.
+  // Merges from before `membersMoved` have no date for their members, so derive the roster for them.
   for(const team of teams)if(team.mergedInto&&!team.membersMoved){
     const target=byId(teams,destination(team.id))
     target.members=clean([...(target.members||[]),team.lead,...(team.members||[])]).filter(n=>n!==target.lead)
@@ -184,6 +195,14 @@ export const filed=g=>required(g)&&!!g.report&&!g.review
 export const due=g=>g.stage!=='locked'&&required(g)&&!filed(g)
 export const attention=g=>!!(g.risk||g.decision)
 export const watch=g=>Boolean(g.review||attention(g))
+const planFields=['title','criterion','group','boardGroup','objectiveId','team','home','latestTeam','latestLead','mode','owner','editors','supports','terminated','suggest','awaiting','master','weight','objectiveTarget','overrideTarget']
+// What a form was opened on. Progress reports and changes to other KRs or teams leave it as it was.
+export function basisOf(data,kind,id){
+  const view=project(data,3)
+  if(kind==='org')return JSON.stringify(view.orgTeams)
+  const g=id&&byId(view.all,id)
+  return g?JSON.stringify(planFields.map(k=>g[k]??null)):''
+}
 export const scopeTeam=g=>needsTeam(g)?'waiting':g.team
 export const leads=(teams,actor,unit)=>!!unit&&byId(teams,unit)?.lead===actor&&unit!=='eng'
 // Keep numeric separators so a revised target such as 3.5% cannot match 35%.

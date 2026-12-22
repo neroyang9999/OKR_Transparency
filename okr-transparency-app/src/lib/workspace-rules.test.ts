@@ -246,6 +246,39 @@ describe("organization changes",()=>{
     const db=await live()
     expect(project(db,2).teams.find((t:{id:string})=>t.id===a).members).toContain("New")
   })
+  it("does not lose people whose team changed around a merge",async()=>{
+    const q3="2027-q3", members=(db:Parameters<typeof project>[0],id:string,month=3)=>project(db,month).teams.find((t:{id:string})=>t.id===id)?.members
+    mock.cfg.users.push(person("Hire"),person("New"),person("Nora"))
+    as("Admin")
+    expect((await periods(send({id:q3,period}))).status).toBe(200)
+    const later=async()=>(await call("Admin",{type:"load",period:q3})).state.catalog[q3]
+    const planned=await later()
+    expect((await call("Admin",{type:"change",period:q3,rev:planned.rev,action:"org",changes:[],
+      teams:project(planned,1).teams.map((t:{id:string})=>t.id===b?{...t,mergedInto:a}:t)})).status).toBe(200)
+    // Entered after the merge was planned, but taking effect before it.
+    expect((await reorganize(list=>[...list.map(t=>t.id===a?{...t,members:[...t.members,"Hire"]}:t.id===b?{...t,members:["B1","New"]}:t),
+      {id:"c",name:"C",lead:"B2",parent:"eng",members:[]}])).status).toBe(200)
+    expect(members(await later(),a)).toEqual(["A1","A2","Hire","LeadB","B1","New"])
+    expect((await call("Hire",{type:"change",period:q3,rev:(await later()).rev,action:"personal",unit:a,changes:[kr("h",a,{personal:true,mode:"person",owner:"Hire"})]})).status).toBe(200)
+    // The merging team already had a later change of its own when the merge was entered.
+    expect((await reorganize(list=>list.map(t=>t.id===b?{...t,lead:"Nora"}:t),{month:2})).status).toBe(200)
+    expect((await reorganize(list=>list.map(t=>t.id===b?{...t,mergedInto:a}:t))).status).toBe(200)
+    expect(members(await live(),a,2)).toEqual(expect.arrayContaining(["LeadB","Nora","New"]))
+    expect(members(await live(),a,1)).not.toContain("Nora")
+  })
+  it("clears only the draft that moved along, not other text left behind",async()=>{
+    mock.cfg.users.find(u=>u.displayName==="B1")!.teams=["B","A"]
+    expect((await reorganize(list=>[...list.map(t=>t.id===a?{...t,members:[...t.members,"B1"]}:t),{id:"c",name:"C",lead:"B2",parent:"eng",members:["B1"]}])).status).toBe(200)
+    const draft=(unit:string,rev:number,body:object)=>call("B1",{type:"draft",scope:"personal",unit,rev,body})
+    const text=(key:string,unit:string)=>({groups:[{key,title:key,rows:[{key:key+"-1",team:unit,title:key}]}]})
+    expect((await draft(b,0,text("from-b",b))).status).toBe(200)
+    expect((await draft("c",0,text("from-c","c"))).status).toBe(200)
+    expect((await reorganize(list=>list.map(t=>({...t,members:t.id===a?[...new Set([...t.members,"B1"])]:t.members.filter(n=>n!=="B1")})))).status).toBe(200)
+    const carried=(await load("B1")).drafts, moved=carried["personal:"+a].body
+    expect((await draft(a,carried["personal:"+a].rev,moved)).status).toBe(200)
+    const kept=Object.values((await load("B1")).drafts).map(d=>(d as {body?:{groups:{title:string}[]}}).body?.groups[0].title).filter(Boolean)
+    expect(kept.sort()).toEqual(["from-b","from-c"])
+  })
   it("does not mistake a disabled account for a roster change",async()=>{
     expect((await reorganize(list=>list.map(t=>t.id===b?{...t,members:["B1"]}:t),{month:2})).status).toBe(200)
     disable("B2")
@@ -289,6 +322,21 @@ describe("organization changes",()=>{
     const db=await live()
     expect([1,2].map(m=>project(db,m).teams.some((t:{id:string})=>t.id===b))).toEqual([true,false])
   })
+})
+
+it("tells an open form whether the thing it edits has changed",async()=>{
+  const {basisOf}=await import("../../local/model.mjs")
+  await withMaster();await publish("LeadA",kr("x",a),kr("y",a));await start()
+  const before=await live(), basis=(kind:string,id?:string)=>(db:typeof before)=>basisOf(db,kind,id)
+  const forms=[basis("edit","x"),basis("claim","y"),basis("org"),basis("pick","")], then=forms.map(f=>f(before))
+  const changed=async()=>{const now=await live();return forms.map((f,i)=>f(now)!==then[i])}
+  expect((await call("LeadA",{type:"report",items:[report("x",before)]})).result.ok).toEqual(["x"])
+  await publish("LeadB",kr("z",b))
+  expect(await changed()).toEqual([false,false,false,false])
+  expect((await publish("LeadA",{id:"x",criterion:"25 units x"})).status).toBe(200)
+  expect(await changed()).toEqual([true,false,false,false])
+  expect((await reorganize(list=>list.map(t=>t.id===b?{...t,members:["B1"]}:t))).status).toBe(200)
+  expect(await changed()).toEqual([true,false,true,false])
 })
 
 describe("editing a KR that already has reports",()=>{

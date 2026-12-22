@@ -145,6 +145,7 @@ function draftState(d,a,actor){
  const r=storedDraft(d,a,actor)
  return {rev:r?.rev||0,author:r?.author||'',body:r?JSON.parse(r.body):null}
 }
+const rowKeys=body=>(body?.groups||[]).flatMap(o=>[o.key||o.title,...(o.rows||[]).map(r=>r.key||r.title)]).filter(Boolean)
 function draft(d,a,actor){
  const team=a.scope==='team'
  const unit=draftUnit(d,a,actor)
@@ -157,9 +158,10 @@ function draft(d,a,actor){
  check(JSON.stringify(a.body??null).length<300000,'草稿内容过长，请精简后再保存')
  if(a.scope==='personal'&&!JSON.parse(r?.body||'null')){
    // What was just saved may be a draft carried over from a former team. Its original has served its purpose.
-   const {team:only,leftBehind}=onlyTeam(d,actor)
-   if(only===a.unit)for(const old of sql("SELECT unit FROM drafts WHERE period=? AND scope='personal' AND body<>'null'").all(d.period)){
-     if(old.unit.startsWith(uid(actor)+':')&&leftBehind(old.unit.slice(uid(actor).length+1)))sql("UPDATE drafts SET rev=rev+1,body='null' WHERE period=? AND scope='personal' AND unit=?").run(d.period,old.unit)
+   // Any other text left under a former team is still the only copy.
+   const {team:only,leftBehind}=onlyTeam(d,actor), saved=rowKeys(a.body)
+   if(only===a.unit)for(const old of sql("SELECT unit,body FROM drafts WHERE period=? AND scope='personal' AND body<>'null'").all(d.period)){
+     if(old.unit.startsWith(uid(actor)+':')&&leftBehind(old.unit.slice(uid(actor).length+1))&&rowKeys(JSON.parse(old.body)).some(k=>saved.includes(k)))sql("UPDATE drafts SET rev=rev+1,body='null' WHERE period=? AND scope='personal' AND unit=?").run(d.period,old.unit)
    }
  }
  sql('INSERT OR REPLACE INTO drafts VALUES(?,?,?,?,?,?)').run(d.period,a.scope,unit,a.rev+1,actor,JSON.stringify(a.body))
@@ -212,7 +214,7 @@ function joinObjectives(d,event,arriving,touched){
        check(!touched.has(row.id)&&!touched.has(first.id),'不同目标名称重复，请重命名后发布：'+row.group)
        continue
      }
-     renamed.set(row.objectiveId,first.objectiveId)
+     renamed.set(JSON.stringify([row.objectiveId,row.home]),first.objectiveId)
      patches.set(row.id,{objectiveId:first.objectiveId,
        // A personal KR that followed its old objective keeps what it was aligned with.
        ...(row.personal&&row.inherited&&!same(row.objectiveTarget,first.objectiveTarget)?{overrideTarget:row.objectiveTarget??{kind:'none'}}:{})})
@@ -229,10 +231,14 @@ function joinObjectives(d,event,arriving,touched){
      else target.changes.push({id,...patch})
    }
    for(const [id,patch] of patches)apply(id,patch)
-   const left=new Set(open().map(g=>g.objectiveId))
-   const moved=link=>link?.kind==='o'&&!left.has(link.id)&&renamed.has(link.id)?{kind:'o',id:renamed.get(link.id)}:null
+   // One objective can end up in several teams. Each personal goal follows the part its own team received.
+   const left=new Set(open().map(g=>JSON.stringify([g.objectiveId,g.home])))
+   const moved=(link,home)=>{
+     const key=JSON.stringify([link?.id,home])
+     return link?.kind==='o'&&!left.has(key)&&renamed.has(key)?{kind:'o',id:renamed.get(key)}:null
+   }
    for(const g of project(d,month).personalRows){
-     const goal=moved(g.objectiveTarget),own=moved(g.overrideTarget)
+     const goal=moved(g.objectiveTarget,g.home),own=moved(g.overrideTarget,g.home)
      if(own)apply(g.id,{overrideTarget:own})
      if(goal&&!target.objectiveLinks?.some(l=>l.objectiveId===g.objectiveId&&same(l.target,goal)))(target.objectiveLinks??=[]).push({objectiveId:g.objectiveId,target:goal})
    }
@@ -259,11 +265,8 @@ function change(d,actor,m,a){
     const invalid=[t.lead,...(t.members||[])].filter(n=>!n||n!==old?.lead&&!old?.members?.includes(n)&&!(uid(n)&&enabled(n)))
     check(!invalid.length,t.name+'：'+(invalid[0]||'所选人员')+' 不是在职人员，新增人员请先在管理后台建档')
   }
-  for(const t of a.teams)if(t.mergedInto&&!byId(teams,t.id)?.mergedInto){
-    const target=byId(a.teams,t.mergedInto)
-    if(target)target.members=clean([...(target.members||[]),t.lead,...(t.members||[])]).filter(n=>n!==target.lead&&enabled(n))
-    t.membersMoved=true
-  }
+  // The roster itself is not stored: people added to either team before the merge would be missing from it.
+  for(const t of a.teams)if(t.mergedInto&&!byId(teams,t.id)?.mergedInto)t.membersMoved=true
   for(const team of a.teams){
     if(directEngineering(d.period))check(!isSoftware(team.name)&&(team.id==='eng'?!team.parent:team.parent==='eng'),'所有团队须直属 Engineering，Software 已取消')
     const seen=new Set([team.id])
