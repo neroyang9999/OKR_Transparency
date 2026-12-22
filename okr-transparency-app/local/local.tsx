@@ -34,7 +34,7 @@ function follow(ctx,href){
   const target=ctx.teams.find(t=>t.id===q.get('team')||t.name===q.get('team'))
   const id=q.get('detail')||q.get('edit')||(u.pathname.startsWith('/okr/')?decodeURIComponent(u.pathname.slice(5)):null)
   if(id&&ctx.db.archive?.official){ctx.go('search',{record:id});return}
-  if(id&&ctx.rows.some(g=>g.id===id)){ctx.open(q.has('edit')?'quick':'detail',id);return}
+  if(id&&ctx.all.some(g=>g.id===id)){ctx.open(q.has('edit')?'quick':'detail',id);return}
   if(page==='stats')ctx.setStatsTeam(q.get('team')==='waiting'?'waiting':target?.id||'')
   if(page==='search')ctx.setSearch({q:q.get('q')||'',team:ctx.route.page==='stats'?ctx.statsTeam:target?.id||''})
   if(page)ctx.go(page,page==='team'&&target&&target.id!==ctx.team?.id?{team:target.id}:{monthly:page==='master'&&q.get('tab')==='monthly'})

@@ -1,4 +1,4 @@
-import {deriveDefaultPeriodId} from "../src/lib/period-stages"
+import {landingPeriodId} from "../src/lib/period-stages"
 
 // Older team snapshots and engineering archives have separate write policies.
 // Only a workspace quarter can become the default for the integrated routes.
@@ -15,7 +15,7 @@ export function buildCalendar(legacy, archives, workspace) {
     items.set(p.id,{...p,source:"workspace",shortLabel:p.id.toUpperCase().replace("-"," ")})
   }
   const periods=[...items.values()].sort((a,b)=>b.id.localeCompare(a.id))
-  return {periods,defaultId:deriveDefaultPeriodId(workspace)}
+  return {periods,defaultId:landingPeriodId(workspace)}
 }
 export function periodCaption(p,en=false,board=false) {
   if(p.source==="engineering"||(p.source==="team"&&board)){
@@ -26,6 +26,8 @@ export function periodCaption(p,en=false,board=false) {
   const labels=en?{setting:"Planning",active:"In progress",closing:"Closing",locked:"Locked",planned:"Planned"}:
     {setting:"制定中",active:"进行中",closing:"收尾中",locked:"已锁定",planned:"计划中"}
   if(p.source==="team"){
+    // Quarters with an Engineering archive stay read-only whatever the old setting says. See actionQuarterStage.
+    if(p.hasBoard&&p.id!=="2026-q4")return en?"Archived":"已归档"
     if(p.teamStatus==="active")return en?"Legacy team updates open":"原团队填报开放"
     return (en?"Team · ":"团队 · ")+labels[p.teamStatus]
   }

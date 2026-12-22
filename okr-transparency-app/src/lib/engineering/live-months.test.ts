@@ -3,14 +3,19 @@ import { GET, PUT } from "../../app/api/engineering/month/route";
 import type { Q4Plan } from "../../app/engineering/model";
 import type { AdminConfig, AdminUser } from "../admin/config";
 import type { UserAccess } from "../admin/permissions";
-import { FirestorePreconditionError, readFirestoreDocumentWithMetadata, writeFirestoreDocument } from "../storage/firestore";
-import { liveOwner } from "./live-months";
+import { commitFirestoreDocuments, FirestorePreconditionError, readFirestoreDocumentWithMetadata } from "../storage/firestore";
+import type { DecemberGrants } from "./december-grants";
+import { decemberAccess, decemberDue, liveOwner } from "./live-months";
 
 const translate = vi.hoisted(() => vi.fn<(text: string, target: "zh" | "en") => Promise<string>>());
 vi.mock("../okr/translation", () => ({ createGoogleCloudTranslator: () => ({ translate, warnings: [] }) }));
 vi.mock("../storage/firestore", async original => ({
   ...await original<typeof import("../storage/firestore")>(),
-  readFirestoreDocumentWithMetadata: vi.fn(), writeFirestoreDocument: vi.fn()
+  readFirestoreDocumentWithMetadata: vi.fn(), commitFirestoreDocuments: vi.fn()
+}));
+const roster = vi.hoisted(() => ({ grants: null as DecemberGrants | null }));
+vi.mock("./december-grants", async original => ({
+  ...await original<typeof import("./december-grants")>(), decemberGrants: () => roster.grants
 }));
 vi.mock("./preview", () => ({
   engineeringLive: () => true, previewEnabled: () => false, previewDir: "preview", q4Plan: () => data
@@ -20,7 +25,7 @@ vi.mock("next/headers", () => ({ cookies: () => { throw new Error("No preview co
 
 const entry = { score: 71.5, note: "进展说明", flag: false };
 const localized = { ...entry, noteLocalized: {
-  zh: entry.note, en: "Progress update", zhOrigin: "manual", enOrigin: "machine", detectedLanguage: "zh"
+  zh: entry.note, en: "Progress update", zhOrigin: "manual" as const, enOrigin: "machine" as const, detectedLanguage: "zh" as const
 } };
 const past = { score: 0, note: "上月", flag: true };
 const row = { title: "", short: "", goal: "", original: "", owner: "Sample One" };
@@ -31,12 +36,14 @@ const data: Q4Plan = {
   changes: { c: { kind: "移交", note: "" } },
   entries: { "a@10": past, "a@11": past }, references: {}, reports: {}, actuals: {}
 };
-const account: AdminUser = { email: "owner@example.com", displayName: "示例甲", role: "super_admin",
+const account: AdminUser = { email: "owner@example.com", displayName: "示例甲", role: "user",
   enabled: true, teams: [], ownerAliases: [" sample ONE "] };
 const access: UserAccess = { ...account, source: "iap" };
 const session = { access: null as UserAccess | null, adminConfig: {} as AdminConfig };
 const read = vi.mocked(readFirestoreDocumentWithMetadata);
-const write = vi.mocked(writeFirestoreDocument);
+const write = vi.mocked(commitFirestoreDocuments);
+const saved = (entries: Q4Plan["entries"], currentDocument: object) =>
+  [{ path: "engineeringMonths/2026-q4", value: { entries }, currentDocument }];
 const url = "https://example.com/api/engineering/month";
 const get = (period = "2026-q4") => GET(new Request(url + "?period=" + period));
 const put = (fields = {}) => PUT(new Request(url, {
@@ -47,7 +54,8 @@ const put = (fields = {}) => PUT(new Request(url, {
 describe("live Engineering monthly reports", () => {
   beforeEach(() => {
     read.mockReset().mockResolvedValue(null);
-    write.mockReset();
+    write.mockReset().mockResolvedValue([]);
+    roster.grants = null;
     translate.mockReset().mockResolvedValue(localized.noteLocalized.en);
     session.access = access;
     session.adminConfig = { periods: [{ id: "2026-q4", status: "active" }], users: [account] } as AdminConfig;
@@ -84,7 +92,7 @@ describe("live Engineering monthly reports", () => {
     expect(write).not.toHaveBeenCalled();
   });
 
-  it("requires a unique configured full name or alias in both directions, even for admins", async () => {
+  it("requires a unique configured full name or alias in both directions", async () => {
     const other = { ...account, email: "other@example.com" };
     for (const users of [
       [{ ...account, enabled: false }], [{ ...account, ownerAliases: ["Sample"] }],
@@ -119,7 +127,7 @@ describe("live Engineering monthly reports", () => {
     expect(translate).toHaveBeenCalledExactlyOnceWith(entry.note, "en");
     expect(await response.json()).toEqual({ entries: { ...data.entries, "a@12": localized } });
     expect(read).toHaveBeenCalledWith("engineeringMonths/2026-q4");
-    expect(write).toHaveBeenCalledExactlyOnceWith("engineeringMonths/2026-q4", { entries: { "a@12": localized } }, { exists: false });
+    expect(write).toHaveBeenCalledExactlyOnceWith(saved({ "a@12": localized }, { exists: false }));
   });
 
   it("reuses the stored translation for a score or discussion change, even with a forged previous translation", async () => {
@@ -147,8 +155,7 @@ describe("live Engineering monthly reports", () => {
     const changed = { ...entry, note: "已验证" };
     const response = await put({ previous: localized, entry: changed });
     expect((await response.json()).entries["a@12"]).toEqual(changed);
-    expect(write).toHaveBeenCalledExactlyOnceWith("engineeringMonths/2026-q4",
-      { entries: { "a@12": changed } }, { updateTime: "v1" });
+    expect(write).toHaveBeenCalledExactlyOnceWith(saved({ "a@12": changed }, { updateTime: "v1" }));
     read.mockResolvedValue({ value: { entries: { "a@12": changed } }, updateTime: "v2" });
     expect((await (await get()).json()).entries["a@12"]).toEqual(changed);
     expect(translate).toHaveBeenCalledTimes(1);
@@ -166,12 +173,118 @@ describe("live Engineering monthly reports", () => {
     expect(translate).not.toHaveBeenCalled();
     expect(write).not.toHaveBeenCalled();
     expect((await put({ previous: past })).status).toBe(200);
-    expect(write).toHaveBeenCalledExactlyOnceWith("engineeringMonths/2026-q4",
-      { entries: { "a@12": localized, "b@12": past } }, { updateTime: "v1" });
-    write.mockRejectedValueOnce(new FirestorePreconditionError());
-    expect((await put({ previous: past })).status).toBe(409);
+    expect(write).toHaveBeenCalledExactlyOnceWith(saved({ "a@12": localized, "b@12": past }, { updateTime: "v1" }));
     read.mockResolvedValue({ value, updateTime: "" });
     expect((await put({ previous: past })).status).toBe(500);
-    expect(write).toHaveBeenCalledTimes(2);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves over a colleague's change to another KR without translating again", async () => {
+    read.mockResolvedValueOnce({ value: { entries: { "a@12": past } }, updateTime: "v1" })
+      .mockResolvedValueOnce({ value: { entries: { "a@12": past, "b@12": entry } }, updateTime: "v2" });
+    write.mockRejectedValueOnce(new FirestorePreconditionError());
+    const response = await put({ previous: past });
+    expect(response.status).toBe(200);
+    expect((await response.json()).entries).toMatchObject({ "a@12": localized, "b@12": entry });
+    expect(write.mock.calls.map(([updates]) => updates)).toEqual([
+      saved({ "a@12": localized }, { updateTime: "v1" }),
+      saved({ "a@12": localized, "b@12": entry }, { updateTime: "v2" })
+    ]);
+    expect(translate).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a conflict only when the same KR changed, and gives up after three retries", async () => {
+    read.mockResolvedValueOnce(null).mockResolvedValueOnce({ value: { entries: { "a@12": past } }, updateTime: "v2" });
+    write.mockRejectedValue(new FirestorePreconditionError());
+    expect((await put()).status).toBe(409);
+    expect(write).toHaveBeenCalledTimes(1);
+    write.mockClear();
+    translate.mockClear();
+    expect((await put()).status).toBe(503);
+    expect(write).toHaveBeenCalledTimes(4);
+    expect(translate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("December entries filed by an administrator", () => {
+  const admin: AdminUser = { ...account, email: "admin@example.com", displayName: "Sample Admin", role: "super_admin", ownerAliases: [] };
+  const adminAccess: UserAccess = { ...admin, source: "iap" };
+  const roster12: DecemberGrants = { period: "2026-q4", month: 12, grants: [{ account: "someone-else", ids: ["a"] }] };
+
+  beforeEach(() => {
+    read.mockReset().mockResolvedValue(null);
+    write.mockReset().mockResolvedValue([]);
+    translate.mockReset().mockResolvedValue(localized.noteLocalized.en);
+    roster.grants = roster12;
+    session.access = adminAccess;
+    session.adminConfig = { periods: [{ id: "2026-q4", status: "active" }], users: [account, admin] } as AdminConfig;
+  });
+
+  it("files any KR for its owner without a grant and records who filed it", async () => {
+    for (const id of ["a", "b"]) {
+      const response = await put({ id, entry: { ...entry, by: "Forged" } });
+      expect(response.status).toBe(200);
+      expect((await response.json()).entries[id + "@12"]).toEqual({ ...localized, by: "Sample Admin" });
+    }
+    session.adminConfig.periods = [];
+    expect((await put({ id: "b" })).status).toBe(200);
+    expect((await put({ id: "c" })).status).toBe(422);
+    expect((await put({ id: "missing" })).status).toBe(404);
+  });
+
+  it("lets the owner correct a filed entry and then drops the filer's name", async () => {
+    const filed = { ...localized, by: "Sample Admin" };
+    read.mockResolvedValue({ value: { entries: { "a@12": filed } }, updateTime: "v1" });
+    session.access = access;
+    roster.grants = null;
+    const response = await put({ previous: filed, entry: { ...filed, score: 80 } });
+    expect((await response.json()).entries["a@12"]).toEqual({ ...localized, score: 80 });
+  });
+
+  it("does not mark an administrator's own KR", async () => {
+    session.adminConfig.users = [{ ...admin, ownerAliases: ["SampleTwo"] }];
+    expect((await (await put({ id: "b" })).json()).entries["b@12"]).toEqual(localized);
+    expect(decemberAccess(adminAccess, session.adminConfig, data)).toEqual({ person: "SampleTwo", all: true });
+  });
+
+  it("refuses everyone once the quarter is locked", async () => {
+    session.adminConfig.periods[0].status = "closing";
+    expect((await put()).status).toBe(200);
+    write.mockClear();
+    for (const status of ["locked", "setting", "planned"] as const) {
+      session.adminConfig.periods[0].status = status;
+      expect((await put()).status).toBe(403);
+      expect(await decemberDue(adminAccess, session.adminConfig, data)).toBeNull();
+    }
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("needs a verified identity and an enabled administrator account", async () => {
+    const none = { person: "", all: false };
+    for (const source of ["google", "admin-token"] as const) {
+      expect(decemberAccess({ ...adminAccess, source }, session.adminConfig, data)).toEqual(none);
+    }
+    for (const users of [[], [{ ...admin, enabled: false }], [{ ...admin, role: "team_leader" as const }], [admin, admin]]) {
+      session.adminConfig.users = users;
+      expect((await put()).status).toBe(403);
+    }
+    session.adminConfig.users = [account, admin];
+    session.access = access;
+    expect((await put({ id: "a" })).status).toBe(403);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("lists what is left, separating an administrator's own KRs from everyone else's", async () => {
+    const { adminConfig } = session;
+    const ids = (due: Awaited<ReturnType<typeof decemberDue>>) => due && { mine: due.mine.map(kr => kr.id), others: due.others, failed: due.failed };
+    expect(ids(await decemberDue(adminAccess, adminConfig, data))).toEqual({ mine: [], others: 2, failed: false });
+    expect(await decemberDue(access, adminConfig, data)).toBeNull();
+    roster.grants = null;
+    expect(ids(await decemberDue(access, adminConfig, data))).toEqual({ mine: ["a"], others: 0, failed: false });
+    read.mockResolvedValue({ value: { entries: { "a@12": entry } }, updateTime: "v1" });
+    expect(ids(await decemberDue(access, adminConfig, data))).toEqual({ mine: [], others: 0, failed: false });
+    expect(ids(await decemberDue(adminAccess, adminConfig, data))).toEqual({ mine: [], others: 1, failed: false });
+    read.mockRejectedValue(new Error("Unavailable"));
+    expect(ids(await decemberDue(access, adminConfig, data))).toEqual({ mine: [], others: 0, failed: true });
   });
 });

@@ -8,6 +8,7 @@ import { adminUserLabel, type AdminPersonNames } from "@/lib/admin/user-filter";
 import { rosterColors, type RosterTeam } from "@/lib/organization-versions";
 import { teamColor, teamMark } from "@/lib/team-colors";
 import { actionQuarterCaption, actionQuarterStage } from "@/app/my/quarter";
+import { currentMonth } from "@lab/model.mjs";
 import { directEngineering } from "@lab/team-structure.mjs";
 import type { Calendar } from "./quarter-calendar";
 import { TeamHandoff } from "./team-handoff";
@@ -33,10 +34,15 @@ export function QuarterOrganization({ config, calendar, names, accounts, refresh
       calendar.periods.find(p => actionQuarterStage(p) === "active")?.id || calendar.periods[0].id;
   });
   const [tab, setTab] = useState(0);
+  // A change in a running quarter applies from now on. Earlier months are already reported.
+  const startMonth = (id: string) => {
+    const row = calendar.periods.find(p => p.id === id);
+    return row?.source === "workspace" && row.status !== "setting" ? currentMonth(id) : 1;
+  };
   const monthly = calendar.periods.find(p=>p.id===period)?.source === "workspace";
   const [month, setMonth] = useState(() => {
     const n = Number(new URLSearchParams(location.search).get("month"));
-    return monthly && [1,2,3].includes(n) ? n : 1;
+    return !monthly ? 1 : [1,2,3].includes(n) ? n : startMonth(period);
   });
   const offset = (Number(period.at(-1))-1)*3;
   const [directory, setDirectory] = useState<Directory>();
@@ -52,8 +58,7 @@ export function QuarterOrganization({ config, calendar, names, accounts, refresh
     const url = new URL(location.href);
     url.searchParams.set("tab","organization");
     url.searchParams.set("period",id);
-    if (n===1) url.searchParams.delete("month");
-    else url.searchParams.set("month",String(n));
+    url.searchParams.set("month",String(n));
     window.history.replaceState(window.history.state,"",url);
     choose(id); setMonth(n); setSuccess(""); setQuery(""); setError("");
   }
@@ -100,7 +105,7 @@ export function QuarterOrganization({ config, calendar, names, accounts, refresh
       <div className="flex flex-wrap items-center gap-3">
         <strong className="text-lg">Engineering</strong>
         <select aria-label="生效季度" className={field + " !w-auto font-medium"} value={period} disabled={busy}
-          onChange={e => selectTime(e.target.value,1)}>
+          onChange={e => selectTime(e.target.value,startMonth(e.target.value))}>
           {calendar.periods.map(p => <option value={p.id} key={p.id}>{p.shortLabel} · {actionQuarterCaption(p, false)}</option>)}
         </select>
         {monthly && <select aria-label="查看月份" className={field+" !w-auto"} value={month} disabled={busy}

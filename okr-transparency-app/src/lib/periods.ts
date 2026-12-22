@@ -50,6 +50,10 @@ export function nextQuarterPeriod(existing: { id: string }[], today = new Date()
   const index = quarterIndexes.length > 0
     ? Math.max(...quarterIndexes) + 1
     : today.getFullYear() * 4 + Math.floor(today.getMonth() / 3);
+  return quarterPeriod(index);
+}
+
+function quarterPeriod(index: number): Period {
   const year = Math.floor(index / 4);
   const quarter = (index % 4) + 1;
   const startMonth = (quarter - 1) * 3 + 1;
@@ -60,4 +64,10 @@ export function nextQuarterPeriod(existing: { id: string }[], today = new Date()
     labelEn: `${monthNamesEn[startMonth - 1]} - ${monthNamesEn[endMonth - 1]} ${year}`,
     shortLabel: `${year} Q${quarter}`
   };
+}
+
+/** The period with this `YYYY-qN` id, labelled like the ones created by hand. */
+export function periodFromQuarterId(id: string): Period {
+  const [year, quarter] = id.split("-q").map(Number);
+  return quarterPeriod(year * 4 + quarter - 1);
 }

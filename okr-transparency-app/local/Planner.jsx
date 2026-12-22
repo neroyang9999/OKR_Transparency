@@ -1,9 +1,9 @@
 import PersonalAlignment from './PersonalAlignment'
 import {resolveAlignment,teamTargets,validTarget} from './alignment.mjs'
-import {current as workspace,saveDraft,publishDraft,draftKey} from './client'
+import {current as workspace,saveDraft,discardDraft,publishDraft,settleDraft,draftConflict,draftReplaced,useDraftStatus,draftKey} from './client'
 import React,{useState} from 'react'
 import {ArrowLeft,Check,ChevronDown,Link2,Plus,Upload,X} from 'lucide-react'
-import {byId,clean,leads,needsTeam,normalize,planKey,scopeTeam,teamMembers} from './model.mjs'
+import {byId,clean,leads,needsTeam,normalize,retargets,rewords,scopeTeam,teamMembers} from './model.mjs'
 import PlannerImport from './PlannerImport'
 import styles from './Planner.module.css'
 
@@ -26,6 +26,15 @@ function emptyRow(team,owner=''){
 }
 const blank=r=>!r.id&&!r.title.trim()&&!r.criterion.trim()&&!r.supports.length
 const stamp=g=>JSON.stringify([g.title,g.criterion,g.team,g.mode,g.owner,g.cadence,g.group,g.boardGroup,g.master,g.awaiting,g.sharedFrom,g.candidate,g.supports])
+
+// Runs once the page has rendered with the newly loaded plan.
+function AfterReload({run}){
+  React.useEffect(()=>{
+    const timer=setTimeout(run,0)
+    return ()=>clearTimeout(timer)
+  },[run])
+  return null
+}
 
 export default function Planner({ctx}){
   const {planning,actor,periodLabel,teams,rows,personalRows,memberUnits,notify,leavePlanner,month,db,manager}=ctx
@@ -58,8 +67,10 @@ export default function Planner({ctx}){
   })
   const [groups,setGroups]=useState(()=>saved?.groups||publishedGroups())
   const [dirty,setDirty]=useState(!!saved)
-  const [failed,setFailed]=useState(false)
-  const [saving,setSaving]=useState(0)
+  const status=useDraftStatus(key)
+  const unsaved=['offline','signin','server','busy','conflict','failed'].includes(status)
+  const [publishing,setPublishing]=useState(false)
+  const [again,setAgain]=useState(null)
   const [collapsed,setCollapsed]=useState([])
   const [importing,showImport]=useState(false)
   const [confirming,confirm]=useState(false)
@@ -71,15 +82,30 @@ export default function Planner({ctx}){
   const count=groups.reduce((n,g)=>n+g.rows.filter(r=>r.title.trim()).length,0)
   const numO=groups.filter(o=>o.title.trim()||o.rows.some(r=>r.title.trim())).length
 
+  // A plan takes effect from now on, or from the later month it was prepared for, whatever month was on screen.
+  const starts=Math.max(saved?.month||1,ctx.thisMonth)
   React.useLayoutEffect(()=>{
-    if(saved?.month && saved.month!==month){
-      ctx.setMonth(saved.month)
-      notify('已回到 '+ctx.monthLabel(saved.month)+'，草稿按原生效月恢复')
-    }
+    if(month===starts)return
+    ctx.setMonth(starts)
+    notify(lang('计划从 '+ctx.monthLabel(starts)+'起生效，已切换到该月','This plan applies from '+ctx.monthLabel(starts)))
   },[])
+  React.useEffect(()=>{ctx.reload()},[])
+  // Someone else saved or published this shared draft. Everything typed here was saved before, so continue from theirs.
+  const [opened]=useState(()=>draftReplaced(key))
+  const superseded=draftReplaced(key)!==opened&&!publishing
+  function restart(){
+    const {author}=workspace().drafts[key]||{}
+    ctx.setPlanning({...planning,reset:(planning.reset||0)+1})
+    if(dirty)notify(author&&author!==actor?lang(author+' 刚更新了这份草稿，已显示最新内容',author+' just changed this draft. Showing the latest version.'):lang('这份草稿刚在别处更新，已显示最新内容','This draft was just changed elsewhere. Showing the latest version.'))
+  }
+  function persist(next,baseline=base){
+    if(draftReplaced(key)!==opened)return restart()
+    setGroups(next);setDirty(true);setWarning('');confirm(false)
+    saveDraft(scopeKey,unit,month,{month,groups:next,base:baseline})
+  }
   // Another window may have assigned additional KRs since the last edit.
   React.useEffect(()=>{
-    if(saved?.month && saved.month!==month)return
+    if(month!==starts||superseded)return
     const added=source.filter(g=>!byId(base,g.id)&&!groups.some(o=>byId(o.rows,g.id))).map(g=>published(g,master))
     if(!added.length)return
     const next=groups.map(o=>({...o,rows:[...o.rows]}))
@@ -93,11 +119,6 @@ export default function Planner({ctx}){
     queueMicrotask(()=>{if(mounted){setBase(combined);if(dirty)persist(next,combined);else setGroups(next)}})
     return ()=>{mounted=false}
   },[db.rev,month])
-  function persist(next,baseline=base){
-    setGroups(next);setDirty(true);setWarning('');confirm(false)
-    setSaving(n=>n+1)
-    saveDraft(scopeKey,unit,month,{month,groups:next,base:baseline}).finally(()=>setSaving(n=>n-1)).then(()=>setFailed(false)).catch(e=>{setFailed(true);notify(e.message,true)})
-  }
   function modify(index,patch){
     persist(groups.map((o,i)=>i===index?{...o,...patch}:o))
   }
@@ -166,11 +187,11 @@ export default function Planner({ctx}){
   }
   async function removeDraft(){
     if(!window.confirm('放弃本次未发布的修改，恢复当前已发布的内容？'))return
-    try{await saveDraft(scopeKey,unit,month,null)}catch(e){notify(e.message,true);return}
-    ctx.setPlanning({...planning,reset:Date.now()})
+    try{await discardDraft(scopeKey,unit,month)}catch(e){notify(e.message,true);return}
+    ctx.setPlanning({...planning,reset:(planning.reset||0)+1})
   }
   function back(){
-    if(failed&&!window.confirm('浏览器暂存失败，离开会丢失未发布的修改，确认离开？'))return
+    if(unsaved&&!window.confirm(lang('草稿还没保存到服务器。关闭浏览器前内容仍在本页，确认返回？','This draft is not saved yet. It stays in this tab until you close it. Go back?')))return
     leavePlanner()
   }
   const targetList=master?[]:personal?rows.filter(g=>scopeTeam(g)===unit):rows
@@ -180,6 +201,7 @@ export default function Planner({ctx}){
   let created=0,edited=0,changedStandards=0,staged=0
   const check=(o,r,reason)=>issues.push({group:o.key,row:r?.key,reason})
   const seen=[],seenObjectives=new Set()
+  const reported=new Set(db.reports.map(r=>r.id))
   for(const o of groups){
     const group=o.title.trim()||(!master&&!personal?'团队其他成果':'')
     if(seenObjectives.has(normalize(group)))check(o,null,'同一计划中目标名称重复。请区分名称或合并后再发布。')
@@ -236,7 +258,10 @@ export default function Planner({ctx}){
         if(!master)patch.supports=r.supports
         if(!personal&&owner!==before.owner)Object.assign(patch,{mode:owner?'person':'lead',owner})
         if(personal)Object.assign(patch,{...alignment,home:unit,team:unit,personal:true,master:false,mode:'person',owner:actor})
-        if(!same(before.title,title)||!same(before.criterion,criterion))changedStandards++
+        if(reported.has(r.id)&&rewords(before,{title,criterion})){
+          patch.restated=r.restated??retargets(before,{title,criterion})
+          if(patch.restated)changedStandards++
+        }
         changes.push(patch);edited++
       }else{
         changes.push({...alignment,id:'K'+r.key,group,title,criterion,weight:r.weight==null||r.weight===''?null:Number(r.weight),master,personal,home:unit,team:master?r.team||'eng':unit,
@@ -250,19 +275,35 @@ export default function Planner({ctx}){
     focus(first.group)
     requestAnimationFrame(()=>document.getElementById(first.row||first.group)?.scrollIntoView({block:'center'}))
   }
-  async function publish(){
+  async function publish(attempt=0){
+    if(draftReplaced(key)!==opened)return restart()
     if(issues.length)return locate(issues[0])
-    if(!changes.length){notify('没有需要发布的变更');return}
-    if(!confirming){confirm(true);window.scrollTo(0,0);return}
-    if(failed){notify('有未同步的草稿，请复制改动并重新打开',true);return}
+    if(!changes.length){notify(lang('没有需要发布的变更','Nothing to publish'));return}
+    if(!confirming&&!attempt){confirm(true);window.scrollTo(0,0);return}
+    setPublishing(true)
     let draft
-    try{draft=await publishDraft(scopeKey,unit,month)}catch(e){notify(e.message,true);return}
+    try{draft=await publishDraft(scopeKey,unit,month)}catch(e){notify(e.message,true);setPublishing(false);return}
     const ok=await ctx.change({draft,action:personal?'personal':'plan',unit,changes,label:scope+' 发布 '+periodLabel+' 计划 · 新增 '+created+' 条，修改 '+edited+' 条'+(staged?'，共用或承接 '+staged+' 条':'')})
+    setPublishing(false)
+    if(ok.stale)return attempt<3?setAgain({from:db.rev,attempt:attempt+1}):notify(lang('计划更新频繁，请稍后再发布。草稿已保留。','The plan keeps changing. Your draft is kept, publish it again shortly.'),true)
     if(ok){
 
       leavePlanner()
       if(!personal)ctx.go(master?'master':'team',master?{org:''}:{team:unit})
     }
+  }
+  // Someone else published first. With their version loaded, publish again unless it touches the same KRs.
+  function resume(){
+    setAgain(null)
+    if(draftReplaced(key)!==opened)return restart()
+    if(issues.length)notify(lang('其他人刚更新了计划，请核对标出的内容后再发布','Someone else just updated the plan. Check the marked rows, then publish.'),true)
+    publish(again.attempt)
+  }
+  const conflict=status==='conflict'&&draftConflict(key)
+  function settle(keepMine){
+    if(keepMine)saveDraft(scopeKey,unit,month,{month,groups,base})
+    settleDraft(key,keepMine)
+    if(!keepMine)ctx.setPlanning({...planning,reset:(planning.reset||0)+1})
   }
 
   const enrolled=personal?memberUnits:[]
@@ -272,18 +313,21 @@ export default function Planner({ctx}){
   const stagedIds=groups.flatMap(o=>o.rows.filter(r=>r.stage).map(r=>r.id))
   const allFolded=groups.every(o=>collapsed.includes(o.key))
   return <section data-planner className={styles.editor}>
+    {superseded?<AfterReload run={restart}/>:again&&db.rev!==again.from&&<AfterReload run={resume}/>}
     <header className={styles.toolbar}>
       <div className="flex flex-wrap items-center gap-3"><button className={btn} onClick={back}><ArrowLeft size={15}/>{lang('返回','Back')}</button>
         <h1 className="text-xl font-semibold text-slate-950">{title}</h1>
         <span className="text-sm text-slate-500">{ctx.periodLabel} · {numO} {lang('个目标','objectives')} · {count} KR · {lang('生效月份','Effective')} {ctx.monthLabel(month)}</span>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <span role="status" className={failed?"text-sm text-red-700":"text-sm text-slate-500"}>{failed?lang('草稿未同步','Draft conflict'):saving?lang('正在保存','Saving…'):dirty?lang('草稿已自动保存','Draft saved'):lang('季度制定','Planning')}</span>
+        <span role="status" className={unsaved?"text-sm text-red-700":"text-sm text-slate-500"}>{publishing||again?lang('正在发布','Publishing…'):{pending:lang('正在保存','Saving…'),saving:lang('正在保存','Saving…'),
+          conflict:lang('草稿有冲突','Draft conflict'),signin:lang('登录已过期，内容还在本页','Signed out, text kept on this page'),failed:lang('草稿未保存','Draft not saved')}[status]||
+          (unsaved?lang('网络中断，内容还在本页，恢复后自动保存','Offline. Saves when the connection is back'):dirty?lang('草稿已自动保存','Draft saved'):lang('季度制定','Planning'))}</span>
         {!importing&&canAdd&&<>
           {dirty&&issues.length>0&&<button className="text-sm font-medium text-amber-800 hover:underline" onClick={()=>locate(issues[0])}>{lang('待核对','Review')} {issues.length}</button>}
           <button className={btn} onClick={()=>{showImport(true);confirm(false);window.scrollTo(0,0)}}><Upload size={15}/>{lang('批量导入','Import')}</button>
           <button className={btn} onClick={addGroup}><Plus size={16}/>{lang('添加目标','Add objective')}</button>
-          <button className={primary} disabled={!dirty||confirming} onClick={publish}>{lang('发布计划','Publish plan')}</button>
+          <button className={primary} disabled={!dirty||confirming||publishing} onClick={()=>publish()}>{lang('发布计划','Publish plan')}</button>
         </>}
       </div>
     </header>
@@ -297,6 +341,13 @@ export default function Planner({ctx}){
         {groups.length>1&&<button onClick={()=>setCollapsed(allFolded?[]:groups.map(o=>o.key))}>{allFolded?lang('全部展开','Expand all'):lang('全部折叠','Collapse all')}</button>}
       </div>}
     </div>
+    {conflict&&<div role="alert" className={styles.review}>
+      <div><h2>{conflict.author&&conflict.author!==actor?lang(conflict.author+' 更新了这份草稿',conflict.author+' changed this draft'):lang('这份草稿在另一个窗口里改过','This draft was changed in another window')}</h2>
+        <p>{lang('两边内容不同，请选择保留哪一份。另一份将被替换。','The two versions differ. Choose the one to keep. The other will be replaced.')}</p></div>
+      <div className="flex flex-wrap gap-2"><button className={btn} onClick={()=>settle(false)}>{lang('改用最新草稿','Use their version')}</button>
+        <button className={primary} onClick={()=>settle(true)}>{lang('保留本页内容','Keep this page')}</button></div>
+    </div>}
+    {status==='signin'&&<p role="alert" className="text-sm text-red-700">{lang('登录已过期。请在新标签页打开本站登录，再回到这里，草稿会自动保存。','Your sign-in expired. Sign in on a new tab of this site, then return here. The draft saves itself.')}</p>}
     {!canAdd?<p className="rounded-lg border border-border bg-white p-6">{unit?'当前没有编辑此计划的权限，请返回查看。':'请先选择目标所属团队。'}</p>:
     importing?<PlannerImport ctx={{...ctx,planPersonal:personal,planUnit:unit,planGroups:groups}} onAppend={append} onCancel={()=>showImport(false)}/>:
     <>
@@ -306,7 +357,7 @@ export default function Planner({ctx}){
           {groups.flatMap(o=>o.rows.filter(r=>r.stage).map(r=><p key={r.key}>确认{r.stage.candidate===false?'独立支持':'承接或共用'} · {r.title} · {teamName(r.team)} / {r.owner||byId(teams,r.team)?.lead}</p>))}
           {!!changedStandards&&<p>{ctx.english?changedStandards+' changed results require a review of past updates.':'有 '+changedStandards+' 条标题或验收标准变更，有旧进展的条目需重新复核。'}</p>}
           {master&&changes.some(r=>r.awaiting)&&<p>{ctx.english?'Unassigned: ':'其中 '}{changes.filter(r=>r.awaiting).length}{ctx.english?' · Team leads can take ownership later.':' 条暂未指定团队，可由 TL 从总表承接。'}</p>}</div>
-        <div className="flex flex-wrap gap-2"><button className={btn} onClick={()=>confirm(false)}>{lang('继续编辑','Continue editing')}</button><button className={primary} onClick={publish}><Check size={15}/>{lang('确认发布','Confirm publish')}</button></div>
+        <div className="flex flex-wrap gap-2"><button className={btn} onClick={()=>confirm(false)}>{lang('继续编辑','Continue editing')}</button><button className={primary} disabled={publishing||!!again} onClick={()=>publish()}><Check size={15}/>{lang('确认发布','Confirm publish')}</button></div>
       </div>}
       {warning&&<div role="alert" className="text-sm text-red-700">{warning}</div>}
       {groups.map((o,i)=>{
@@ -384,6 +435,9 @@ export default function Planner({ctx}){
                     }}><X size={16}/></button>}
                   </div>
                 </div>
+                {r.id&&reported.has(r.id)&&!locked&&byId(base,r.id)&&rewords(byId(base,r.id),r)&&<label className="mt-1 flex items-center gap-2 text-xs text-slate-600">
+                  <input type="checkbox" checked={r.restated??retargets(byId(base,r.id),r)} onChange={e=>change({restated:e.target.checked})}/>
+                  {lang('验收标准有实质变化，已填进展需要复核','The target itself changed. Submitted progress needs a review')}</label>}
                 {dirty&&issue&&!hint&&<p className="mt-1 text-xs text-amber-800">{issue.reason}</p>}
                 {!master&&!personal&&r.supports.map(id=><span className="mr-3 inline-flex items-center gap-1 text-xs text-blue-700" key={id}>{lang('支持','Supports')} · {byId(targetList,id)?.title||'目标已变更'}
                   {!locked&&<button aria-label="取消对齐" onClick={()=>change({supports:r.supports.filter(x=>x!==id)})}><X size={13}/></button>}</span>)}
@@ -413,7 +467,7 @@ export default function Planner({ctx}){
       <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-slate-500">
         <button className={btn} onClick={addGroup}><Plus size={16}/>{lang('添加目标','Add objective')}</button>
         <span>{lang('仅发布后更新正式计划 · 生效月份','Only published changes take effect · From')} {ctx.monthLabel(month)}</span>
-        {dirty&&<button className="text-slate-600 hover:underline" onClick={removeDraft}>{lang('放弃草稿','Discard draft')}</button>}
+        {dirty&&!conflict&&<button className="text-slate-600 hover:underline" onClick={removeDraft}>{lang('放弃草稿','Discard draft')}</button>}
       </div>
     </>}
   </section>

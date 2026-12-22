@@ -1,0 +1,392 @@
+import {afterEach,beforeEach,describe,expect,it,vi} from "vitest"
+import {NextRequest} from "next/server"
+import {POST as post} from "../app/api/workspace/route"
+import {GET as calendar,POST as periods} from "../app/api/periods/route"
+import {GET as roster,POST as organize} from "../app/api/admin/organization/route"
+import {project} from "../../local/model.mjs"
+import {settleEarlierPeriods} from "./period-stages"
+
+type User={email:string;displayName:string;enabled:boolean;role:string;teams:string[];ownerAliases:string[];leaderTeams:string[]}
+const person=(name:string,teams:string[]=[],role="user",leaderTeams:string[]=[]):User=>
+  ({email:name.toLowerCase()+"@example.org",displayName:name,enabled:true,role,teams,ownerAliases:[name],leaderTeams})
+const mock=vi.hoisted(()=>({
+  user:"",docs:new Map<string,{value:Record<string,unknown>,updateTime:string}>(),clock:0,reads:0,conflicts:0,
+  cfg:{} as {revision:number;periods:{id:string;status:string;shortLabel:string}[];teams:object[];users:User[]}
+}))
+vi.mock("./admin/config",()=>({
+  readAdminConfig:async()=>mock.cfg,
+  prepareAdminConfigWrite:async(update:(c:typeof mock.cfg)=>typeof mock.cfg)=>({path:"okrAdmin/config",value:update(mock.cfg),currentDocument:{}}),
+  writeAdminConfig:async(value:typeof mock.cfg)=>{mock.cfg=value},
+  appendAdminEvent:async()=>{},
+  AdminConfigConflictError:class extends Error{}
+}))
+vi.mock("./admin/permissions",()=>{
+  const access=(cfg:typeof mock.cfg,user:{email:string}|null)=>{
+    if(!user)return null
+    const known=cfg.users.find(u=>u.email===user.email)
+    if(known)return known.enabled?{email:known.email,displayName:known.displayName,role:known.role,teams:known.teams}:null
+    return user.email.endsWith("@company.example")?{email:user.email,role:"user",teams:[]}:null
+  }
+  return {
+    getCurrentSessionUser:async()=>mock.user?{email:mock.user}:null,getAccessForSessionUser:access,
+    resolveRequestAccess:async(_:unknown,cfg:typeof mock.cfg)=>access(cfg,{email:mock.user}),
+    canManageAdmin:(a:{role:string}|null)=>a?.role==="super_admin"
+  }
+})
+vi.mock("./engineering/preview",()=>({snapshotDir:()=>"/test-quarters",previewDir:"/test-quarters",previewEnabled:()=>false,engineeringLive:()=>false}))
+vi.mock("node:fs",async original=>({...await original<typeof import("node:fs")>(),readFileSync:(name:string)=>{
+  if(!String(name).endsWith("history.json"))throw Error("Unexpected fixture read")
+  return '[{"period":"2026-q4"},{"period":"2026-q3"}]'
+}}))
+vi.mock("./storage/firestore",()=>{
+  class FirestorePreconditionError extends Error{}
+  return {
+    FirestorePreconditionError,
+    readFirestoreDocument:async(key:string)=>{mock.reads++;return mock.docs.get(key)?.value},
+    queryFirestoreCollection:async()=>[],
+    readFirestoreDocumentWithMetadata:async(key:string)=>mock.docs.get(key)??null,
+    commitFirestoreDocuments:async(updates:{path:string,value:Record<string,unknown>}[])=>{
+      if(mock.conflicts-->0)throw new FirestorePreconditionError()
+      return updates.map(({path,value})=>{
+        mock.docs.set(path,{value,updateTime:String(++mock.clock)})
+        if(path==="okrAdmin/config")mock.cfg=value as typeof mock.cfg
+        return String(mock.clock)
+      })
+    }
+  }
+})
+
+const period="2027-q2"
+const as=(name:string)=>{mock.user=name.includes("@")?name:name.toLowerCase()+"@example.org"}
+const send=(data:object,url="https://review.example.org/api/workspace")=>new NextRequest(url,{method:"POST",
+  headers:{host:"review.example.org",origin:"https://review.example.org","content-type":"application/json"},body:JSON.stringify(data)})
+const call=async(name:string,data:object)=>{as(name);const r=await post(send({period,month:1,actor:name,...data}));return {status:r.status,...await r.json()}}
+const load=async(name="Admin")=>(await call(name,{type:"load"})).state
+const live=async()=>(await load()).catalog[period]
+const change=async(name:string,data:object)=>call(name,{type:"change",rev:(await live()).rev,...data})
+const start=async()=>{as("Admin");const r=await periods(send({period,rev:(await live()).rev,to:"active"}));expect(r.status).toBe(200);return r}
+const finish=async()=>{as("Admin");expect((await periods(send({period,rev:(await live()).rev,to:"closing"}))).status).toBe(200)}
+const team=(db:{startTeams:{id:string;name:string}[]},name:string)=>db.startTeams.find(t=>t.name===name)!.id
+const kr=(id:string,unit:string,more:object={})=>({id,group:"Goal "+id,title:"Deliver "+id,criterion:"10 units "+id,team:unit,home:unit,master:false,personal:false,
+  mode:"lead",owner:"",supports:[],editors:[],...more})
+const report=(id:string,db:Parameters<typeof project>[0],more:object={},month=1)=>{
+  const row=project(db,month).all.find((g:{id:string})=>g.id===id)
+  return {id,criteriaKey:row.criteriaKey,version:row.report?.version??0,actual:"Half done",pct:50,...more}
+}
+let a="",b=""
+beforeEach(async()=>{
+  for(const [key,value] of Object.entries({OKR_INTEGRATION:"",K_SERVICE:"service",IAP_EXPECTED_AUDIENCE:"audience",OKR_STORAGE:"firestore",NODE_ENV:"production"}))vi.stubEnv(key,value)
+  vi.useFakeTimers({toFake:["Date"],now:new Date("2027-04-20T04:00:00Z")})
+  mock.docs.clear();mock.conflicts=0
+  mock.cfg={revision:1,periods:[{id:"2026-q3",shortLabel:"2026 Q3",status:"active"}],
+    teams:["A","B"].map(name=>({id:"team-"+name.toLowerCase(),name,enabled:true,owner:"Lead"+name,ownerEmail:"lead"+name.toLowerCase()+"@example.org",parentTeam:"",color:"blue"})),
+    users:[person("Admin",[],"super_admin"),person("Chief"),person("LeadA",["A"],"team_leader",["A"]),person("LeadB",["B"],"team_leader",["B"]),
+      person("A1",["A"]),person("A2",["A"]),person("B1",["B"]),person("B2",["B"])]}
+  as("Admin")
+  expect((await periods(send({id:period,period:"2027-q1"}))).status).toBe(200)
+  const db=await live()
+  a=team(db,"A");b=team(db,"B")
+})
+afterEach(()=>{vi.useRealTimers();vi.unstubAllEnvs()})
+
+const publish=(name:string,...changes:object[])=>change(name,{action:"plan",changes})
+const withMaster=async()=>{expect((await publish("Admin",kr("m",a,{home:"eng",master:true}),kr("n",b,{home:"eng",master:true,mode:"person",owner:"B1"}))).status).toBe(200)}
+const teams=async()=>project(await live(),1).teams as {id:string;name:string;lead:string;members:string[];parent:string;color?:string}[]
+const reorganize=async(edit:(list:Awaited<ReturnType<typeof teams>>)=>object[],more:object={})=>change("Admin",{action:"org",changes:[],teams:edit(await teams()),label:"org",...more})
+
+describe("filing on someone's behalf",()=>{
+  it("lets the current lead and administrators file, keeps the owner, and records who filed",async()=>{
+    await withMaster();await start()
+    const db=await live()
+    expect((await call("A1",{type:"report",items:[report("n",db)]})).result.ok).toEqual([])
+    expect((await call("LeadA",{type:"report",items:[report("n",db)]})).result.ok).toEqual([])
+    expect((await call("LeadB",{type:"report",items:[report("n",db)]})).result.ok).toEqual(["n"])
+    expect((await call("Admin",{type:"report",items:[report("n",await live(),{pct:60})]})).result.ok).toEqual(["n"])
+    expect((await live()).reports.map((r:{by:string;owner:string;pct:number})=>[r.by,r.owner,r.pct])).toEqual([["LeadB","B1",50],["Admin","B1",60]])
+  })
+  it("does not turn a lead's team into the lead's own to-do list",async()=>{
+    const {canWrite,canFill}=await import("../../local/model.mjs")
+    await withMaster();await start()
+    const row=project(await live(),1).rows.find((g:{id:string})=>g.id==="n")
+    expect([canWrite(row,"LeadB"),canFill(row,"LeadB"),canFill(row,"LeadA"),canFill(row,"Admin",{admin:true})]).toEqual([false,true,false,true])
+  })
+  it("rejects a month that has not started",async()=>{
+    await withMaster();await start()
+    const db=await live()
+    const early=await call("LeadA",{type:"report",month:2,items:[report("m",db,{},2)]})
+    expect([early.status,early.error]).toEqual([409,"该月份还没开始，请选择已开始的月份"])
+  })
+  it("lets a closing quarter change who reports, but not the plan",async()=>{
+    await withMaster();await start();await finish()
+    expect((await publish("LeadB",{id:"n",title:"Something else"})).status).toBe(409)
+    expect((await publish("LeadB",{id:"n",team:a})).status).toBe(409)
+    expect((await change("LeadB",{changes:[{id:"n",team:b,mode:"person",owner:"B2",editors:["A1"]}]})).status).toBe(200)
+    expect((await call("B2",{type:"report",items:[report("n",await live())]})).result.ok).toEqual(["n"])
+  })
+})
+
+describe("Engineering lead",()=>{
+  it("maintains the master plan without administrator rights",async()=>{
+    await withMaster()
+    expect((await publish("Chief",kr("x",a,{home:"eng",master:true}))).status).toBe(409)
+    expect((await reorganize(list=>list.map(t=>t.id==="eng"?{...t,lead:"Chief"}:t))).status).toBe(200)
+    expect((await load("Chief")).catalog[period].supervisor).toBe(true)
+    expect((await publish("Chief",kr("x",a,{home:"eng",master:true}))).status).toBe(200)
+    expect((await publish("Chief",{id:"m",title:"Deliver m, reworded"})).status).toBe(200)
+    expect((await publish("LeadA",kr("own",a))).status).toBe(200)
+    expect((await publish("Chief",{id:"own",title:"Not yours"})).status).toBe(409)
+    expect((await call("Chief",{type:"phase",to:"active",rev:(await live()).rev})).status).toBe(409)
+    expect((await change("Chief",{action:"org",changes:[],teams:await teams()})).status).toBe(409)
+  })
+})
+
+describe("visibility",()=>{
+  it("shows personal OKRs to everyone and drafts to their author only",async()=>{
+    const goal=kr("p",a,{personal:true,mode:"person",owner:"A1"})
+    expect((await change("A1",{action:"personal",unit:a,changes:[goal]})).status).toBe(200)
+    expect((await call("A2",{type:"draft",scope:"personal",unit:a,rev:0,body:{groups:[{title:"Secret",rows:[{team:a,title:"x"}]}]}})).status).toBe(200)
+    const other=await load("B1")
+    expect(project(other.catalog[period],1).personalRows.map((g:{id:string})=>g.id)).toEqual(["p"])
+    expect(other.drafts).toEqual({})
+  })
+  it("gives colleagues without an account the live quarter, read-only",async()=>{
+    await withMaster()
+    const guest="someone@company.example"
+    const state=await load(guest)
+    expect(state.catalog[period].events).toHaveLength(2)
+    expect([state.isAdmin,state.catalog[period].supervisor,state.drafts]).toEqual([false,false,{}])
+    as(guest)
+    expect((await calendar(send({}))).status).toBe(200)
+    for(const data of [{type:"change",rev:1,changes:[]},{type:"draft",scope:"team",unit:a,rev:0,body:{}},{type:"report",items:[]},{type:"draftState",scope:"team",unit:a}]){
+      expect((await call(guest,data)).status).toBe(409)
+    }
+    expect((await call("stranger@elsewhere.example",{type:"load"})).status).toBe(403)
+  })
+})
+
+describe("organization changes",()=>{
+  const disable=(...names:string[])=>{for(const u of mock.cfg.users)if(names.includes(u.displayName))u.enabled=false}
+  it("is not blocked by people who left other teams",async()=>{
+    disable("A1","B1")
+    expect((await reorganize(list=>list.map(t=>t.id===a?{...t,color:"amber"}:t))).status).toBe(200)
+    disable("LeadB")
+    expect((await reorganize(list=>list.map(t=>t.id===a?{...t,members:["A2"]}:t))).status).toBe(200)
+    const back=await reorganize(list=>list.map(t=>t.id===a?{...t,members:["A2","B1"]}:t))
+    expect([back.status,back.error]).toEqual([409,"A：B1 不是在职人员，新增人员请先在管理后台建档"])
+  })
+  it("knows an account that was created a moment ago",async()=>{
+    mock.cfg.users.push(person("New"))
+    as("Admin")
+    const url="https://review.example.org/api/admin/organization?period="+period
+    const {teams:list,revision,workspaceRevision}=await (await roster(new NextRequest(url))).json()
+    const row=list.find((t:{id:string})=>t.id===a)
+    const saved=await organize(send({team:{...row,members:[...row.members,"new@example.org"]},retire:false,revision,workspaceRevision},url))
+    expect(saved.status).toBe(200)
+    expect((await teams()).find(t=>t.id===a)!.members).toContain("New")
+  })
+  it("waits for a team's unpublished plan but not for anyone's personal draft",async()=>{
+    const body=(title:string)=>({groups:[{title,rows:[{team:b,title}]}]})
+    const merge=()=>reorganize(list=>list.map(t=>t.id===b?{...t,mergedInto:a}:t))
+    expect((await call("B1",{type:"draft",scope:"personal",unit:b,rev:0,body:body("Mine")})).status).toBe(200)
+    expect((await call("LeadB",{type:"draft",scope:"team",unit:b,rev:0,body:body("Plan")})).status).toBe(200)
+    const blocked=await merge()
+    expect(blocked.status).toBe(409)
+    expect(blocked.error).toBe("B 在 2027 Q2 有未发布的计划草稿（LeadB 最后编辑），请先发布或放弃，再合并")
+    expect((await call("LeadB",{type:"draft",scope:"team",unit:b,rev:1,body:null})).status).toBe(200)
+    expect((await merge()).status).toBe(200)
+    const drafts=(await load("B1")).drafts
+    expect(Object.keys(drafts)).toEqual(["personal:"+a])
+    expect(drafts["personal:"+a]).toMatchObject({rev:0,body:{groups:[{title:"Mine",rows:[{team:a}]}]}})
+    expect((await call("B1",{type:"draft",scope:"personal",unit:a,rev:0,body:drafts["personal:"+a].body})).result).toEqual({rev:1})
+  })
+  it("merges same-named objectives and lets members move on afterwards",async()=>{
+    await publish("LeadA",kr("a1",a,{group:"Other results"}))
+    await publish("LeadB",kr("b1",b,{group:"Other results"}))
+    expect((await reorganize(list=>list.map(t=>t.id===b?{...t,mergedInto:a}:t))).status).toBe(200)
+    const rows=project(await live(),1).rows
+    expect(new Set(rows.map((g:{objectiveId:string})=>g.objectiveId)).size).toBe(1)
+    expect(rows.every((g:{team:string;home:string})=>g.team===a&&g.home===a)).toBe(true)
+    expect((await teams()).find(t=>t.id===a)!.members).toEqual(["A1","A2","LeadB","B1","B2"])
+    expect((await reorganize(list=>list.map(t=>t.id===a?{...t,members:["A1","A2"]}:t))).status).toBe(200)
+    expect((await teams()).find(t=>t.id===a)!.members).toEqual(["A1","A2"])
+  })
+  it("keeps merged members, objectives and alignment intact in later months and in the next quarter",async()=>{
+    const q3="2027-q3"
+    await publish("LeadB",kr("b1",b,{group:"Other results"}))
+    await publish("LeadA",kr("a1",a,{group:"Other results"}))
+    const objective=project(await live(),1).rows.find((g:{id:string})=>g.id==="b1").objectiveId
+    expect((await change("B1",{action:"personal",unit:b,changes:[kr("p",b,{personal:true,mode:"person",owner:"B1",objectiveTarget:{kind:"o",id:objective}})]})).status).toBe(200)
+    // A later edit of the moving KR carries its old objective and would undo the join from that month on.
+    expect((await publish("LeadB",{id:"b1",title:"Deliver b1 in May"})).status).toBe(200)
+    expect((await change("LeadB",{action:"plan",month:2,changes:[{id:"b1",criterion:"12 units b1"}]})).status).toBe(200)
+    as("Admin")
+    expect((await periods(send({id:q3,period}))).status).toBe(200)
+    const next=async(name:string,data:object)=>{const db=(await call(name,{type:"load",period:q3})).state.catalog[q3];return call(name,{type:"change",period:q3,rev:db.rev,...data})}
+    await next("LeadA",{action:"plan",changes:[kr("na",a,{group:"Other results"})]})
+    await next("LeadB",{action:"plan",changes:[kr("nb",b,{group:"Other results"})]})
+    const list=project((await call("Admin",{type:"load",period:q3})).state.catalog[q3],1).teams as Awaited<ReturnType<typeof teams>>
+    expect((await next("Admin",{action:"org",changes:[],teams:list.map(t=>t.id===a?{...t,members:["A1"]}:t)})).status).toBe(200)
+
+    expect((await reorganize(list=>list.map(t=>t.id===b?{...t,mergedInto:a}:t))).status).toBe(200)
+    const now=await live()
+    for(const month of [1,2,3]){
+      const {rows,personalRows}=project(now,month)
+      expect(new Set(rows.map((g:{objectiveId:string})=>g.objectiveId)).size).toBe(1)
+      expect(personalRows[0].alignedObjectiveId).toBe(rows[0].objectiveId)
+    }
+    const later=(await call("Admin",{type:"load",period:q3})).state.catalog[q3]
+    expect(new Set(project(later,3).rows.map((g:{objectiveId:string})=>g.objectiveId)).size).toBe(1)
+    expect(project(later,3).teams.find((t:{id:string})=>t.id===a).members).toEqual(["A1","LeadB","B1","B2"])
+    expect((await next("LeadA",{action:"plan",changes:[kr("nc",a)]})).status).toBe(200)
+  })
+  it("takes people along who join a team that is due to merge later",async()=>{
+    expect((await reorganize(list=>list.map(t=>t.id===b?{...t,mergedInto:a}:t),{month:2})).status).toBe(200)
+    mock.cfg.users.push(person("New"))
+    expect((await reorganize(list=>list.map(t=>t.id===b?{...t,members:[...t.members,"New"]}:t))).status).toBe(200)
+    const db=await live()
+    expect(project(db,2).teams.find((t:{id:string})=>t.id===a).members).toContain("New")
+  })
+  it("does not mistake a disabled account for a roster change",async()=>{
+    expect((await reorganize(list=>list.map(t=>t.id===b?{...t,members:["B1"]}:t),{month:2})).status).toBe(200)
+    disable("B2")
+    expect((await reorganize(list=>list.map(t=>t.id===a?{...t,color:"amber"}:{...t,members:t.members.filter(n=>n!=="B2")}))).status).toBe(200)
+  })
+  it("continues a draft after an earlier plan of the same person, once",async()=>{
+    const draft=(rev:number,unit:string,body:object|null)=>call("A1",{type:"draft",scope:"personal",unit,rev,body})
+    const body=(unit:string)=>({groups:[{title:"Mine",rows:[{team:unit,title:"x"}]}]})
+    mock.cfg.users.find(u=>u.displayName==="A1")!.teams=["A","B"]
+    expect((await reorganize(list=>list.map(t=>t.id===b?{...t,members:[...t.members,"A1"]}:t))).status).toBe(200)
+    expect((await draft(0,a,body(a))).status).toBe(200)
+    expect((await draft(1,a,null)).status).toBe(200)
+    expect((await draft(0,b,body(b))).status).toBe(200)
+    expect((await reorganize(list=>list.map(t=>t.id===b?{...t,mergedInto:a}:t))).status).toBe(200)
+    const carried=(await load("A1")).drafts
+    expect(carried).toMatchObject({["personal:"+a]:{rev:2,body:{groups:[{title:"Mine",rows:[{team:a}]}]}}})
+    expect((await draft(2,a,carried["personal:"+a].body)).status).toBe(200)
+    expect((await draft(3,a,null)).status).toBe(200)
+    expect(Object.values((await load("A1")).drafts).every(d=>!(d as {body:unknown}).body)).toBe(true)
+  })
+  it("moves one KR under another objective without blocking anyone else",async()=>{
+    await publish("LeadA",kr("x1",a,{group:"X"}),kr("x2",a,{group:"X"}),kr("y1",a,{group:"Y"}))
+    expect((await change("LeadA",{action:"edit",changes:[{id:"x1",group:"Y"}]})).status).toBe(200)
+    const rows=project(await live(),1).rows as {id:string;objectiveId:string}[]
+    const of=(id:string)=>rows.find(g=>g.id===id)!.objectiveId
+    expect([of("x1")===of("y1"),of("x2")===of("y1")]).toEqual([true,false])
+    expect((await publish("LeadA",{id:"x2",group:"Y"})).error).toBe("不同目标名称重复，请重命名后发布：Y")
+  })
+  it("says when a later month already decides the same thing",async()=>{
+    expect((await reorganize(list=>list.map(t=>t.id===b?{...t,lead:"B1"}:t),{month:3})).status).toBe(200)
+    const earlier=await reorganize(list=>list.map(t=>t.id===b?{...t,lead:"B2"}:t))
+    expect([earlier.status,earlier.error]).toEqual([409,"B：6 月起已有同一项调整，请切换到该月修改"])
+    expect((await reorganize(list=>list.map(t=>t.id===b?{...t,color:"rose"}:t))).status).toBe(200)
+  })
+  it("retires a team mid-quarter once its work has moved",async()=>{
+    await publish("LeadB",kr("b1",b))
+    const retire=(list:Awaited<ReturnType<typeof teams>>)=>list.map(t=>t.id===b?{...t,retired:true}:t)
+    expect((await reorganize(retire,{month:2})).status).toBe(409)
+    expect((await change("Admin",{month:2,changes:[{id:"b1",team:a,home:a,mode:"lead",owner:"LeadA"}]})).status).toBe(200)
+    expect((await reorganize(retire,{month:2})).status).toBe(200)
+    const db=await live()
+    expect([1,2].map(m=>project(db,m).teams.some((t:{id:string})=>t.id===b))).toEqual([true,false])
+  })
+})
+
+describe("editing a KR that already has reports",()=>{
+  const row=async()=>project(await live(),1).rows.find((g:{id:string})=>g.id==="m")
+  it("keeps reports through rewording and asks for review when the target changes",async()=>{
+    await withMaster();await start()
+    await call("LeadA",{type:"report",items:[report("m",await live())]})
+    await publish("Admin",{id:"m",criterion:"10 units m."})
+    expect(await row()).toMatchObject({criterion:"10 units m.",finalScore:50,review:false})
+    await publish("Admin",{id:"m",title:"Ship m",criterion:"10 units of m"})
+    expect(await row()).toMatchObject({title:"Ship m",finalScore:50,review:false})
+    await publish("Admin",{id:"m",criterion:"Ten units of m",restated:false})
+    expect(await row()).toMatchObject({finalScore:50,review:false})
+    await publish("Admin",{id:"m",criterion:"20 units of m"})
+    expect(await row()).toMatchObject({finalScore:null,review:true})
+    expect(await row()).not.toHaveProperty("restated")
+  })
+  it("names the KR when a duplicate is refused",async()=>{
+    await publish("LeadA",kr("a1",a))
+    const again=await publish("LeadA",kr("a2",a,{title:"Deliver a1",criterion:"10 units a1"}))
+    expect([again.status,again.error]).toEqual([409,"本组已有相同的结果和验收标准，请使用已有 KR：Deliver a1"])
+  })
+})
+
+describe("drafts and versions",()=>{
+  const save=(rev:number,body:object|null,name="LeadA")=>call(name,{type:"draft",scope:"team",unit:a,rev,body})
+  it("tells a client whether its lost save arrived",async()=>{
+    expect((await save(0,{groups:[]})).result).toEqual({rev:1})
+    expect(await save(0,{groups:[1]})).toMatchObject({status:409,code:"draft-conflict"})
+    expect((await call("LeadA",{type:"draftState",scope:"team",unit:a})).result).toEqual({rev:1,author:"LeadA",body:{groups:[]}})
+    expect((await call("LeadB",{type:"draftState",scope:"team",unit:a})).status).toBe(409)
+  })
+  it("does not announce drafts as news, and marks a superseded plan",async()=>{
+    const version=async()=>(await call("B1",{type:"poll"})).result.version
+    const before=await version()
+    expect((await load("B1")).version).toBe(before)
+    await save(0,{groups:[]})
+    expect(await version()).toBe(before)
+    const rev=(await live()).rev
+    await publish("LeadB",kr("b1",b))
+    expect(await version()).not.toBe(before)
+    expect(await call("LeadA",{type:"change",rev,action:"plan",changes:[kr("a1",a)]})).toMatchObject({status:409,code:"stale"})
+  })
+  it("retries when another instance saved first, and reads only what is new",async()=>{
+    mock.conflicts=2
+    expect((await save(0,{groups:[]})).status).toBe(200)
+    mock.reads=0
+    expect((await save(1,{groups:[2]})).status).toBe(200)
+    expect(mock.reads).toBe(0)
+  })
+})
+
+describe("starting a quarter",()=>{
+  it("closes the quarter kept in the admin config in the same commit",async()=>{
+    await withMaster()
+    const {periods:list}=await (await start()).json()
+    expect(list.map((p:{id:string;teamStatus?:string;status?:string})=>[p.id,p.teamStatus??p.status])).toEqual([[period,"active"],["2027-q1","closing"],["2026-q4","locked"],["2026-q3","locked"]])
+  })
+  it("adds the last archived quarter as closing and locks older ones",()=>{
+    const q3={id:"2026-q3",label:"Q3",labelEn:"Q3",shortLabel:"2026 Q3",status:"active" as const}
+    const settled=settleEarlierPeriods([q3],"2027-q1",["2026-q3","2026-q4","2027-q1"])
+    expect(settled.map(p=>[p.id,p.status,p.shortLabel])).toEqual([["2026-q4","closing","2026 Q4"],["2026-q3","locked","2026 Q3"]])
+    expect(settleEarlierPeriods(settled,"2027-q2",["2026-q3","2026-q4","2027-q1"],["2027-q1","2027-q2"]).map(p=>[p.id,p.status]))
+      .toEqual([["2026-q4","locked"],["2026-q3","locked"]])
+    const locked=settled.map(p=>({...p,status:"locked" as const}))
+    expect(settleEarlierPeriods(locked,"2027-q1",["2026-q4"])).toEqual(locked)
+  })
+  it("lets an administrator archive and reopen that quarter, and nobody else",async()=>{
+    mock.cfg.periods=[{id:"2026-q4",shortLabel:"2026 Q4",status:"closing"}]
+    const move=async(name:string,to:string)=>{as(name);return (await periods(send({period:"2026-q4",to}))).status}
+    expect(await move("LeadA","locked")).toBe(403)
+    expect(await move("Admin","active")).toBe(409)
+    expect(await move("Admin","locked")).toBe(200)
+    expect(mock.cfg.periods[0].status).toBe("locked")
+    expect(await move("Admin","closing")).toBe(200)
+  })
+})
+
+it("lists what is still missing for administrators, across the turn of a quarter",async()=>{
+  const {workspacePending}=await import("../../local/store.mjs")
+  await withMaster()
+  await publish("Admin",kr("free","eng",{home:"eng",master:true,awaiting:true}))
+  vi.setSystemTime(new Date("2027-04-02T04:00:00Z"))
+  await start()
+  expect(await workspacePending()).toMatchObject({period,month:1,unassigned:1,items:[],closing:[]})
+  vi.setSystemTime(new Date("2027-05-03T04:00:00Z"))
+  await call("LeadA",{type:"report",items:[report("m",await live())]})
+  mock.cfg.users.find(u=>u.displayName==="B1")!.enabled=false
+  expect(await workspacePending()).toMatchObject({period,month:1,calendarMonth:4,unassigned:1,inactiveOwners:1,inactive:[{id:"n",owner:"B1"}],items:[{owner:"B1",team:"B",id:"n"}]})
+  vi.setSystemTime(new Date("2027-07-05T04:00:00Z"))
+  as("Admin")
+  expect((await periods(send({id:"2027-q3",period}))).status).toBe(200)
+  await finish()
+  expect(await workspacePending()).toMatchObject({period,calendarMonth:6,closing:[]})
+  expect((await call("Admin",{type:"change",period:"2027-q3",rev:0,action:"plan",changes:[kr("z",a,{home:"eng",master:true})]})).status).toBe(200)
+  as("Admin")
+  expect((await periods(send({period:"2027-q3",rev:1,to:"active"}))).status).toBe(200)
+  const turn=await workspacePending()
+  expect(turn).toMatchObject({period:"2027-q3",items:[],closing:[{period,calendarMonth:6}]})
+  expect(turn!.closing[0].items.map((g:{id:string})=>g.id).sort()).toEqual(["m","n"])
+})

@@ -1,10 +1,11 @@
 import React,{useState,useEffect,useLayoutEffect,useRef} from 'react'
-import {Bootstrap,current,periods as savedQuarters,load,send,saveDraft} from './client'
+import {Bootstrap,current,periods as savedQuarters,load,send,poll as checkNews,saveDraft,flushDrafts,dropDrafts,useDraftBody} from './client'
 import {CheckCircle2,TriangleAlert,X,MessageSquareText} from 'lucide-react'
 import {Studio,Overlay,useScope} from './views.jsx'
 import {Local,routeMap} from './local'
 import {AppShell} from '@/components/app-shell'
 import {allowsOkrEdits,allowsProgressUpdates} from '@/lib/period-stages'
+import {quarterStatusOf} from '@/app/my/quarter'
 import {Archive} from './Archive'
 
 import Engineering from './Engineering'
@@ -16,7 +17,10 @@ import {Statistics,SearchPage} from './Secondary'
 import Planner from './Planner'
 import Monthly from './Monthly.jsx'
 import {QuarterControl} from './Quarter.jsx'
-import {canConfirm,confirmChange,kindLabel,initialPeriod,newQuarter,periodKey,periodName,memberTeams,teamMembers,storageKey,admin,months,byId,saveReports,project,validate,canWrite,leads,scopeTeam,needsTeam,normalize,clean} from './model.mjs'
+import {canConfirm,canFill,currentMonth,due,initialPeriod,periodKey,periodName,memberTeams,teamMembers,admin,months,byId,project,canWrite,leads,scopeTeam,needsTeam} from './model.mjs'
+// Pages open on the current month. What is still missing from earlier ones is listed separately in "My actions".
+const startMonth=db=>db.archive?3:db.stage==='setting'?1:currentMonth(db.period)
+const planChanges=['new','personal','edit','transfer','claim','pick','place','assign','org']
 const baseFilter={q:'',org:'',owner:'',group:'',status:'all'}
 function readView(key){
   try{return JSON.parse(sessionStorage.getItem(key)||localStorage.getItem(key)||'{}')||{}}
@@ -57,7 +61,7 @@ function App(){
     const setup=location.pathname==='/my/setup'
     const page=Object.keys(routeMap).find(k=>routeMap[k]===location.pathname)||'my'
     const n=Number(q.get("month"))-calendarMonth(1)+1
-    const month=months.includes(n)?n:project(db,3).latestMonth
+    const month=months.includes(n)?n:startMonth(db)
     const v=project(db,month)
     const preferred=v.teams.filter(t=>t.id!=='eng'&&t.lead===current().actor)
     const previous=byId(v.teams,prev.unit)
@@ -77,7 +81,7 @@ function App(){
   })
   const [page,setPage]=useState(initial.page||'master')
   const [unit,setUnit]=useState(initial.unit||db.startTeams?.find(t=>t.parent==='eng')?.id||'hw')
-  const [month,setMonth]=useState(initial.month||(db.archive?3:project(db,3).latestMonth))
+  const [month,setMonth]=useState(initial.month)
   const [actor,setActor]=useState(current().actor)
   const [modal,setModal]=useState(()=>initial.detail&&byId(project(db,initial.month).all,initial.detail)?{kind:initial.editing?'quick':'detail',id:initial.detail}:null)
   const [toast,setToast]=useState(null)
@@ -111,15 +115,12 @@ function App(){
       window.removeEventListener('pagehide',remember)
     }
   },[viewKey,page,planning,unit,month,actor,filters,tab,english,statsTeam,search])
-  const [buffer,setBuffer]=useState({})
   const timer=useRef()
   const editScope=JSON.stringify([period,page,unit,actor,month,tab,meeting,!!planning,filters[page]?.status,filters[page]?.actionTab])
   const editing=activeEditor?.scope===editScope?activeEditor.id:''
   const setEditing=id=>setActiveEditor(id?{id,scope:editScope}:null)
   const view=project(db,month,page==='my'?actor:undefined)
-  const now=new Date()
-  const inQuarter=now.getFullYear()+'-q'+(1+Math.floor(now.getMonth()/3))===period
-  const latestMonth=Math.max(view.latestMonth,inQuarter?now.getMonth()%3+1:1)
+  const latestMonth=startMonth(db), thisMonth=latestMonth
   if(['master','team','my'].includes(page)&&tab==='plan'&&!meeting&&!modal&&!planning&&!editing&&month<latestMonth)setMonth(latestMonth)
   const {teams,rows}=view
   const enabled=new Set(current().people)
@@ -129,32 +130,55 @@ function App(){
   const memberUnits=memberTeams(view,actor).filter(t=>teamMembers(view,t.id).includes(actor))
   const manager=current().isAdmin
   const canPlan=manager||db.supervisor
-  const editable=allowsOkrEdits(db.stage)
+  // Maintaining the master does not include starting, closing or archiving a quarter.
+  const canStage=manager||current().simulated&&db.supervisor
+  const power={admin:manager,director:!!db.supervisor}
+  const editable=allowsOkrEdits(db.stage), reassignable=editable||db.stage==='closing'
   const reportable=allowsProgressUpdates(db.stage)
   const phaseLabel=(english?{setting:'Setting',active:'In progress',closing:'Closing',locked:'Archived'}:{setting:'制定中',active:'进行中',closing:'收尾中',locked:'已归档'})[db.stage]
   async function advance(to){
     const stage=typeof to==='string'?to:({setting:'active',active:'closing',closing:'locked'})[db.stage]
-    if(!canPlan||!stage||db.archive)return
-    const prior=periods.find(id=>id!==period&&load(id)?.stage==='active')
+    if(!canStage||!stage||db.archive)return
+    if(!await settleDrafts())return
+    const prior=current().calendar.periods.filter(p=>p.id<period&&quarterStatusOf(p)==='active').map(p=>p.shortLabel)
+    const free=project(db,1).rows.filter(g=>g.master&&!g.terminated&&needsTeam(g)).length
     const otherDrafts=Object.values(current().drafts).filter(d=>d.body&&Object.keys(d.body).length).length
-    const msg=stage==='active'?(prior?periodName(prior)+' 将同步转入收尾。':'')+'确认开始执行？':
-      stage==='closing'?'进入收尾后冻结计划，保留进展补录。确认继续？':'归档后只读。未发布的内容会保留为只读草稿。确认归档？'
-    if(english?!confirm((otherDrafts?otherDrafts+' drafts will be retained. ':'')+(stage==='active'?'Start this quarter and close the previous active quarter for planning?':stage==='closing'?'Allow progress updates only?':'Lock this quarter?')):!confirm((otherDrafts?'当前可见 '+otherDrafts+' 份草稿。':'')+msg))return
-    if(await mutate({type:'phase',to:stage})){setPlanning(null);setModal(null);notify('季度状态已更新')}
+    const lines=english?[
+      otherDrafts&&otherDrafts+' unpublished drafts will be kept.',
+      stage==='active'&&free&&free+' master KRs have no team yet. Nobody can report on them until a team takes them.',
+      stage==='active'&&prior.length&&prior.join(', ')+' will move to closing: progress can still be added, goals are frozen.',
+      {active:'Start this quarter?',closing:'Freeze the plan and allow progress updates only?',locked:'Archive this quarter?'}[stage]
+    ]:[
+      otherDrafts&&'有 '+otherDrafts+' 份未发布的草稿，会保留。',
+      stage==='active'&&free&&'还有 '+free+' 条总表 KR 没有主责团队，承接前没人能填进展。',
+      stage==='active'&&prior.length&&prior.join('、')+' 将同时进入收尾：可以补录进展，目标不能再改。',
+      {active:'确认开始执行？',closing:'进入收尾后冻结计划，保留进展补录。确认继续？',locked:'归档后只读。未发布的内容会保留为只读草稿。确认归档？'}[stage]
+    ]
+    if(!confirm(lines.filter(Boolean).join('\n')))return
+    const ok=await mutate({type:'phase',to:stage})
+    if(ok?.stale)notify(english?'Someone else just made a change. The quarter has not moved. Check it and try again.':'其他人刚更新了内容，季度状态还没有改变，请核对后再点一次',true)
+    else if(ok){setPlanning(null);setModal(null);notify(english?'Quarter updated':'季度状态已更新')}
+  }
+  // Everything typed so far is saved before the page moves on. Only text the server refuses for good may be given up.
+  async function settleDrafts(){
+    const open=await flushDrafts()
+    if(!open.length)return true
+    if(open.some(d=>d.status!=='failed')){notify(english?'Some drafts are not saved yet. Open them first.':'有草稿还没保存，请先处理再继续',true);return false}
+    if(!confirm((english?'A draft can no longer be saved: ':'有草稿已无法保存：')+open[0].error.message+(english?'\nDiscard it and continue?':'\n放弃这份草稿并继续？')))return false
+    dropDrafts(open)
+    return true
   }
   const home=teams.find(t=>leads(teams,actor,t.id)&&leads(project(db,3).teams,actor,t.id))
   const team=byId(teams,unit)||byId(teams,byId(view.orgTeams,unit)?.mergedInto)
   const tl=leads(teams,actor,unit)&&leads(project(db,3).teams,actor,unit)
   const master=page==='master'
   const people=current().people.filter(n=>n!==admin)
-  const draftKey=dataKey+'.draft.'+(db.generation||0)+'.'+month+'.'+actor
-  const drafts=buffer[draftKey]||current().drafts['progress:'+month]?.body||{}
+  const drafts=useDraftBody('progress:'+month)
 
   function setDrafts(next){
     if(switchingRef.current||period!==current().period)return
     const value=typeof next==='function'?next(drafts):next
-    setBuffer(prev=>({...prev,[draftKey]:value}))
-    saveDraft('progress',unit,month,value).catch(e=>notify(e.message,true))
+    saveDraft('progress',unit,month,value)
   }
   function notify(text,error=false){
     clearTimeout(timer.current)
@@ -185,7 +209,10 @@ function App(){
     document.documentElement.setAttribute("lang",english?'en':'zh-CN')
   },[page,unit,period,month,english,tab,filters,search,statsTeam,modal,planning])
   useEffect(()=>{
-    function back(){location.reload()}
+    async function back(){
+      await Promise.race([flushDrafts(),new Promise(resolve=>setTimeout(resolve,3000))])
+      location.reload()
+    }
     window.addEventListener('popstate',back)
 
     return ()=>window.removeEventListener('popstate',back)
@@ -195,8 +222,9 @@ function App(){
     setFilters(prev=>({...prev,team:baseFilter}))
   }
   function go(dest=page,options={}){
+    const next=options.monthly||options.status||tab==='monthly'||['stats','map','search'].includes(page)?'monthly':'plan'
     setEditing('')
-    setTab(options.monthly||options.status||tab==='monthly'||['stats','map','search'].includes(page)?'monthly':'plan')
+    setTab(next)
     if(dest==='search')setFilters(prev=>({...prev,search:{...baseFilter,archiveRecord:options.record||''}}))
     if(dest==='team'&&options.team){
       chooseTeam(options.team)
@@ -212,7 +240,7 @@ function App(){
   async function switchActor(a){
     if(!current().simulated||switchingRef.current)return
     try{await send({type:'login',period,name:a})}catch(e){notify(e.message,true);return}
-    refresh();setBuffer({})
+    refresh()
     setActor(a)
     setModal(null);setTab('plan');setStatsTeam('');setSearch({})
     setFilters({master:baseFilter,team:baseFilter})
@@ -232,6 +260,7 @@ function App(){
     finally{switchingRef.current=false;setSwitching(false)}
   }
   async function loadQuarter(id,create){
+    if(!await settleDrafts())return
     const info=current().calendar.periods.find(p=>p.id===id)
     if(!create&&info?.source!=='workspace'){
       if(!info)return
@@ -246,7 +275,7 @@ function App(){
       await new Promise(resolve=>window.addEventListener('pagehide',resolve,{once:true}))
       return
     }
-    if(create&&!canPlan)return
+    if(create&&!canStage)return
     try{
       let target=load(id)
       if(create){
@@ -259,11 +288,9 @@ function App(){
       if(!target||current().period!==id)throw Error('季度未同步，请重试')
       sessionStorage.setItem('lab.period',id)
       if(id===period){setModal(null);return}
-      const next=readView(periodKey(id)+'.view.'+actor)
-      const m=next.month||(target.archive?3:project(target,3).latestMonth)
+      const m=startMonth(target)
       const lookup=project(target,m)
       const nextUnit=lookup.teams.find(t=>leads(lookup.teams,actor,t.id))||memberTeams(lookup,actor)[0]||byId(lookup.teams,unit)||lookup.teams.find(t=>t.parent==='eng')||lookup.teams[0]
-      setBuffer({})
       setDb(target);setMonth(m);setUnit(nextUnit.id)
       setEditing('')
       setFilters({master:baseFilter,team:baseFilter});setStatsTeam(page==='stats'&&byId(lookup.teams,statsTeam)?statsTeam:'');setSearch(page==='search'?{...search,team:byId(lookup.teams,search.team)?.id||''}:{})
@@ -284,13 +311,36 @@ function App(){
       const result=await send({actor,period,month,rev:db.rev,...payload})
       refresh()
       return result||true
-    }catch(e){notify(e.message,true);return false}
+    }catch(e){
+      if(e.code!=='stale'){notify(e.message,true);return false}
+      // Someone published in the meantime. Show their version so that trying again can succeed.
+      if(await reload())return {stale:true}
+      notify(e.message,true)
+      return false
+    }
+  }
+  async function reload(){
+    try{await send({type:'load',period})}catch{return false}
+    if(current().period!==period)return false
+    refresh()
+    return true
   }
   async function change(request){
-    if(meeting||!editable)return false
-    const {action,label}=request
-    const ok=await mutate({...request,type:'change'})
+    const {action,label,...rest}=request
+    if(meeting||!editable&&(!reassignable||action))return false
+    // Opened from an earlier month, a change would rewrite months that are already reported.
+    if(action!=='org'&&month<thisMonth&&!planning){
+      setMonth(thisMonth)
+      notify((english?'Changes apply from ':'调整从')+monthLabel(thisMonth)+(english?'. Check this month, then confirm again.':'起生效，已切换到当月，请核对后再确认'))
+      return false
+    }
+    const ok=await mutate({...rest,action,label,type:'change'})
     if(!ok)return false
+    if(ok.stale){
+      if(action==='plan'||action==='personal')return ok
+      notify(english?'Someone else just made a change. This page is now up to date. Check it and confirm again.':'其他人刚更新了内容，已刷新到最新，请核对后再确认')
+      return false
+    }
     setModal(modal?.kind==='org'?modal:null)
     if(action==='personal'){
       go('my');setFilters(prev=>({...prev,my:{...baseFilter,actionTab:'owned'}}))
@@ -304,34 +354,38 @@ function App(){
   const priorIssues=page==='my'&&reportable?priorOpen(periods,period,db,month,actor,teams):[]
   async function follow(g,action,issueId,acceptNote){
     if(meeting||!reportable)return
-    if(await mutate({type:'follow',action,id:g.id,issueId,acceptNote}))notify('已保存')
+    const ok=await mutate({type:'follow',action,id:g.id,issueId,acceptNote})
+    if(ok)notify(ok.stale?english?'Updated by someone else. Check again.':'其他人刚更新了内容，请核对后再操作':english?'Saved':'已保存')
   }
   async function submit(items){
     const failed={ok:[],errors:Object.fromEntries(items.map(x=>[x.id,'记录已变化，请重新核对']))}
     if(meeting||!reportable)return failed
-    return await mutate({type:'report',items})||failed
+    const result=await mutate({type:'report',items})
+    return result?.ok?result:failed
   }
   useEffect(()=>{
     let alive=true,running=false
     async function poll(){
-      if(!alive||running||switchingRef.current)return
+      if(!alive||running||document.hidden||switchingRef.current)return
       running=true
       try{
         const seen=current()
-        const result=await send({type:'poll'})
+        const result=await checkNews()
         if(!alive||switchingRef.current||seen!==current()||result.version===seen.version&&result.configRevision===seen.configRevision)return
-        if(planning){return}
-        await send({type:'load',period})
-        if(!alive||switchingRef.current||current().period!==period)return
-        if(load(period).rev!==db.rev){
-          setModal(v=>['batch','quick','drafts'].includes(v?.kind)?v:null)
-          notify('另一位用户已更新，当前数据已同步')
+        if(!await reload()||!alive||switchingRef.current)return
+        if(planning&&!allowsOkrEdits(load(period).stage)){
+          setPlanning(null)
+          notify(english?'This quarter no longer takes plan changes. Your draft is under My actions, read-only.':'季度已不能修改计划。草稿保留在「我的行动 · 待发布」，可查看和复制',true)
+          return
         }
-        refresh()
-      }catch(e){if(alive)notify(e.message,true)}
+        if(!planning&&load(period).rev!==db.rev){
+          setModal(v=>['batch','quick','drafts'].includes(v?.kind)?v:null)
+          notify(english?'Updated with changes from someone else':'另一位用户已更新，当前数据已同步')
+        }
+      }catch(e){if(alive&&e.code!=='offline')notify(e.message,true)}
       finally{running=false}
     }
-    const timer=setInterval(poll,2600)
+    const timer=setInterval(poll,15000)
     window.addEventListener('focus',poll)
     return ()=>{alive=false;clearInterval(timer);window.removeEventListener('focus',poll)}
   },[period,planning,db.rev])
@@ -339,10 +393,14 @@ function App(){
     if(switchingRef.current||period!==current().period)return
     if(kind==='identity'&&!current().simulated)return
     if(meeting&&!['detail','person','source','meeting'].includes(kind))return
-    if(!editable&&['new','personal','edit','org','transfer','assign','claim','pick','place'].includes(kind))return
+    if(!editable&&planChanges.includes(kind)&&!(kind==='transfer'&&reassignable))return
+    if(planChanges.includes(kind)&&month<thisMonth){
+      setMonth(thisMonth)
+      notify((english?'Changes apply from ':'计划和人员调整从')+monthLabel(thisMonth)+(english?'':'起生效，已切换到当月'))
+    }
     if(!reportable&&['batch','quick'].includes(kind))return
     if(['batch','quick','drafts'].includes(kind))setEditing('')
-    setToast(null)
+    if(!planChanges.includes(kind))setToast(null)
     if(kind==='edit'){
       const item=byId(all,id)
       if(item?.personal){
@@ -367,7 +425,14 @@ function App(){
     setPlanning(null)
     window.scrollTo(0,0)
   }
-  const baseContext={planning,leavePlanner,setPlanning,...view,latestMonth,personalRows,all,memberUnits,canPlan,period,periods,periodLabel,calendarMonth,monthLabel,switchQuarter,people,db,change,go,route:{page,team:unit},month,setMonth,actor,manager,team,tl,home,modal,open,openGoal,transfer,close:()=>setModal(modal?.back||null),notify,editable,reportable,phaseLabel,advance,
+  const mayFill=g=>!!g&&!g.accepted&&canFill(g,actor,power)
+  // Work from finished months stays visible until it is filed.
+  const missed=page==='my'&&reportable?months.filter(m=>m<month&&m<=thisMonth).flatMap(m=>{
+    const past=project(db,m,actor)
+    const count=[...past.rows,...past.personalRows].filter(g=>canWrite(g,actor)&&due(g)).length
+    return count?[{month:m,count}]:[]
+  }):[]
+  const baseContext={reload,power,mayFill,missed,thisMonth,canStage,reassignable,viewer:!!current().viewer,allPersonal:view.personalRows,planning,leavePlanner,setPlanning,...view,latestMonth,personalRows,all,memberUnits,canPlan,period,periods,periodLabel,calendarMonth,monthLabel,switchQuarter,people,db,change,go,route:{page,team:unit},month,setMonth,actor,manager,team,tl,home,modal,open,openGoal,transfer,close:()=>setModal(modal?.back||null),notify,editable,reportable,phaseLabel,advance,
     drafts,setDrafts,submit,follow,priorIssues,chooseTeam,master,page,filter:filters[page]||baseFilter,setFilter,
     english,setEnglish,statsTeam,setStatsTeam,search,setSearch,tab,setTab,meeting,setMeeting,switchActor,temporary}
   baseContext.calendar=current().calendar

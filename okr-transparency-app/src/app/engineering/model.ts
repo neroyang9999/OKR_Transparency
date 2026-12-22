@@ -38,6 +38,9 @@ export type Plan = {
   teams: { team: string; objectives: {title: string; rows: {title: string; owner: string}[]}[] }[];
 };
 
+// Not "the current quarter": these name the imported Q1 plan and the Q4 report,
+// whose December lives outside the archive. Changing them hides Q4's monthly
+// scores. Read stages with quarterStatusOf() and landingQuarter() instead.
 export const period = "2027-q1";
 export const activePeriod = "2026-q4";
 export function isHandedOff(plan: Q4Plan | undefined, id: string, month: number) {

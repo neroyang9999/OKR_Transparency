@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { ProgressPicker, progressSummary } from './Progress'
+import { fillLabel, ProgressPicker, progressSummary } from './Progress'
 import { CalendarDays, ChartNoAxesColumn, ChevronDown, ChevronRight, CircleHelp, FilePenLine, Flag, History, ListCollapse, ListFilter, Minimize2, PencilLine, Plus, Presentation, TrendingUp, TriangleAlert, UserRound, UsersRound, X } from 'lucide-react'
 import { MemberName } from "@lab/local"
 import {Quarter} from '@/app/engineering/quarter'
@@ -134,7 +134,7 @@ export default function Engineering({ ctx }) {
           {!monthly && canPlan && ctx.editable && <button className={b.source} onClick={() => open('new', '', {unit: 'eng'})}><Plus size={15}/>{t('制定 OKR', 'Plan OKRs')}</button>}
           {scopedBatch(ctx).scopeRows.some(g => !g.accepted && canWrite(g, actor)) && <button className={b.outline} onClick={() => open('batch')}>
             <FilePenLine size={16}/>{t('更新 ', 'Update ') + ctx.monthLabel(month) + t('进展','')}</button>}
-          {ctx.db.stage==='setting'?canPlan&&master.length>0?<button className={b.primary} onClick={ctx.advance}>{t('开始执行','Start quarter')}</button>:null:<button className={b.primary} onClick={toggleMeeting}><Presentation size={18}/>{t('会议模式', 'Present')}</button>}
+          {ctx.db.stage==='setting'?ctx.canStage&&master.length>0?<button className={b.primary} onClick={ctx.advance}>{t('开始执行','Start quarter')}</button>:null:<button className={b.primary} onClick={toggleMeeting}><Presentation size={18}/>{t('会议模式', 'Present')}</button>}
         </div>
       </>}
     </div>
@@ -183,7 +183,7 @@ function QuarterPlan({ctx,visible,folded,t}) {
   })
   const display=ctx.english&&imported?englishQ1({groups,entries:{},teams:[],changes:[],translations:imported.translations}).groups:groups
   const byKey=new Map<string,(typeof groups)[number]['rows'][number]>(groups.flatMap(o=>o.rows.map(r=>[r.id,r])))
-  const writable=g=>!g.accepted&&g.owner&&canWrite(g,ctx.actor)
+  const writable=ctx.mayFill
   const slots={
     mean:id=>{
       const mean=weighted(groups.find(o=>o.id===id).rows.filter(r=>!r.terminated&&!needsTeam(r)),r=>r.finalScore)
@@ -193,7 +193,7 @@ function QuarterPlan({ctx,visible,folded,t}) {
       const g=byKey.get(id)
       return <>{g.owner?<MemberName href={g.owner}>{g.owner}</MemberName>:g.sourceOwner==='待确认'?t('待确认','TBD'):planOwner(g)||t('待团队承接','Unassigned')}
         {writable(g)&&<button className={local.fill} aria-expanded={ctx.editing===id} onClick={()=>ctx.editRow(id)}>
-          {ctx.editing===id?t('收起','Close'):ctx.drafts[id]?t('续填','Resume'):g.review?t('复核','Review'):g.report?t('修正','Edit'):t('填写','Update')}
+          {fillLabel(g,ctx)}
         </button>}</>
     },
     progress:id=>{
@@ -256,7 +256,7 @@ export function scopedBatch(ctx) {
   return {...ctx,scopeRows,scopeTitle:ctx.scopeTitle+' / '+labels[key]}
 }
 function Monthly({ ctx, groups, shown, t }) {
-  const { month, english, meeting, actor, open } = ctx
+  const { month, english, meeting, open } = ctx
   const selected=ctx.filter.metric||''
   const select=metric=>ctx.setFilter({metric,collapsed:[]})
   const { elapsed, asOf } = monthEnd(ctx)
@@ -307,7 +307,7 @@ function Monthly({ ctx, groups, shown, t }) {
     </section>
   }
   function renderRow(g) {
-    const editable = !meeting && !g.accepted && canWrite(g, actor)
+    const editable = !meeting && ctx.mayFill(g)
     const score = g.terminated?t('已终止','Stopped'):needsTeam(g)?t('待分配','Unassigned'):g.exempt ? t('已验收', 'Accepted') : filed(g) ? pct(g.score) : <span className={s.missing}>{g.review ? t('复核', 'Review') : t('待更新', 'Pending')}</span>
     const detail = () => open('detail', g.id)
     const full = reportNote(g, ctx)

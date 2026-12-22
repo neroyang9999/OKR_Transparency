@@ -5,7 +5,7 @@ import { CalendarDays, ChartNoAxesColumn, Check, ChevronRight, CircleHelp, Flag,
 import { monthKey, monthLabel, type Entry, type Group, type Q4Plan, type GoalChange } from "./model";
 import { MemberName } from "../../components/member-name";
 import { useUnsavedWarning } from "./month-editor";
-import { monthRow, meanOf, quarterTime, reviewRows, summarize, type Row } from "./monthly-model";
+import { filedBy, monthRow, meanOf, quarterTime, reviewRows, summarize, type Row } from "./monthly-model";
 import s from "./monthly.module.css";
 
 type Props = {
@@ -19,6 +19,7 @@ type Props = {
   month: number;
   entries: Record<string, Entry>;
   person: string;
+  fillAll?: boolean;
   mine: boolean;
   meeting: boolean;
   editing: string | null;
@@ -151,7 +152,7 @@ function Rollup({ title, rows, discussion, onDetail, english }: {
   );
 }
 
-export function Monthly({ q4, production = false, english, rawEntries, stale, planTeam, groups, entries, month, person, mine, meeting, editing, onEdit, onSave, onDetail }: Props) {
+export function Monthly({ q4, production = false, english, rawEntries, stale, planTeam, groups, entries, month, person, fillAll = false, mine, meeting, editing, onEdit, onSave, onDetail }: Props) {
   const [today, setToday] = useState(() => new Date());
   useEffect(() => {
     const timer = setInterval(() => setToday(new Date()), 60000);
@@ -250,7 +251,8 @@ export function Monthly({ q4, production = false, english, rawEntries, stale, pl
   function renderRow(row: Row) {
     const { kr, current: value, prior, change } = row;
     const owner = english && kr.owner === "待确认" ? "TBD" : kr.owner;
-    const editable = !row.handedOff && !published && (!q4 || !meeting) && kr.owner === person && !!person && person !== "待确认";
+    const editable = !row.handedOff && !published && (!q4 || !meeting) &&
+      (fillAll || (kr.owner === person && !!person && person !== "待确认"));
     const active = editable && editing === kr.id;
     const score = value ? pct(value.score) : <span className={s.missing}>{row.handedOff ? "—" : pending}</span>;
     return (
@@ -278,6 +280,7 @@ export function Monthly({ q4, production = false, english, rawEntries, stale, pl
             {change === null ? "—" : change === 0 ? flatLabel : signed(change)}
           </span>}
           {!active && value && <button className={s.note} title={value.note} onClick={() => onDetail(kr.id)}>
+            {filedBy(value, english) && <span className={s.reference}>{filedBy(value, english)}</span>}
             {value.note || <span className={s.missing}>{english ? "No note" : "未填写进展说明"}</span>}
           </button>}
           {!active && !value && q4 && <button className={s.note} onClick={() => onDetail(kr.id)} title={row.reference?.note || kr.goal}>

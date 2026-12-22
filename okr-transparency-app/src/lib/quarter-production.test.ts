@@ -27,9 +27,23 @@ const mock=vi.hoisted(()=>({
    teams:i===1||i===2?["Test Team"]:[],ownerAliases:[name],leaderTeams:[] as string[]
  }))},
 }))
-vi.mock("./admin/config",()=>({readAdminConfig:async()=>mock.cfg}))
-vi.mock("./admin/permissions",()=>({getCurrentSessionUser:async()=>mock.user?{email:mock.user}:null}))
-vi.mock("./engineering/preview",()=>({snapshotDir:()=>"/test-quarters"}))
+vi.mock("./admin/config",()=>({
+ readAdminConfig:async()=>mock.cfg,
+ prepareAdminConfigWrite:async(update:(c:typeof mock.cfg)=>typeof mock.cfg)=>{
+   const value=update(mock.cfg)
+   return JSON.stringify(value)===JSON.stringify(mock.cfg)?null:{path:"okrAdmin/config",value:{...value,revision:value.revision+1},currentDocument:{}}
+ },
+ writeAdminConfig:async(value:typeof mock.cfg)=>{mock.cfg={...value,revision:value.revision+1}},
+ appendAdminEvent:async()=>{}
+}))
+vi.mock("./admin/permissions",()=>({
+ getCurrentSessionUser:async()=>mock.user?{email:mock.user}:null,
+ getAccessForSessionUser:(cfg:typeof mock.cfg,user:{email:string}|null)=>{
+   const known=cfg.users.find(u=>u.email===user?.email)
+   return user&&(known?known.enabled:user.email.endsWith("@company.example"))?{email:user.email}:null
+ }
+}))
+vi.mock("./engineering/preview",()=>({snapshotDir:()=>"/test-quarters",previewEnabled:()=>false}))
 vi.mock("node:fs",async importOriginal=>({...await importOriginal<typeof import('node:fs')>(),readFileSync:(name:string)=>{
  if(name.endsWith("plan.json"))return JSON.stringify(fixture())
  if(name.endsWith("q1-en.json"))return '{"目标0":"Objective 0"}'
@@ -42,10 +56,16 @@ vi.mock("./storage/firestore",()=>({
  queryFirestoreCollection:async(key:string)=>key===mock.conflict?[{}]:[],
  readFirestoreDocumentWithMetadata:async(key:string)=>mock.docs.get(key),
  commitFirestoreDocuments:async(updates:{path:string,value:Record<string,unknown>}[])=>{
-   for(const update of updates)mock.docs.set(update.path,{value:update.value,updateTime:String(++mock.revision)})
+   return updates.map(update=>{
+     mock.docs.set(update.path,{value:update.value,updateTime:String(++mock.revision)})
+     if(update.path==="okrAdmin/config")mock.cfg=update.value as typeof mock.cfg
+     return String(mock.revision)
+   })
  }
 }))
+const initial=structuredClone(mock.cfg)
 afterEach(()=>{
+ mock.cfg=structuredClone(initial)
  mock.docs.clear()
  mock.conflict=""
  vi.unstubAllEnvs()

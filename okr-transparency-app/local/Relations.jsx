@@ -1,7 +1,7 @@
 import Copy from './Copy'
 import React,{useState} from 'react'
 import {Search,Plus,X} from 'lucide-react'
-import {byId,clean,needsTeam,teamMembers} from './model.mjs'
+import {byId,clean,needsTeam,retargets,rewords,teamMembers} from './model.mjs'
 
 const other='团队其他成果'
 const name=(ctx,id)=>byId(ctx.teams,id)?.name||'待确认'
@@ -237,7 +237,7 @@ function Write({ctx,g}){
     const changes=entries.map((item,i)=>{
       const fields={title:item.title.trim(),criterion:item.criterion.trim(),...(canAlign||!g?{supports:item.supports}:{}),
         ...(boardEdit?{boardGroup:group.trim()}:{group:group.trim()||other})}
-      if(g&&!personal)return {id:g.id,...fields}
+      if(g&&!personal)return {id:g.id,...fields,...(item.restated===undefined?{}:{restated:item.restated})}
       const owner=personal?actor:item.owner
       return {id:g?.id||'K'+Date.now().toString(36)+'-'+i,home:unit,team:item.destination||unit,awaiting:master&&!item.destination,
         mode:owner?'person':'lead',owner,editors:[],master,personal,lines:[],...fields}
@@ -274,7 +274,8 @@ function Write({ctx,g}){
         <input aria-label={i?'关键结果 KR '+(i+1):'关键结果 KR'} value={item.title} onChange={e=>update(i,{title:e.target.value})} placeholder="一句话写清结果、数量和期限"/>
         <label className="field">{support?'独立验收标准':'验收标准'}<textarea rows="2" value={item.criterion} onChange={e=>update(i,{criterion:e.target.value})}
           placeholder={support?'说明和总表不同的验收条件':'上面已写清时，无需重复填写'}/></label>
-        {review&&<p className="hint">原月报保留，验收标准有变时需复核。</p>}
+        {review&&ctx.db.reports.some(r=>r.id===g.id)&&rewords(g,item)&&<label className="row"><input type="checkbox" checked={item.restated??retargets(g,item)} onChange={e=>update(i,{restated:e.target.checked})}/>
+          <Copy en="The target itself changed. Submitted progress needs a review.">验收标准有实质变化，已填进展需要复核</Copy></label>}
         {!g&&master&&<label className="field"><Copy en="Lead team">主责团队</Copy><select value={item.destination} onChange={e=>update(i,{destination:e.target.value,owner:''})}><option value="">待团队承接</option>
           {teams.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>}
         {!g&&!personal&&<Person ctx={ctx} unit={master?item.destination:unit} value={item.owner} set={owner=>update(i,{owner})}/>}

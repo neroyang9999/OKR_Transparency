@@ -1,25 +1,40 @@
 import {localRuntime} from "@/lib/local-runtime"
-import {workspaceEnabled,isSameSitePost,registeredAccount} from "@/lib/quarter-access"
-import {readAdminConfig} from "@/lib/admin/config"
+import {workspaceEnabled,isSameSitePost,registeredAccount,workspaceReader} from "@/lib/quarter-access"
+import {appendAdminEvent,readAdminConfig,writeAdminConfig} from "@/lib/admin/config"
 import {canManageAdmin,resolveRequestAccess} from "@/lib/admin/permissions"
+import {allowedPeriodMoves,periodStageLabel} from "@/lib/period-stages"
 export const runtime="nodejs"
+const refuse=(error,status)=>Response.json({error},{status})
 export async function GET(req){
  if(!workspaceEnabled()||localRuntime()&&req.headers.get("host")!=="127.0.0.1:"+process.env.OKR_LOCAL_PORT)return new Response(null,{status:404})
- if(!localRuntime()&&!await registeredAccount())return new Response(null,{status:403})
+ if(!localRuntime()&&!await workspaceReader())return new Response(null,{status:403})
  const {readCalendar}=await import("@lab/store.mjs")
  return Response.json(await readCalendar(),{headers:{"Cache-Control":"private, no-store"}})
+}
+// The quarter before the workspace keeps its stage in the admin config. It only
+// moves between final updates and the archive; reopening its plan is not offered.
+async function settleOldQuarter(config,period,to,actor){
+ const row=config.periods.find(p=>p.id===period)
+ if(!["closing","locked"].includes(to)||!["closing","locked"].includes(row.status)||!allowedPeriodMoves(row,config.periods).some(m=>m.to===to)){
+   return refuse("该季度当前不能进行此操作，请刷新后核对",409)
+ }
+ await writeAdminConfig({...config,periods:config.periods.map(p=>p===row?{...p,status:to}:p)},actor)
+ const {readCalendar}=await import("@lab/store.mjs")
+ return Response.json(await readCalendar())
 }
 export async function POST(req){
  if(!workspaceEnabled()||!isSameSitePost(req))return new Response(null,{status:403})
  const config=await readAdminConfig()
  const local=localRuntime()
  const account=local?null:await registeredAccount(config)
- if(!(local?canManageAdmin(await resolveRequestAccess(req,config)):account?.role==="super_admin"))return Response.json({error:"请使用管理账号"},{status:403})
+ if(!(local?canManageAdmin(await resolveRequestAccess(req,config)):account?.role==="super_admin"))return refuse("请使用管理账号",403)
  try{
-   const {execute}=await import("@lab/store.mjs")
    const {period,rev,to,id,importQ1}=await req.json()
+   if(!local&&to&&config.periods.some(p=>p.id===period))return await settleOldQuarter(config,period,to,account.displayName)
+   const {execute}=await import("@lab/store.mjs")
    const action=importQ1===true?{type:"importQ1"}:to?{type:"phase",to,rev}:{type:"create",id}
    const result=await execute(local?req.cookies.get("okr-local")?.value||"":"",{period,month:1,adminCommand:true,actor:"管理视角",...action},account?.email)
+   if(!local&&to)await appendAdminEvent({type:"config.update",actor:account.displayName,status:"ok",message:period.toUpperCase().replace("-"," ")+" → "+periodStageLabel(to,"zh"),details:["periods"]}).catch(()=>{})
    return Response.json(result.state.calendar)
- }catch(e){return Response.json({error:local||e.name==="WorkflowError"?e.message:"保存失败，请重试"},{status:409})}
+ }catch(e){return refuse(local||["WorkflowError","AdminConfigConflictError"].includes(e.name)?e.message:"保存失败，请重试",409)}
 }

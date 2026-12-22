@@ -12,8 +12,9 @@ const completion=value=>value==null?'—':Number((value*100).toFixed(1))+'%'
 const memberHref=r=>r.owner
 const waitingName=english=>english?'Unassigned':'待确认团队'
 function asRecords(ctx,month){
-  const {rows,teams}=project(ctx.db,month)
-  const records=rows.map(g=>{
+  // Personal OKRs count towards their team here, as they do in earlier quarters.
+  const {rows,personalRows,teams}=project(ctx.db,month)
+  const records=[...rows,...personalRows].map(g=>{
     const teamId=scopeTeam(g)
     const team=teamId==='waiting'?waitingName(ctx.english):byId(teams,teamId).name
     const r=filed(g)?g.report:null
@@ -59,8 +60,8 @@ export function Statistics({ctx}){
     if(!period)return null
     const data=period.archive?.records
     if(period.archive&&!data?.length)return null
-    const items=period.archive ? data.filter(g=>g.kr&&g.objective_scope!=="member"&&(!team||g.team===team.name)) :
-      project(period,p.id===ctx.period?ctx.month:3).rows.filter(g=>!g.terminated&&!needsTeam(g)&&(!team||team.id===g.team))
+    const items=period.archive ? data.filter(g=>g.kr&&(!team||g.team===team.name)) :
+      (view=>[...view.rows,...view.personalRows])(project(period,p.id===ctx.period?ctx.month:3)).filter(g=>!g.terminated&&!needsTeam(g)&&(!team||team.id===g.team))
     const scores=items.map(g=>period.archive?g.score:g.finalScore==null?null:g.finalScore/100).filter(Number.isFinite)
     const mean=scores.length?scores.reduce((n,v)=>n+v,0)/scores.length:null
     return {id:p.id,label:p.shortLabel,mean,count:items.length,scored:scores.length,stage:p.status,archive:!!period.archive}
@@ -116,7 +117,7 @@ export function Statistics({ctx}){
           <div>
             <h2 className="text-base font-semibold text-slate-950">{lang === "en" ? "Period Trend" : "周期趋势"}</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              {trend==="quarter"?(ctx.english?"Mean of scored team KRs. Personal and unassigned results are excluded.":"仅统计已计分的团队 KR，不含个人和未分配项。"):(ctx.english?"Monthly update coverage":"按月查看已更新、待更新和免更新的 KR 数。")}
+              {trend==="quarter"?(ctx.english?"Mean of scored KRs, personal ones included. Unassigned results are excluded.":"仅统计已计分的 KR，包含个人 KR，不含未分配项。"):(ctx.english?"Monthly update coverage":"按月查看已更新、待更新和免更新的 KR 数。")}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2"><Badge tone="gray">{selectedTeam}</Badge>

@@ -10,6 +10,23 @@ export const admin='管理视角'
 export const months=[1,2,3]
 export const clean=list=>[...new Set(list.filter(Boolean))]
 export const byId=(items,id)=>items.find(i=>i.id===id)
+// Shown to the person as written. Any other error is reported as a generic failure.
+export function fail(message,code){throw Object.assign(Error(message),{name:'WorkflowError',...(code?{code}:{})})}
+const day=86400000
+// Both offices share one reporting calendar, so a month never differs by browser.
+function monthOf(period,time){
+  const [year,quarter]=period.split('-q').map(Number)
+  const today=new Date(time+8*3600000)
+  return Math.min(3,Math.max(1,(today.getUTCFullYear()-year)*12+today.getUTCMonth()-3*(quarter-1)+1))
+}
+export const currentMonth=(period,now=Date.now())=>monthOf(period,now)
+// Results are written at month end or in the first days of the next month.
+export const reportingMonth=(period,now=Date.now())=>monthOf(period,now-10*day)
+/** False while the quarter's first month has only just begun, when nothing can be late yet. */
+export function reportsExpected(period,now=Date.now()){
+  const [year,quarter]=period.split('-q').map(Number)
+  return now-10*day>=Date.UTC(year,3*(quarter-1),1)-8*3600000
+}
 const legacyIssue=(r,kind)=>({id:[r.id,r.month,r.version,kind].join(':'),kind,text:r[kind].trim(),month:r.month,by:r.by})
 // A backfill of the same issue must use the ID that later resolutions already reference.
 export function laterIssue(db,id,month,kind,text){
@@ -41,7 +58,7 @@ function followState(db,changes,g,month,criteriaKey){
     }
     for(const e of changes){
       if(e.month!==n)continue
-      if(e.changes?.some(x=>x.id===g.id&&(x.criteriaRevision||x.cadence==='monthly')))accepted=null
+      if(e.changes?.some(x=>x.id===g.id&&(x.criteriaRevision&&x.criteriaRevision!==accepted?.criteriaKey||x.cadence==='monthly')))accepted=null
       if(e.follow?.id!==g.id)continue
       for(const id of e.follow.close||[])open.delete(canonical.get(id)||id)
       for(const issue of e.follow.add||[])add(issue)
@@ -74,14 +91,15 @@ function planAt(db,month){
     const seen=new Set()
     let node=byId(teams,id)
     while(node?.mergedInto){
-      if(seen.has(node.id))throw Error('团队不能循环合并')
+      if(seen.has(node.id))fail('团队不能循环合并')
       seen.add(node.id)
       node=byId(teams,node.mergedInto)
-      if(!node)throw Error('找不到合并后的团队')
+      if(!node)fail('找不到合并后的团队')
     }
     return node?.id||id
   }
-  for(const team of teams)if(team.mergedInto){
+  // Merges now write the combined roster once. Older ones never did, so derive it for them.
+  for(const team of teams)if(team.mergedInto&&!team.membersMoved){
     const target=byId(teams,destination(team.id))
     target.members=clean([...(target.members||[]),team.lead,...(team.members||[])]).filter(n=>n!==target.lead)
   }
@@ -148,7 +166,17 @@ export function newQuarter(period,source,by){
   return {period,stage:'setting',startTeams,people:base.people,orgRevision:source.orgRevision,names:source.names,rev:0,reports:[],
     events:[{label:'创建 '+periodName(period)+' 工程总表',by,month:1,at:Date.now(),changes:[],affected:[]}]}
 }
-export function canWrite(g,actor){return !needsTeam(g)&&!g.terminated&&!!g.owner&&!g.archived&&['active','closing'].includes(g.stage)&&(g.owner===actor||(!g.personal&&(actor===admin||g.editors.includes(actor))))}
+const figures=text=>(text||'').match(/\d+(?:[.,]\d+)*/g)?.join(' ')||''
+/** Whether the wording of a KR was touched at all, and whether its figures were. New figures usually mean a new target. */
+export const rewords=(prev,next)=>['title','criterion'].some(k=>next[k]!==undefined&&normalize(prev[k])!==normalize(next[k]))
+export const retargets=(prev,next)=>['title','criterion'].some(k=>next[k]!==undefined&&figures(prev[k])!==figures(next[k]))
+const takesReports=g=>!needsTeam(g)&&!g.terminated&&!!g.owner&&!g.archived&&['active','closing'].includes(g.stage)
+/** This person's own reporting work: what they own or contribute to. */
+export function canWrite(g,actor){return takesReports(g)&&(g.owner===actor||(!g.personal&&(actor===admin||g.editors.includes(actor))))}
+/** Who may file, including on someone's behalf. Task lists stay with canWrite so that nobody inherits a whole team's to-dos. */
+export function canFill(g,actor,power={}){
+  return canWrite(g,actor)||takesReports(g)&&(!!power.admin||!g.personal&&(g.latestLead===actor||!!power.director&&!!g.master))
+}
 export function planOwner(g){return g.owner||(needsTeam(g)?g.sourceOwner:'')||''}
 export function needsTeam(g){return g.master&&g.team==='eng'&&(g.awaiting||!!g.suggest&&g.suggest!=='eng')}
 export const required=g=>!g.archived && g.stage!=='setting' && !needsTeam(g) && !g.exempt && !g.terminated
@@ -160,8 +188,9 @@ export const scopeTeam=g=>needsTeam(g)?'waiting':g.team
 export const leads=(teams,actor,unit)=>!!unit&&byId(teams,unit)?.lead===actor&&unit!=='eng'
 // Keep numeric separators so a revised target such as 3.5% cannot match 35%.
 export const normalize=s=>(s||'').toLowerCase().replace(/[\s。；：;:]|[.，,](?!\d)/gu,'')
-export function canConfirm(g,teams,actor){
+export function canConfirm(g,teams,actor,power={}){
   if(g.archived||!['active','closing'].includes(g.stage))return false
+  if(power.admin)return true
   if(g.personal)return g.owner===actor
   if(actor===admin)return true
   // Editing the historical facts does not grant authority over a successor's tasks.
@@ -177,10 +206,10 @@ export const acceptanceConflict=pct=>pct!==''&&pct!=null&&Number(pct)<100
 const acceptedRecord=(g,r,month,by,note)=>({month,by,at:Date.now(),criteriaKey:g.criteriaKey,actual:r.actual,pct:r.pct,
   acceptNote:acceptanceConflict(r.pct)?note.trim():''})
 const acceptanceLabel=r=>r.acceptNote?'已确认验收 · '+r.pct+'% · 例外原因：'+r.acceptNote:'已确认验收'
-export function confirmChange(db,month,id,actor,action,issueId,acceptNote=''){
+export function confirmChange(db,month,id,actor,action,issueId,acceptNote='',power={}){
   const {teams,rows,personalRows}=project(db,month)
   const g=byId(rows,id)||byId(personalRows,id)
-  if(!g||!canConfirm(g,teams,actor)||g.terminated&&action!=='resolve')return false
+  if(!g||!canConfirm(g,teams,actor,power)||g.terminated&&action!=='resolve')return false
   if(action==='resolve'){
     const item=byId(g.issues,issueId)
     if(!item)return false
@@ -195,18 +224,18 @@ export function confirmChange(db,month,id,actor,action,issueId,acceptNote=''){
   }else return false
   return true
 }
-export function saveReports(db,month,items,actor){
+export function saveReports(db,month,items,actor,power={}){
   const result={ok:[],errors:{}}
   const {teams,rows,personalRows}=project(db,month)
   for(const item of items){
     const {id,same,version}=item, g=byId(rows,id)||byId(personalRows,id)
-    if(!g||!canWrite(g,actor)||!g.owner){result.errors[id]='责任已调整，请重新核对';continue}
+    if(!g||!canFill(g,actor,power)){result.errors[id]='责任已调整，请重新核对';continue}
     if((g.report?.version||0)!==version){result.errors[id]='此行已被更新，请核对最新内容';continue}
     if(g.criteriaKey!==item.criteriaKey){result.errors[id]='验收口径有变化，请核对后再提交';continue}
     if(g.accepted){result.errors[id]='该项已验收，请先恢复月度更新';continue}
     if(item.followKey!==undefined&&item.followKey!==g.followKey){result.errors[id]='跟进事项或验收状态已变化，请重新核对。';continue}
     const close=item.resolved||[]
-    if((close.length||item.accept)&&!canConfirm(g,teams,actor)){result.errors[id]='当前身份不能确认解决或验收';continue}
+    if((close.length||item.accept)&&!canConfirm(g,teams,actor,power)){result.errors[id]='当前身份不能确认解决或验收';continue}
     if(close.some(key=>!byId(g.issues,key))){result.errors[id]='跟进事项有变化，请重新核对';continue}
     if(item.accept&&db.reports.some(r=>r.id===id&&r.month>month)){result.errors[id]='请在最新进展月确认验收';continue}
     const actual=item.actual?.trim()
@@ -215,6 +244,7 @@ export function saveReports(db,month,items,actor){
       result.errors[id]='上月结果已变更，请重新核对后再沿用';continue
     }
     if(!actual||(pct!==null&&(!Number.isFinite(pct)||pct<0||pct>100))){result.errors[id]='请核对实际值和百分比';continue}
+    if([actual,item.risk,item.decision].some(v=>v?.length>2000)){result.errors[id]='单项内容请控制在 2000 字以内';continue}
     if(item.accept&&acceptanceConflict(pct)&&!item.acceptNote?.trim()){result.errors[id]='完成度低于 100%，请说明验收例外原因';continue}
     const retained=g.issues.filter(i=>!close.includes(i.id))
     const add=[]
@@ -242,17 +272,17 @@ export function saveReports(db,month,items,actor){
   return result
 }
 export function validate(db){
-  if(db.archive)throw Error('历史快照只读')
+  if(db.archive)fail('历史快照只读')
   for(const m of months){
     const {rows:shared,personalRows,teams}=project(db,m)
     const rows=[...shared,...personalRows]
     for(const g of personalRows){
-      if(g.master||g.mode!=='person'||g.editors.length||g.supports.some(id=>!byId(shared,id)))throw Error('个人 KR 只能支持同季度的公开团队结果')
+      if(g.master||g.mode!=='person'||g.editors.length||g.supports.some(id=>!byId(shared,id)))fail('个人 KR 只能支持同季度的公开团队结果')
     }
     for(const items of [teams,rows]){
       const seen=new Set()
       function visit(node,path){
-        if(!node||path.has(node.id))throw Error('调整后出现无效引用或循环，请检查 '+m+' 月的关系')
+        if(!node||path.has(node.id))fail('调整后出现无效引用或循环，请检查 '+m+' 月的关系')
         if(seen.has(node.id))return
         const parents=items===teams?[node.parent].filter(Boolean):node.supports
         for(const key of parents)visit(byId(items,key),new Set([...path,node.id]))
@@ -263,11 +293,11 @@ export function validate(db){
     const distinct=new Set()
     for(const g of rows){
       const key=JSON.stringify([g.personal?g.owner:null,g.team,normalize(g.title),normalize(g.criterion)])
-      if(distinct.has(key))throw Error('本组已有相同的结果和验收标准，请使用已有 KR')
+      if(distinct.has(key))fail('本组已有相同的结果和验收标准，请使用已有 KR：'+g.title)
       distinct.add(key)
     }
-    if(rows.some(g=>!byId(teams,g.team)||(!g.owner&&!needsTeam(g))))throw Error('请补全主责团队及负责人')
-    if(teams.some(t=>t.lead===admin)||rows.some(g=>g.owner===admin))throw Error('请用真实姓名或演示姓名，不可使用管理视角作为姓名')
-    if(clean(teams.map(t=>t.name.toLowerCase())).length!==teams.length)throw Error('已有同名团队')
+    if(rows.some(g=>!byId(teams,g.team)||(!g.owner&&!needsTeam(g))))fail('请补全主责团队及负责人')
+    if(teams.some(t=>t.lead===admin)||rows.some(g=>g.owner===admin))fail('请用真实姓名或演示姓名，不可使用管理视角作为姓名')
+    if(clean(teams.map(t=>t.name.toLowerCase())).length!==teams.length)fail('已有同名团队')
   }
 }

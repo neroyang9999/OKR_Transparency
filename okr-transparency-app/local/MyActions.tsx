@@ -3,10 +3,31 @@ import React from "react";
 import { ArrowDownUp, ArrowRight, ArrowUpRight, ChartNoAxesColumn, ChevronDown, GitBranch } from "lucide-react";
 import s from "@/app/my/actions.module.css";
 import { HistoryPanel } from "@/app/my/history-panel";
+import { quarterStatusOf } from "@/app/my/quarter";
 import { Badge } from "@/components/ui/badge";
 import { teamColor, teamInitials } from "@/lib/team-colors";
-import { byId, due, filed, needsTeam, planKey, required, scopeTeam, watch } from "./model.mjs";
+import { byId, due, filed, needsTeam, required, scopeTeam, watch } from "./model.mjs";
 import { ProgressPicker, progressSummary, ResultLine } from "./Progress";
+
+// The quarter before the workspace reports on its own board. Its last month is still open when Q1 starts.
+function EarlierReports({ ctx, text }) {
+  const open = ctx.calendar.periods.some(p => p.id === "2026-q4" && ["active","closing"].includes(quarterStatusOf(p) ?? ""));
+  const [due, setDue] = React.useState({ mine: 0, others: 0 });
+  React.useEffect(() => {
+    if (!open) return;
+    let live = true;
+    fetch("/api/engineering/month?period=2026-q4&due=1", { cache: "no-store" })
+      .then(r => r.ok ? r.json() : null).then(value => { if (live && value) setDue(value); }).catch(() => {});
+    return () => { live = false; };
+  }, [open]);
+  if (!open || !due.mine && !due.others) return null;
+  return <a className="mb-3 flex items-center justify-between rounded-lg border border-amber-200 bg-amber-50 px-5 py-3 text-sm text-amber-900"
+    href={"/engineering?period=2026-q4&tab=monthly&month=12"+(ctx.english?"&lang=en":"")}>
+    <span>{due.mine ? text(`2026 Q4 还有 ${due.mine} 条 12 月进展待填`,`${due.mine} December updates due for 2026 Q4`)
+      : text(`2026 Q4 工程总表 12 月还有 ${due.others} 条待填`,`${due.others} December updates open on the 2026 Q4 master`)}</span>
+    <span className="font-medium">{text("去填写","File now")}</span>
+  </a>;
+}
 
 export default function MyActions({ ctx }) {
   const { actor, rows, teams, month, candidates, drafts, english, open, openGoal, go } = ctx;
@@ -31,11 +52,15 @@ export default function MyActions({ ctx }) {
     }
     return list
   })
+  // Written for a team that no longer exists or that this person has left, with nowhere to continue it.
+  const leftBehind = archived ? [] : Object.entries(current().drafts as Record<string,{body?:{groups?:unknown[]}}>).flatMap(([key,entry]) =>
+    key.startsWith("personal:") && entry.body?.groups?.length && !teams.some(t => key===draftKey("personal",t.id)) ? [{key,entry}] : []);
   const teamName = g => needsTeam(g) ? text("待确认团队", "Unassigned") : byId(teams, g.team)?.name || text("个人", "Personal");
   const leads = teams.filter(team => team.id !== "eng" && (manager || team.lead === actor));
   const tl = !manager && leads.length > 0;
   const planner = ctx.canPlan && !manager && !tl;
   const publicCount = rows.filter(g => needsTeam(g) && !g.suggest && !candidates.some(c => c.match === g.id)).length;
+  const claimable = tl && ctx.editable ? publicCount : 0;
   const claims = rows.flatMap(g => {
     const draft = candidates.find(c => c.match === g.id && leads.some(t => t.id === c.home));
     const unit = draft?.home || g.suggest;
@@ -61,7 +86,7 @@ export default function MyActions({ ctx }) {
     ...(!overview && (!tl || ownIssues.length) ? [{id:"issues", label:text("仍需处理","Open issues"), items:ownIssues}] : []),
     ...(ctx.publishedPersonal.length?[{id:'memberGoals',label:text('组员目标','Member OKRs'),items:ctx.publishedPersonal}]:[]),
     ...(ctx.editable && leads.length ? [{id:"claim", label:text("待我确认","Assignments"), items:claims}] : []),
-    ...(waiting.length ? [{id:"draftPlans",label:text("待发布","Drafts"),items:waiting}] : []),
+    ...(waiting.length+leftBehind.length ? [{id:"draftPlans",label:text("待发布","Drafts"),items:[...waiting,...leftBehind]}] : []),
     { id:"owned", label:manager ? text("全部 KR","All KRs") : text("我的 KR","My KRs"), items:mine }
   ];
   const recommended = tl && !overview && !mineToFill.length ? (members.some(watch) ? "members" : claims.length ? "claim" : ownIssues.length ? "issues" : members.length ? "members" : "followup") : "followup";
@@ -123,6 +148,19 @@ export default function MyActions({ ctx }) {
 
   return <div className={s.desk}>
     {header}
+    {ctx.viewer && <p role="status" className="mb-3 rounded-lg border border-border bg-white px-5 py-3 text-sm text-slate-600">
+      {text("当前账号可以查看全部 OKR，还不能填写。需要填写时请联系管理员开通账号。","You can view every OKR but cannot edit yet. Ask an administrator to set up your account.")}</p>}
+    <EarlierReports ctx={ctx} text={text}/>
+    {ctx.missed.map(item=><button key={item.month} className="mb-3 flex w-full items-center justify-between rounded-lg border border-amber-200 bg-amber-50 px-5 py-3 text-sm text-amber-900"
+      onClick={()=>{ctx.setTab("monthly");ctx.setMonth(item.month);setTab("followup")}}>
+      <span>{text(`${monthName(item.month)}还有 ${item.count} 条未填`,`${item.count} not filed for ${monthName(item.month)}`)}</span>
+      <span className="font-medium">{text("去补填","File now")}</span>
+    </button>)}
+    {claimable > 0 && <button className="mb-3 flex w-full items-center justify-between rounded-lg border border-border bg-white px-5 py-3 text-sm text-slate-700"
+      onClick={()=>open("pick","",{unit:leads.find(t=>t.id===ctx.team?.id)?.id || leads[0].id})}>
+      <span>{text(`总表还有 ${claimable} 条 KR 没有主责团队，可认领`,`${claimable} master KRs have no team yet`)}</span>
+      <span className="font-medium text-blue-700">{text("查看","View")}</span>
+    </button>}
     <details className={s.more}>
       <summary>{text("概览与对齐","Overview & alignment")}<ChevronDown size={15}/></summary>
       <aside className={s.sidebar}>
@@ -173,13 +211,17 @@ export default function MyActions({ ctx }) {
       {active.id==="draftPlans"?waiting.map(item=><button key={item.key} className="flex w-full items-center justify-between border-b border-border px-5 py-4 text-sm" onClick={()=>{
         if(!ctx.editable){ctx.open('held','',{saved:current().drafts[item.key].body});return}
         if(item.team.lead!==actor&&!manager&&!item.personal){ctx.open('held','',{saved:current().drafts[item.key].body});return}
-        ctx.setMonth(item.month)
+        ctx.setMonth(Math.max(item.month,ctx.thisMonth))
         ctx.setPlanning({unit:item.team.id,personal:item.personal})
         window.scrollTo(0,0)
       }}>
         <span>{item.personal?text("个人 OKR","Personal OKRs"):item.team.name} · {ctx.periodLabel} · {monthName(item.month)}</span>
         <span className="text-blue-700">{text("查看草稿","Review draft")}</span>
-      </button>):!tasks.length && <div className="px-5 py-7 text-center text-sm text-muted-foreground">{briefing
+      </button>).concat(leftBehind.map(({key,entry})=><button key={key} className="flex w-full items-center justify-between border-b border-border px-5 py-4 text-sm"
+        onClick={()=>ctx.open('held','',{saved:entry.body,discard:key.slice("personal:".length)})}>
+        <span>{text("原团队的个人草稿 · 只读，可复制","Personal draft from a former team · Read-only")}</span>
+        <span className="text-blue-700">{text("查看草稿","Review draft")}</span>
+      </button>)):!tasks.length && <div className="px-5 py-7 text-center text-sm text-muted-foreground">{briefing
         ? text("暂无待决策、风险或待复核事项。","No decisions, risks or reviews to follow up.")
         : !overview && active.id==="followup" ? <>{text("本月没有需要你填写的 KR。","No updates due from you this month.")}
           {!!ownIssues.length && <button className="ml-2 text-blue-700" onClick={()=>setTab("issues")}>{text("查看仍需处理的事项","View open issues")}</button>}</>
@@ -244,7 +286,7 @@ export default function MyActions({ ctx }) {
               {g.review && <Badge tone="yellow">{text("待复核","Review")}</Badge>}
               {g.decision && <Badge tone="blue">{text("待决策","Decision")}</Badge>}
               {g.risk && <Badge tone="red">{text("有风险","At risk")}</Badge>}
-              {g.personal ? <Badge tone="blue">{text("个人 KR · 本人与直属 TL","Personal KR · Owner and TL")}</Badge> :
+              {g.personal ? <Badge tone="blue">{text("个人 KR","Personal KR")}</Badge> :
                 !manager && active.id==="owned" && <Badge tone="gray">{g.owner===actor
                   ? text("团队 KR · 主责","Team KR · Owner") : text("团队 KR · 协作更新","Team KR · Contributor")}</Badge>}
             </h3>

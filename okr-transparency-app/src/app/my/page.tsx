@@ -11,9 +11,13 @@ import { MemberRoster } from "./member-roster";
 import { previewObjectives } from "@/lib/okr/member-preview";
 import { teamColor, teamInitials } from "@/lib/team-colors";
 import { AppShell } from "@/components/app-shell";
-import { englishCopy, previewEnabled } from "@/lib/engineering/preview";
+import { getPageAccess } from "@/lib/admin/page-access";
+import { decemberDue } from "@/lib/engineering/live-months";
+import { engineeringLive, englishCopy, previewEnabled, q4Plan } from "@/lib/engineering/preview";
 import { previewSession } from "@/lib/engineering/session";
 import { EngineeringActions } from "../engineering/my-actions";
+import { activePeriod } from "../engineering/model";
+import { localizedQ4 } from "../engineering/q4-english";
 import { LoginPanel } from "@/components/login-panel";
 import { Badge } from "@/components/ui/badge";
 import { loadPersonNames } from "@/lib/admin/person-names";
@@ -83,6 +87,9 @@ export default async function MyActionsPage({
   const canPromptForKrs = canPromptForMyKrs(adminConfig, access);
   const draftTeams = adminConfig.teams.filter(team =>
     team.enabled && getTeamEditPolicy(adminConfig, team.name, access).canEdit);
+  // 2026 Q4 is reported on the Engineering master. Team OKRs hold the same results, so
+  // listing both would ask for every one of them twice.
+  const reportsOnMaster = selectedId === activePeriod && !archived && engineeringLive();
   const loadQuarter = async (period: Period): Promise<PeriodSection> => {
     const okrOpen = allowsOkrEdits(period.status);
     const [stored, saved, progressNotes] = await Promise.all([
@@ -111,13 +118,17 @@ export default async function MyActionsPage({
       publications: showTeams ? teamPublications(adminConfig, access, records, drafts) : [],
       attentionIds,
       updateDueIds,
-      priorityKrs: data.ownedKrs.filter((item) => updateDueIds.has(item.record.okr_id) || attentionIds.has(item.record.okr_id)),
-      needsOkrs: okrOpen && canPromptForKrs && data.ownedKrs.length === 0 && !data.pendingReviews.some(item => item.ownerEmail)
+      priorityKrs: reportsOnMaster ? [] : data.ownedKrs.filter((item) => updateDueIds.has(item.record.okr_id) || attentionIds.has(item.record.okr_id)),
+      needsOkrs: !reportsOnMaster && okrOpen && canPromptForKrs && data.ownedKrs.length === 0 && !data.pendingReviews.some(item => item.ownerEmail)
     };
   };
 
   const copy = copies[lang];
-  const current = selectedPeriod ? await loadQuarter(archived ? { ...selectedPeriod, status: "locked" } : selectedPeriod) : null;
+  const [current, december] = await Promise.all([
+    selectedPeriod ? loadQuarter(archived ? { ...selectedPeriod, status: "locked" } : selectedPeriod) : null,
+    reportsOnMaster ? loadDecember(lang) : null
+  ]);
+  const decemberKrs = december?.mine ?? [];
   const followUpCount = current?.priorityKrs.length ?? 0;
   const ownedCount = current?.data.ownedKrs.length ?? 0;
   const reviewCount = current?.data.pendingReviews.length ?? 0;
@@ -127,7 +138,7 @@ export default async function MyActionsPage({
   const name = access.displayName || access.email;
   // A KR can need both an update and a decision. Only count it once in the inbox.
   const filters = [
-    { id: "followup", label: copy.followUp, count: followUpCount },
+    { id: "followup", label: copy.followUp, count: followUpCount + decemberKrs.length },
     { id: "review", label: copy.review, count: reviewCount },
     ...(current?.needsOkrs ? [{ id: "fill", label: copy.fillBadge, count: 1 }] : []),
     ...(ownedCount > followUpCount ? [{ id: "owned", label: copy.myKrs, count: ownedCount }] : []),
@@ -136,6 +147,8 @@ export default async function MyActionsPage({
   const active = filters.find(filter => filter.id === query.filter) ?? filters[0];
   const owned = archived || active.id === "owned";
   const recent = query.sort === "recent";
+  const decemberNote = december?.failed ? copy.decemberFailed : december?.others ? copy.decemberOthers(december.others) : "";
+  const showDecember = !showTeams && active.id === "followup" && (decemberKrs.length > 0 || !!decemberNote);
   const viewHref = (filter: string, byDate: boolean) => {
     const params = new URLSearchParams({period:selectedId});
     if (filter !== "followup") params.set("filter", filter);
@@ -238,12 +251,38 @@ export default async function MyActionsPage({
               <ArrowDownUp size={15}/>{recent ? copy.lastActivity : english ? "Priority" : "按优先级"}
             </Link>}
           </div>
-          {!showTeams && !active.count && <EmptyState text={active.id === "review" ? copy.noDrafts : !ownedCount ? copy.noOwnedKrs : copy.noTodo} />}
+          {showDecember && <section className="border-b border-border last:border-b-0">
+            {decemberKrs.map(kr => (
+              <article key={kr.id} className={s.row}>
+                <span className={s.avatar} aria-hidden><PenLine size={18}/></span>
+                <div>
+                  <h3><Link href={decemberHref(lang, kr.id)} prefetch={false}>{kr.title}</Link><Badge tone="yellow">{copy.decemberBadge}</Badge></h3>
+                  <p>{copy.decemberSource} / {kr.group}</p>
+                </div>
+                <Link className={s.action} href={decemberHref(lang, kr.id)} prefetch={false}>{copy.decemberAction}</Link>
+              </article>
+            ))}
+            {decemberNote && <Link className="block border-t border-border px-5 py-3 text-sm text-blue-700 first:border-t-0 hover:underline" href={decemberHref(lang)} prefetch={false}>{decemberNote}</Link>}
+          </section>}
+          {!showTeams && !active.count && !showDecember && <EmptyState text={active.id === "review" ? copy.noDrafts : !ownedCount && !reportsOnMaster ? copy.noOwnedKrs : copy.noTodo} />}
           {current && renderTasks(current)}
         </section>}
       </div>
     </AppShell>
   );
+}
+
+async function loadDecember(lang: Lang) {
+  try {
+    // Saving checks the stored configuration, so this must not use the quarter projection the page renders with.
+    const { access, adminConfig } = await getPageAccess();
+    const english = lang === "en";
+    return access && await decemberDue(access, adminConfig, localizedQ4({ ...q4Plan(), ...englishCopy(english, "q4") }, english));
+  } catch {
+    // This list is all that Q4 shows, so an outage must not read as "nothing to do".
+    console.warn("December key results unavailable in My Actions");
+    return { mine: [], others: 0, failed: true };
+  }
 }
 
 function PublicationBadge({ published, hasDraft, english }: {
@@ -457,6 +496,11 @@ function teamEditHref(team: string, periodId: string, lang: Lang) {
   return hrefWithLang(`/?team=${encodeURIComponent(team)}&period=${encodeURIComponent(periodId)}&mode=edit`, lang);
 }
 
+function decemberHref(lang: Lang, id?: string) {
+  const params = new URLSearchParams({ period: activePeriod, tab: "monthly", month: "12", ...(id ? { edit: id } : {}) });
+  return hrefWithLang(`/engineering?${params}`, lang);
+}
+
 function alignmentHref(team: string, periodId: string, lang: Lang) {
   return hrefWithLang(`/map?team=${encodeURIComponent(team)}&period=${encodeURIComponent(periodId)}`, lang);
 }
@@ -491,7 +535,12 @@ const copies = {
     fillBadge: "待填写",
     fillTitle: (period: string) => `填写 ${period} 的 KR`,
     fillDescription: "这个周期里还没有你负责的 KR。",
-    fillAction: "去填写"
+    fillAction: "去填写",
+    decemberBadge: "12 月待填",
+    decemberSource: "工程总表",
+    decemberAction: "填报 12 月",
+    decemberOthers: (count: number) => `工程总表 12 月另有 ${count} 条待填`,
+    decemberFailed: "暂时读不到 12 月待填项，请到工程总表查看"
   },
   en: {
     myKrs: "My KRs",
@@ -516,6 +565,11 @@ const copies = {
     fillBadge: "To write",
     fillTitle: (period: string) => `Add your ${period} KRs`,
     fillDescription: "You do not own any KRs in this period yet.",
-    fillAction: "Add KRs"
+    fillAction: "Add KRs",
+    decemberBadge: "December due",
+    decemberSource: "Engineering OKRs",
+    decemberAction: "Update Dec",
+    decemberOthers: (count: number) => `${count} more December update${count === 1 ? "" : "s"} due in Engineering OKRs`,
+    decemberFailed: "December updates could not be loaded. Check Engineering OKRs."
   }
 } as const;

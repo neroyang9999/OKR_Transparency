@@ -6,6 +6,7 @@ import { localRuntime } from "@/lib/local-runtime";
 import { getCalendar } from "@/lib/quarter-workspace";
 import { teamQuarterConfig } from "@/lib/team-quarters";
 import { directEngineering } from "@lab/team-structure.mjs";
+import { needsTeam } from "@lab/model.mjs";
 import { isSameSitePost } from "@/lib/quarter-access";
 import { rosterFor, type RosterTeam } from "@/lib/organization-versions";
 import { organizationForQuarter } from "@/lib/team-organization";
@@ -39,13 +40,15 @@ async function handle(request:NextRequest, post:boolean) {
   const snapshot = native ? null : await readPeriodSnapshotState(period,effective);
   const records = (snapshot?.records ?? []).filter(r=>r.team===team.name);
   const personal = workspace?.view.personalRows.filter(g=>g.team===team.id) ?? [];
-  const version = fingerprint([period,month,team.id,config.revision,workspace?.headRevision,workspace?.rev,snapshot?.revision]);
+  const version = fingerprint([period,month,team.id,config.revision,workspace?.rev,snapshot?.revision]);
   const source: HandoffSource = {
-    version,team,month,personal:workspace ? personal.length : records.filter(r=>r.objective_scope==="member"&&r.kr).length,
+    version,team,month,native,personal:workspace ? personal.length : records.filter(r=>r.objective_scope==="member"&&r.kr).length,
     results:workspace ? workspace.view.rows.filter(g=>g.team===team.id&&!g.terminated).map(g=>({
-      id:g.id,title:g.title,owner:g.owner,score:g.finalScore,risk:!!g.risk,decision:!!g.decision
+      id:g.id,title:g.title,owner:g.owner,email:workspace.emails.get(g.owner)??"",named:g.mode==="person",
+      score:g.finalScore,risk:!!g.risk,decision:!!g.decision
     })) : records.filter(r=>r.kr&&r.objective_scope!=="member").map(r=>({
-      id:r.okr_id,title:r.kr,owner:r.owner,score:r.score===null?null:Math.round(r.score*100),risk:!!r.risks,decision:!!r.decisions_needed
+      id:r.okr_id,title:r.kr,owner:r.owner,email:config.users.find(u=>u.enabled&&u.displayName===r.owner)?.email??"",named:false,
+      score:r.score===null?null:Math.round(r.score*100),risk:!!r.risks,decision:!!r.decisions_needed
     }))
   };
   if (!post) return NextResponse.json({source,teams},{headers:{"Cache-Control":"no-store"}});
@@ -63,35 +66,46 @@ async function handle(request:NextRequest, post:boolean) {
   const stale = () => fail("数据已变更，请重新预览",409);
   try {
     if (workspace) {
-      const moved = new Map(plan.moves.map(m=>[m.id,m.target]));
-      const changes = plan.moves.map(m => {
+      const { runWorkspaceHandoff, workspaceRoster } = await import("@lab/store.mjs");
+      const full = input.mode==="full";
+      const roster = split ? [...plan.destinations.values()] : [];
+      const unknown = [...new Set([...roster.flatMap(t=>[t.lead,...t.members]),...plan.moves.map(m=>m.assignee)])]
+        .filter(email=>!workspace.people.get(email));
+      if (unknown.length) return fail(config.users.filter(u=>unknown.includes(u.email)).map(u=>u.displayName||u.email).join("、")+" 的账号尚未同步到该季度，请核对账号后重试");
+      const changes: {id:string;team?:string;mode?:string;owner?:string;home?:string;suggest?:string}[] = plan.moves.map(m => {
         const prior = workspace.view.rows.find(g=>g.id===m.id)!;
-        return {id:m.id,team:m.target.id,mode:"lead",owner:workspace.people.get(m.target.lead),
-          ...(!prior.master && prior.home===team.id ? {home:m.target.id} : {})};
+        return {id:m.id,team:m.target.id,mode:m.named&&!m.changed?"person":"lead",owner:workspace.people.get(m.assignee),
+          ...((full||!prior.master) && prior.home===team.id ? {home:m.target.id} : {}),
+          ...(prior.suggest===team.id ? {suggest:m.target.id} : {})};
       });
       const personalMoves: {id:string;team:string;home:string}[] = [];
       if (split) {
         for (const g of personal) {
           const email = workspace.emails.get(g.owner);
           const dest = email && plan.destinations.get(input.people[email]);
-          if (!dest) return fail("无法解析个人目标归属，请核对成员");
-          if (dest.id!==team.id) personalMoves.push({id:g.id,team:dest.id,home:dest.id});
+          // Personal goals of someone who already left go to the first receiving team, so that they stay readable.
+          const target = dest || (full ? roster[0] : undefined);
+          if (target && target.id!==team.id) personalMoves.push({id:g.id,team:target.id,home:target.id});
         }
+      }
+      if (full) {
+        // A later month that already sets the roster of a receiving team would drop the people joining it now.
+        const later = month<3 ? (await workspaceRoster(period,config,3)).teams : teams;
+        const at = (list:RosterTeam[],id?:string) => list.find(t=>t.id===id);
+        const clash = input.teams.find(t=>JSON.stringify(at(later,t.id))!==JSON.stringify(at(teams,t.id)));
+        if (clash) return fail(`${at(teams,clash.id)!.name} 在后续月份已有组织调整，请先核对`);
+        if (workspace.view.rows.some(g=>g.terminated&&[g.team,g.home,g.suggest].includes(team.id))) return fail("该队有已终止的历史 KR，请保留原团队或改在下一季度拆分");
+        // KRs handed over earlier still name this team as their origin, which would keep it from retiring.
         for (const g of workspace.view.rows) {
-          if (g.team!==team.id || moved.has(g.id)) continue;
-          if (g.terminated && input.mode==="full") return fail("该队有已终止的历史 KR，请保留原团队或改在下一季度拆分");
-          if (!g.terminated && g.mode==="person" && input.people[workspace.emails.get(g.owner)]!==team.id) {
-            return fail("留在原队的 KR 负责人已转出，请核对分配");
-          }
+          if (g.team===team.id || ![g.home,g.suggest].includes(team.id)) continue;
+          if (needsTeam(g)) return fail(`总表 KR「${g.title}」还在等 ${team.name} 承接，请先改派`);
+          changes.push({id:g.id,...(g.home===team.id?{home:g.team}:{}),...(g.suggest===team.id?{suggest:g.team}:{})});
         }
       }
       plan.preview.personal = personalMoves.length;
       const key=token(workspace.rev);
       if (body.operation==="apply" && body.token!==key) return stale();
-      const roster = input.mode==="partial" ? [plan.destinations.get(team.id)!,...plan.created] :
-        input.mode==="full" ? plan.created : [];
       const summary = plan.preview.summary + " · " + (3*(Number(period.at(-1))-1)+month) + " 月生效";
-      const { runWorkspaceHandoff } = await import("@lab/store.mjs");
       await runWorkspaceHandoff(localRuntime()?request.cookies.get("okr-local")?.value??"":"",access.email,
         period,workspace,team.id,roster,changes,personalMoves,summary,body.operation==="preview");
       if (body.operation==="preview") return preview(key);

@@ -12,6 +12,7 @@ import { changeLabel, Monthly } from "./monthly";
 import { confirmLeave, useMonthEntries } from "./month-editor";
 import { localizedQ4 } from "./q4-english";
 import { latestReports, reportNotes, reportTrend } from "./latest-report";
+import { filedBy } from "./monthly-model";
 import { QuarterPlan } from "./quarter";
 import type { ArchiveTeam } from "../../lib/engineering/archive";
 import { Wording, wording } from "./wording";
@@ -23,6 +24,8 @@ type Props = {
   production?: boolean;
   choices: QuarterChoice[];
   initialPerson: string;
+  /** An administrator may file for every owner. The server checks this again on save. */
+  fillAll?: boolean;
   english: boolean;
   stage?: AdminPeriodStatus;
   master?: ArchiveTeam;
@@ -32,7 +35,7 @@ function rememberPerson(name: string) {
   document.cookie = "okr-q4-person=" + encodeURIComponent(name) + "; Path=/; SameSite=Lax";
 }
 
-export function Q4Board({data: initial, choices, initialPerson, english, stage = "active", master, production = false}: Props) {
+export function Q4Board({data: initial, choices, initialPerson, english, stage = "active", master, production = false, fillAll = false}: Props) {
   const router = useRouter();
   const params = useSearchParams();
   const monthly = params.get("tab") === "monthly";
@@ -71,8 +74,10 @@ export function Q4Board({data: initial, choices, initialPerson, english, stage =
   const people = [...new Set(all.map(kr => kr.owner))];
   const owned = all.filter(kr => person && person !== "待确认" && kr.owner === person);
   const due = owned.filter(kr => !isHandedOff(data, kr.id, 12));
+  const fillable = fillAll ? all.filter(kr => !isHandedOff(data, kr.id, 12)) : due;
+  const unfiled = (kr: Kr) => !entries[monthKey(kr.id,12)];
   const editing = monthly && month === 12 && !meeting
-    ? due.find(kr => kr.id === params.get("edit"))?.id ?? null : null;
+    ? fillable.find(kr => kr.id === params.get("edit"))?.id ?? null : null;
 
   function view(nextMonth: number | null, edit: string | null = null, confirm = true, present = meeting) {
     if (confirm && editing && editing !== edit && !confirmLeave(english)) return false;
@@ -119,12 +124,14 @@ export function Q4Board({data: initial, choices, initialPerson, english, stage =
   }
 
   function canFill(kr: Kr) {
-    return !meeting && !isHandedOff(data, kr.id, 12) && (!production || owned.includes(kr));
+    return !meeting && !isHandedOff(data, kr.id, 12) && (!production || fillable.includes(kr));
   }
 
   function fill(kr: Kr) {
     if (!canFill(kr) || !view(12, kr.id)) return;
     selectPerson(kr.owner);
+    // An administrator may be filing for someone the "My KRs" filter hides.
+    if (production && kr.owner !== person) setMine(false);
     setDetail(null);
   }
 
@@ -164,7 +171,7 @@ export function Q4Board({data: initial, choices, initialPerson, english, stage =
       </> : <>
         <QuarterPicker current={activePeriod} choices={choices} english={english} status={periodStageLabel(stage, english ? "en" : "zh")}/>
         <div className={s.right}>
-          {(!monthly || !published) && (!production || due.length > 0) && <button className={s.outline} disabled={!due.length} onClick={() => fill(due.find(kr => !entries[monthKey(kr.id,12)]) ?? due[0])}>
+          {(!monthly || !published) && (!production || fillable.length > 0) && <button className={s.outline} disabled={!fillable.length} onClick={() => fill(due.find(unfiled) ?? fillable.find(unfiled) ?? due[0] ?? fillable[0])}>
             <FilePenLine size={16}/>{english ? "Update Dec" : "填报 12 月"}
           </button>}
           <button className={s.primary} onClick={toggleMeeting}><Presentation size={18}/>{english ? "Present" : "会议模式"}</button>
@@ -174,7 +181,7 @@ export function Q4Board({data: initial, choices, initialPerson, english, stage =
     {monthly && !meeting && <div className={s.toolbar} data-report={true}>
       {tabs}
         {!published && <span className={s.subtitle}>{!production ? (english ? "Local updates" : "本地填报")
-          : !due.length ? (english ? "No December updates available for your account" : "当前账号暂无可填报的 12 月 KR") : null}</span>}
+          : !fillable.length ? (english ? "No December updates available for your account" : "当前账号暂无可填报的 12 月 KR") : null}</span>}
         {published && <a href={data.reports[month]} className={s.source} target="_blank" rel="noopener noreferrer">
           {english ? "Source report" : "月报原文"}<ExternalLink size={13}/>
         </a>}
@@ -188,7 +195,7 @@ export function Q4Board({data: initial, choices, initialPerson, english, stage =
           </label>}
         </div>}
     </div>}
-    {monthly ? <Monthly key={[month, mine, meeting, person].join("-")} q4={data} production={production} english={english} rawEntries={rawEntries} stale={stale} planTeam={params.get("group")} groups={data.groups} entries={entries} month={month} person={person}
+    {monthly ? <Monthly key={[month, mine, meeting, person].join("-")} q4={data} production={production} english={english} rawEntries={rawEntries} stale={stale} planTeam={params.get("group")} groups={data.groups} entries={entries} month={month} person={person} fillAll={fillAll}
       mine={mine} meeting={meeting} editing={editing} onSave={save} onEdit={id => view(12,id)}
       onDetail={setDetail}/>
       : <>
@@ -196,25 +203,26 @@ export function Q4Board({data: initial, choices, initialPerson, english, stage =
         <QuarterPlan tabs={tabs} groups={planGroups} updates={{
           latest, changes: data.changes, months: monthSpan(10, english),
           trend: Object.fromEntries(all.map(kr => [kr.id, reportTrend(data, kr.id, english)])),
-          notes: Object.fromEntries(all.map(kr => [kr.id, reportNotes(data, kr.id, english)]))
+          notes: Object.fromEntries(all.map(kr => [kr.id, [...reportNotes(data, kr.id, english), filedBy(latest[kr.id]?.entry, english)].filter(Boolean)]))
         }} english={english} onDetail={setDetail}/>
       </>}
     {message && <div role="status" className={s.toast}>{message}</div>}
-    {detail && <Q4Detail english={english} kr={detail} data={data} rawEntries={rawEntries} month={monthly ? month : latest[detail.id]?.month ?? 11} person={person}
+    {detail && <Q4Detail english={english} kr={detail} data={data} rawEntries={rawEntries} month={monthly ? month : latest[detail.id]?.month ?? 11} person={person} fillAll={fillAll}
       master={sourceRow}
       close={() => setDetail(null)} edit={canFill(detail) && (!monthly || month === 12) ? () => fill(detail) : undefined}/>}
   </div>;
 }
 
-function Q4Detail({kr,data,rawEntries,month,person,close,edit,english,master}: {
+function Q4Detail({kr,data,rawEntries,month,person,fillAll,close,edit,english,master}: {
   master?: ArchiveTeam["objectives"][number]["results"][number];
   english: boolean;
-  kr: Kr; data: Q4Plan; rawEntries: Record<string,Entry>; month: number; person: string;
+  kr: Kr; data: Q4Plan; rawEntries: Record<string,Entry>; month: number; person: string; fillAll: boolean;
   close: () => void; edit?: () => void;
 }) {
   const change = data.changes[kr.id];
   const ref = data.references[kr.id];
   const current = month === 10 && change?.october ? change.october : kr;
+  const owner = kr.owner === person || kr.owner === "待确认" ? "" : kr.owner;
   return <Overlay title={current.title} close={close} side>
     <p className={s.subtitle}>2026 Q4　/　{monthLabel(month,english)}　　{english ? "Owner" : "负责人"}　<MemberName href={kr.ownerHref}>{kr.owner}</MemberName></p>
     <p>{current.goal}</p>
@@ -248,6 +256,7 @@ function Q4Detail({kr,data,rawEntries,month,person,close,edit,english,master}: {
         {entry?.flag && <span>{english ? "Discuss" : "会上讨论"}</span>}
         {m < 12 && <a className={s.originalLink} href={data.reports[m]} target="_blank" rel="noopener noreferrer">{english ? "Original report" : "月报原文"} ↗</a>}
         {entry && <p>{entry.note}</p>}
+        {filedBy(entry, english) && <p className={s.actual}>{filedBy(entry, english)}</p>}
         {entry && original && original !== entry.note && <details>
           <summary className={s.changeLink}>{english ? "View original update" : "查看填报原文"}</summary>
           <p className={s.original}>{original}</p>
@@ -257,8 +266,8 @@ function Q4Detail({kr,data,rawEntries,month,person,close,edit,english,master}: {
       </div>;
     })}
     {edit && <button className={s.primary} onClick={edit}>
-      {english ? "Update December" + (kr.owner === person ? "" : " as " + kr.owner)
-        : (kr.owner === person ? "" : "以 " + kr.owner + " 身份") + "填报 12 月进展"}
+      {english ? "Update December" + (owner && (fillAll ? " for " : " as ") + owner)
+        : (owner && (fillAll ? "代 " + owner + " " : "以 " + owner + " 身份")) + "填报 12 月进展"}
     </button>}
   </Overlay>;
 }

@@ -8,10 +8,11 @@ import { getPageAccess } from "@/lib/admin/page-access";
 import { quarterChoices, readArchive, readPastProgress, reportedActuals } from "@/lib/engineering/archive";
 import { localQ4Plan, readQ4Months } from "@/lib/engineering/month-store";
 import { engineeringLive, englishCopy, plan, previewEnabled } from "@/lib/engineering/preview";
-import { liveOwner, readLiveMonths } from "@/lib/engineering/live-months";
-import { openLatestPlan } from "@/lib/engineering/landing";
+import { decemberAccess, readLiveMonths } from "@/lib/engineering/live-months";
+import { openCurrentQuarter } from "@/lib/engineering/landing";
 import { previewSession } from "@/lib/engineering/session";
 import { memberLinks } from "@/lib/okr/member-links";
+import { organizationForQuarter } from "@/lib/team-organization";
 import { periodsForViewer } from "@/lib/period-stages";
 import { normalizeLang } from "@/lib/i18n";
 import { EngineeringBoard } from "./board";
@@ -34,7 +35,7 @@ export async function generateMetadata({searchParams}: Props) {
 
 export default async function EngineeringPage({ searchParams }: Props) {
   const q = await searchParams;
-  await openLatestPlan(q);
+  await openCurrentQuarter(q);
   if (await opensWorkspace(q)) return <Workspace/>;
   const production = engineeringLive();
   if (!previewEnabled() && !production) notFound();
@@ -75,7 +76,7 @@ export default async function EngineeringPage({ searchParams }: Props) {
   }
   function linkedGroups(groups: Group[]) {
     if (!sharedPeriod) return groups;
-    const memberHref = memberLinks(adminConfig, selected, lang);
+    const memberHref = memberLinks(organizationForQuarter(adminConfig, selected), selected, lang);
     return groups.map(group => ({
       ...group, rows: group.rows.map(kr => ({...kr, ownerHref: memberHref({owner:kr.owner})}))
     }));
@@ -101,8 +102,9 @@ export default async function EngineeringPage({ searchParams }: Props) {
       </AppShell>;
       const entries = production ? await readLiveMonths(reports) : await readQ4Months(reports);
       let person = "";
+      let fillAll = false;
       if (production) {
-        person = liveOwner(access, adminConfig, reports);
+        ({ person, all: fillAll } = decemberAccess(access, adminConfig, reports));
       } else {
         const cookie = (await cookies()).get("okr-q4-person")?.value;
         const rows = reports.groups.flatMap(group => group.rows);
@@ -110,7 +112,7 @@ export default async function EngineeringPage({ searchParams }: Props) {
       }
       const actuals = await reportedActuals(reports.actuals, english);
       return <AppShell active="engineering" teamScope={teamScope}>
-        <Q4Board data={{...reports,groups:linkedGroups(reports.groups),entries,actuals,...englishCopy(english, "q4")}} production={production} initialPerson={person} english={english} choices={choices}
+        <Q4Board data={{...reports,groups:linkedGroups(reports.groups),entries,actuals,...englishCopy(english, "q4")}} production={production} initialPerson={person} fillAll={fillAll} english={english} choices={choices}
           stage={adminConfig.periods.find(p => p.id === selected)?.status}
           master={snapshot.teams.find(team => team.name === "Engineering")}/>
       </AppShell>;

@@ -2,7 +2,19 @@
 
 Internal Engineering OKR operating system for drafting, publishing, alignment, weekly progress, attention review, and safe team-scoped rollback.
 
-[更新和发布流程](docs/RELEASE_CLOUD_RUN.md) · [生产台账](docs/RELEASES.md) · [功能变更](CHANGELOG.md)
+[更新和发布流程](docs/RELEASE_CLOUD_RUN.md) · [生产台账](docs/RELEASES.md) · [功能变更](CHANGELOG.md) · [数据结构、备份与恢复](DATA_STRUCTURE.md)
+
+## Which System Owns Which Quarter
+
+Three systems run side by side. **`local/` (imported as `@lab`) is production code**, despite its name.
+
+| System | Code | Quarters |
+| --- | --- | --- |
+| Quarter workspace | `local/` | 2027 Q1 onwards: master plan, team and personal OKRs, monthly reports, organization |
+| Engineering reports | `src/lib/engineering`, `src/app/engineering` | The master plan up to 2026 Q4; only December 2026 still takes reports |
+| Team OKRs | `src/lib/okr`, `src/components/okr-*` | Team and personal OKRs up to 2026 Q4 |
+
+New features go into the quarter workspace only. The two older systems get fixes only. The sections on page editing, data entry and progress notes below describe the team OKR system.
 
 ## Local Development
 
@@ -35,7 +47,7 @@ Every user-facing change must first be added under `Unreleased` in `CHANGELOG.md
 
 ## Authentication and Permissions
 
-OKR pages are visible to everyone with access to the app. JSON APIs, feedback submission, editing, publishing, rollback, and admin configuration require authentication.
+All OKRs, personal ones included, are visible to everyone with access to the app. JSON APIs, feedback submission, editing, publishing, rollback, and admin configuration require authentication.
 
 Google OAuth is the normal identity source. Configure:
 
@@ -58,6 +70,8 @@ Accounts in `OKR_ALLOWED_GOOGLE_DOMAINS` that are not present in the admin confi
 - `team_leader`: edit and publish assigned teams.
 - `user`: edit only OKR/KR records whose owner matches one of their `ownerAliases`.
 
+The quarter workspace takes team leads and members from its own organization, not from these fields. There, team leads and administrators may file progress on behalf of an owner, and the Engineering lead may maintain the master plan.
+
 `OKR_ADMIN_TOKEN` remains available as a break-glass fallback for API calls. In production, keep it in Secret Manager and leave the token UI hidden unless `NEXT_PUBLIC_ENABLE_ADMIN_TOKEN_LOGIN=true` is intentionally set.
 
 For the Cloud Run deployment, Identity-Aware Proxy (IAP) protects the whole app first. The app verifies the signed `X-Goog-IAP-JWT-Assertion` issuer, audience, algorithm, expiry, subject, and email before mapping that identity to the admin-role config. The unsigned IAP email header is never trusted.
@@ -68,17 +82,17 @@ Admin configuration must retain at least two enabled system administrators with 
 
 `/admin` is organized around five administrator jobs:
 
-- Runtime status: current period, publish coverage, data quality, and actionable attention items.
-- Periods: create a planned period, activate one current period, and lock historical periods.
+- Runtime status: the current quarter and what needs attention. Once the workspace holds a quarter, this means master KRs without a team, updates missing this month (with a reminder list to copy), and KRs whose owner's account is disabled.
+- Periods: open a quarter for drafting, start it, close it, and lock it. Starting a quarter moves the previous one to closing; locking it afterwards is a manual step.
 - Organization and access: maintain the team hierarchy, account roles, team scope, and effective permissions.
 - User feedback: review and search authenticated feedback with its submitter, source page, and timestamp.
 - Audit and recovery: filter events, compare a saved team version with current records, roll back a scoped version, and export a full backup.
 
-Admin configuration is normalized to v2 when read. Legacy JSON remains readable and is only rewritten after an administrator explicitly saves. v2 uses one period state (`planned`, `active`, or `locked`), removes the unused legacy permission list, and adds a revision number so stale admin saves are rejected instead of silently overwriting newer configuration.
+Admin configuration is normalized to v2 when read. Legacy JSON remains readable and is only rewritten after an administrator explicitly saves. v2 uses one period state (`planned`, `setting`, `active`, `closing`, or `locked`), removes the unused legacy permission list, and adds a revision number so stale admin saves are rejected instead of silently overwriting newer configuration.
 
 ## My Action Center
 
-`/my` is the signed-in user's focused operating view for every open period, grouped by period while one quarter closes and the next is drafted. It derives four lists from existing OKR, progress-note, draft, owner, and permission data:
+`/my` is the signed-in user's focused operating view for one selected quarter. From 2027 Q1 it opens the quarter workspace; the rest of this section describes earlier quarters. It derives four lists from existing OKR, progress-note, draft, owner, and permission data:
 
 - My KRs: published KRs whose owner matches the user's configured aliases.
 - Update due: owned KRs with no record or parent-Objective progress activity for more than seven days.
@@ -96,15 +110,9 @@ The action center does not maintain a second task model. Its links open the exis
 - `file`: local `data/*.json`; default for local development.
 - `firestore`: Google Firestore Native mode; default on Cloud Run when `K_SERVICE` is set.
 
-Firestore documents:
+The quarter workspace and the December 2026 reports exist only in Firestore. Every collection, who writes it, and whether a script may delete it is listed in [DATA_STRUCTURE.md, section 13](DATA_STRUCTURE.md#13-firestore-集合一览).
 
-- `okrAdmin/config`
-- `okrSnapshots/current` (mirror of the default period, read only when taking over from an older build)
-- `okrPeriodSnapshots/{periodId}` (the records of each period, the default one included)
-- `okrDrafts/{periodId_team}`
-- `okrProgressNotes/{periodId_team_objectiveId_weekStart}`
-- `okrAdminEvents/{eventId}`
-- `okrFeedback/{feedbackId}`
+Point-in-time recovery (7 days) and a daily backup (kept for 14 days) were enabled on 2026-12-22 for the production `(default)` database. [Section 14](DATA_STRUCTURE.md#14-备份与恢复) explains how to restore into a separate database. The full export in the admin console is a readable copy; nothing can import it.
 
 Production has run on Firestore since the July 2026 cutover, so this is history rather than a
 step to perform -- `deploy/scripts/provisioning/okr_migrate_data.sh` is the run that did it.
@@ -132,14 +140,14 @@ Publishing validates the complete candidate graph before any public data changes
 
 After a change to the default period lands, the same records are copied to `okrSnapshots/current`, stamped with the period. That copy exists so rolling back to a build that still reads it shows current data; a failed copy is logged and does not fail the change. Builds up to v0.8.7 treated an unstamped `current` as the default period's source of truth and could lose a concurrent update in its period snapshot, so until a period snapshot is first written by a newer build (which marks it `authoritative`), the default period is read from an unstamped `current`. Structural parents must be Objectives in the same team. When a republished parent team removes an alignment target, child-team Objectives are kept but their optional `aligned_to_id` is cleared with a warning (`ON DELETE SET NULL`).
 
-Production OKR data can be inspected and reset without touching admin configuration, users, feedback, or audit events:
+The older team OKRs in production can be inspected and reset without touching admin configuration, users, feedback, or audit events. This is not a full reset: the quarter workspace (2027 Q1 onwards) and the December 2026 reports are left as they are.
 
 ```powershell
 npm run reset:firestore-okrs -- --project=knowledge-base-496322
 npm run reset:firestore-okrs -- --project=knowledge-base-496322 --write --confirm=DELETE_PRODUCTION_OKR_DATA
 ```
 
-The first command is always read-only. The write command backs up the raw Firestore documents under `data/firestore-reset-backups/`, deletes only OKR snapshots, period snapshots, drafts, progress notes, snapshot versions, and the legacy rollback snapshot, then verifies that none remain.
+The first command is always read-only. The write command backs up the raw Firestore documents under `data/firestore-reset-backups/`, deletes only OKR snapshots, period snapshots, drafts, progress notes, snapshot versions, and the legacy rollback snapshot, then verifies that none remain. It stops before doing anything if the database holds a collection missing from `scripts/firestore-collections.mjs`.
 
 KR publishing requires a title and owner. Baseline, target, dependency, risk, and decision fields remain compatible with historical snapshots but are optional; detail views show them only when they contain data. Weekly KR updates can change actual value, progress, confidence, risk, next steps, and an evidence link in one action.
 

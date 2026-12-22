@@ -2,6 +2,8 @@
 
 本文面向需要对接、导入、排查或迁移 OKR 数据的同事。范围只覆盖当前 `okr-transparency-app` 的数据模型、存储文件、Firestore 映射和主要 API；不覆盖 UI 组件实现。
 
+**第 1 到 12 节讲的是团队 OKR 系统，只管 2026 Q4 及以前。** 2027 Q1 起的数据在季度工作台（代码在 `local/`，是线上代码），2026 年 12 月的总表进展在工程月报。三套系统的全部集合见第 13 节，备份和恢复见第 14 节。
+
 ## 1. 总体数据流
 
 ```text
@@ -27,12 +29,14 @@ Page editor
 
 目录：`data/`
 
-| 文件 | 作用 | 当前状态 |
+这些文件只用于 `OKR_STORAGE=file` 的本地开发。季度工作台和工程月报没有对应文件，只存 Firestore。
+
+| 文件 | 作用 | 说明 |
 | --- | --- | --- |
-| `okr-snapshot.json` | 当前已发布 OKR 快照，页面主读源 | 本地修复后 46 条 record，source=`snapshot` |
-| `okr-period-snapshots.json` | 按 period 保存的已发布记录，用于跨季度/历史 period | 1 个 period |
-| `okr-drafts.json` | 页面编辑草稿 | 1 份 draft |
-| `okr-progress-notes.json` | 每周进度备注 | 3 条 note |
+| `okr-period-snapshots.json` | 按 period 保存的已发布记录，页面和 API 的主读源 | 默认周期也从这里读 |
+| `okr-snapshot.json` | 默认周期的镜像，供回滚到旧版本使用 | 不纳入 Git，没有发布过就不存在 |
+| `okr-drafts.json` | 页面编辑草稿 | |
+| `okr-progress-notes.json` | 每周进度备注 | |
 | `okr-snapshot-versions.json` | 按团队/周期保存发布前版本 | 首次新发布后生成 |
 | `okr-admin-config.json` | period、team、用户、权限和设置 | 旧版 v1 可直接读取，管理员保存后写为 v2 |
 | `okr-admin-events.json` | 管理操作审计事件 | 记录 login/config/publish/rollback |
@@ -114,12 +118,12 @@ type OkrSnapshot = {
 
 本地文件：
 
-- 当前快照：`data/okr-snapshot.json`
+- 默认周期的镜像：`data/okr-snapshot.json`
 - 旧版 rollback 备份：`data/okr-admin-rollback-snapshot.json`（仅兼容保留）
 
 Firestore：
 
-- 当前快照：`okrSnapshots/current`
+- 默认周期的镜像：`okrSnapshots/current`
 - 旧版 rollback 备份：`okrAdmin/rollbackSnapshot`（新版本使用 `okrSnapshotVersions`）
 
 ## 5. Period 快照
@@ -226,7 +230,6 @@ type OkrDraft = {
 Firestore：
 
 - `okrProgressNotes/{periodId_team_objectiveId_weekStart}`
-- `okrSnapshotVersions/{versionId}`
 
 结构：
 
@@ -277,6 +280,7 @@ type AdminConfig = {
   defaultTeam: string;
   teams: AdminTeam[];
   users: AdminUser[];
+  organizationChanges?: OrganizationChange[]; // 2026 Q4 起按季度生效的团队调整
   settings: {
     defaultLanguage: "zh" | "en";
     showEditLinks: boolean;
@@ -290,7 +294,7 @@ type AdminConfig = {
 
 | 结构 | 关键字段 | 用途 |
 | --- | --- | --- |
-| `AdminPeriod` | `id`, `label`, `status` | `planned`（计划中，仅管理员可见）/ `setting`（制定中：可填写、发布 OKR）/ `active`（进行中：OKR 和进展都可改）/ `closing`（收尾中：只能更新进展）/ `locked`（已锁定）；同时最多一个 `active`，另一个周期可同时处于制定中或收尾中 |
+| `AdminPeriod` | `id`, `label`, `status` | `planned`（计划中，仅管理员可见）/ `setting`（制定中：可填写、发布 OKR）/ `active`（进行中：OKR 和进展都可改）/ `closing`（收尾中：只能更新进展）/ `locked`（已锁定）；同时最多一个 `active`，另一个周期可同时处于制定中或收尾中。只管 2026 Q4 及以前；已有工程归档的季度，除 2026 Q4 外一律按已锁定处理 |
 | `AdminTeam` | `id`, `name`, `owner`, `parentTeam`, `color`, `enabled` | 控制团队列表、负责人、层级和显示；`id` 不在 UI 中编辑 |
 | `AdminUser` | `email`, `displayName`, `role`, `teams`, `ownerAliases`, `enabled` | Google OAuth 后的主要权限来源 |
 
@@ -309,7 +313,7 @@ type AdminConfig = {
 
 当前本地配置：
 
-- period：默认周期为 active，历史周期为 locked，新周期先进入 planned。
+- period：默认周期为 active，历史周期为 locked。2027 Q1 起的季度不在这里，由季度工作台保存。
 - team：10 个 enabled team。
 - user：42 个 enabled user。
 
@@ -377,7 +381,12 @@ type UserFeedback = {
 | `/api/admin/rollback` | POST | `SnapshotVersion` | 按 versionId 回滚指定团队和周期 |
 | `/api/admin/versions` | GET | `SnapshotVersion[]` | 查看团队/周期版本历史 |
 | `/api/admin/versions/[id]` | GET | version + diff | 比较目标版本与当前团队/周期记录 |
-| `/api/admin/backup` | GET | JSON backup | 导出配置、快照、草稿、进度、反馈和版本 |
+| `/api/admin/backup` | GET | JSON backup | 导出配置、快照、草稿、进度、反馈、版本、12 月月报和工作台。只能导出，没有导入功能 |
+| `/api/admin/organization` | GET/POST | 季度组织 | 按季度查看和调整团队、负责人和成员 |
+| `/api/admin/pending` | GET | 工作台待更新名单 | 仅系统管理员；工作台未启用时返回 404 |
+| `/api/periods` | GET/POST | 季度目录 | 列出全部季度；创建、启动、收尾和锁定 |
+| `/api/workspace` | POST | 季度工作台 | 2027 Q1 起的全部读写 |
+| `/api/engineering/month` | GET/PUT | 工程月报 | 只接受 2026 年 12 月 |
 
 ## 12. 对接建议
 
@@ -387,20 +396,9 @@ type UserFeedback = {
 
 ### 如果同事要接后端/数据库
 
-按 Firestore 映射对齐即可：
+按第 13 节的集合表对齐。
 
-```text
-okrAdmin/config
-okrAdmin/rollbackSnapshot  # legacy only
-okrSnapshots/current
-okrPeriodSnapshots/{periodId}
-okrDrafts/{periodId_team}
-okrProgressNotes/{periodId_team_objectiveId_weekStart}
-okrAdminEvents/{eventId}
-okrFeedback/{feedbackId}
-```
-
-注意 `okrDrafts` 和 `okrProgressNotes` 的 document id 不是业务字段本身直接拼接，而是通过 `documentIdFromParts` 生成。
+注意 `okrPeriodSnapshots`、`okrDrafts` 和 `okrProgressNotes` 的 document id 不是业务字段本身直接拼接，而是通过 `documentIdFromParts` 生成。
 
 ### 如果同事要改页面编辑逻辑
 
@@ -419,7 +417,66 @@ okrFeedback/{feedbackId}
 - 普通成员用 `role=user`，配置 `ownerAliases`。
 - `ownerAliases` 要和 OKR 数据里的 `owner` 能匹配，否则 owner-scoped edit/publish 会找不到对应记录。
 
-## 13. 当前对接注意事项
+## 13. Firestore 集合一览
+
+「脚本能否删除」只指 `scripts/reset-firestore-okrs.mjs`，它是唯一会删线上数据的脚本。
+
+| 路径 | 谁写入 | 季度 | 脚本能否删除 |
+| --- | --- | --- | --- |
+| `quarterWorkspace/index` | 季度工作台 `local/store.mjs`，每次保存都更新 | 2027 Q1 起 | 不能 |
+| `quarterRevisions/{id}` | 季度工作台，每次保存新增一份，不覆盖旧的 | 2027 Q1 起 | 不能。索引指向这些文档，少一份当前版本工作台就打不开 |
+| `engineeringMonths/2026-q4` | 工程月报的 12 月填报 `src/lib/engineering/live-months.ts` | 仅 2026 年 12 月 | 不能。10 月和 11 月在镜像的私有快照里 |
+| `okrAdmin/config` | 管理后台、AP 名册同步；启动工作台季度时同步旧季度的阶段 | 账号和设置不分季度；季度阶段和团队只管 2026 Q4 及以前 | 不能 |
+| `okrAdmin/apRoster` | AP 名册同步 | 不分季度 | 不能 |
+| `okrAdminEvents/{eventId}` | 登录、配置、发布和回滚时自动记录 | 不分季度 | 不能 |
+| `okrFeedback/{feedbackId}` | 用户提交反馈，管理员处理 | 不分季度 | 不能，只能在后台逐条删除 |
+| `okrPeriodSnapshots/{periodId}` | 团队 OKR 的发布、周进展、回滚和团队交接 | 2026 Q4 及以前 | 能 |
+| `okrDrafts/{periodId_team}` | 团队 OKR 编辑器、团队交接 | 2026 Q4 及以前 | 能 |
+| `okrProgressNotes/{periodId_team_objectiveId_weekStart}` | 团队 OKR 周进展 | 2026 Q4 及以前 | 能 |
+| `okrSnapshotVersions/{versionId}` | 团队 OKR 每次发布、更新和交接前存一版 | 2026 Q4 及以前 | 能 |
+| `okrSnapshots/current` | 默认周期发布后的镜像 | 旧系统的默认季度 | 能 |
+| `okrAdmin/rollbackSnapshot` | 旧版遗留，现在没有代码写入 | 旧数据 | 能 |
+
+- 重置脚本不清工作台和 12 月月报，不能当作「清空全部数据」使用。
+- `scripts/pull-firestore-to-local.mjs` 只读线上，只拉团队 OKR 和后台配置，不拉工作台和 12 月月报。
+- `scripts/migrate-json-to-firestore.mjs` 会用本地 JSON 覆盖同名的线上文档，只能用于全新环境。
+- 两个脚本运行前都会列出顶层集合，遇到 `scripts/firestore-collections.mjs` 里没有的就停下。新增集合时，这张表和该文件要一起改。
+
+## 14. 备份与恢复
+
+2026-12-22 起，生产库 `(default)` 开启了两种备份：
+
+- 时间点恢复：保留 7 天，可以恢复到其中任意一个整分钟。开启之前的时间点无法恢复。
+- 每日备份：每份保留 14 天。
+
+恢复一律进新库，不覆盖生产。演练和写回生产都要单独获准，要求见 [发布流程](docs/RELEASE_CLOUD_RUN.md) 的「风险与数据恢复门槛」。
+
+```bash
+PROJECT=knowledge-base-496322
+
+# 按时间点恢复：时间必须是整分钟（UTC），且不早于 earliestVersionTime
+gcloud firestore databases describe --database='(default)' --project="$PROJECT" \
+  --format='yaml(pointInTimeRecoveryEnablement,earliestVersionTime)'
+gcloud firestore databases clone --project="$PROJECT" \
+  --source-database="projects/$PROJECT/databases/(default)" \
+  --snapshot-time=2026-12-23T08:00:00Z \
+  --destination-database=okr-recovery-1223
+
+# 从每日备份恢复：先查备份编号
+gcloud firestore backups list --location=nam5 --project="$PROJECT" \
+  --format='table(name,state,snapshotTime,expireTime)'
+gcloud firestore databases restore --project="$PROJECT" \
+  --source-backup="projects/$PROJECT/locations/nam5/backups/<BACKUP_ID>" \
+  --destination-database=okr-recovery-1223
+```
+
+`--destination-database` 必须是没用过的库名。新库和原库在同一区域。核对时在隔离环境把 `FIRESTORE_DATABASE_ID` 设为新库名，不要改生产服务的环境变量。
+
+写回生产没有现成脚本。`gcloud firestore export` 和 `gcloud firestore import` 可以按集合搬运，但导入会覆盖同名文档，且不会删除多出来的文档。`quarterWorkspace` 和 `quarterRevisions` 必须来自同一时间点，一起搬。
+
+官方说明：[时间点恢复](https://docs.cloud.google.com/firestore/native/docs/use-pitr)、[备份与恢复](https://docs.cloud.google.com/firestore/native/docs/backups)、[导出与导入](https://docs.cloud.google.com/firestore/native/docs/manage-data/export-import)。
+
+## 15. 当前对接注意事项
 
 - `AdminTeam.id` 已作为后台稳定标识；`OkrRecord.team` 和用户 `teams` 仍以名称对接，因此现有团队名称不允许在后台直接重命名，新团队在首次保存前可调整名称。
 - `score` 和 `progress` 单位不同：snapshot 是 0-1，draft/UI/周进展是 0-100。
