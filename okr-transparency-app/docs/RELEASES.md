@@ -1,10 +1,17 @@
 # 生产发布台账
 
-截至 2026-12-21，时间均为北京时间。新发布按[发布流程](RELEASE_CLOUD_RUN.md)在下方追加，保留失败、回切和配置事件。产品变化见 [CHANGELOG](../CHANGELOG.md)。
+截至 2026-12-22，时间均为北京时间。新发布按[发布流程](RELEASE_CLOUD_RUN.md)在下方追加，保留失败、回切和配置事件。产品变化见 [CHANGELOG](../CHANGELOG.md)。
 
 ## 后续发布记录
 
 <!-- 每次追加一节，复制发布手册的记录模板 -->
+
+### 2026-12-22 10:36 · v0.12.0 · 失败（构建阶段）
+
+- neroyang9999 负责发布。包含 [#62](https://github.com/neroyang9999/OKR_Transparency/pull/62) 上版台账、[#63](https://github.com/neroyang9999/OKR_Transparency/pull/63) 跨团队对齐（v0.11.4）、[#64](https://github.com/neroyang9999/OKR_Transparency/pull/64) 季度组织与交接、[#65](https://github.com/neroyang9999/OKR_Transparency/pull/65) 版本说明。v0.11.4 未单独上线。
+- 主线 `be9df1baa3a89ba58a0588242a4b4c45d6c88496`，保留远端标签 `v0.12.0`，[主线 CI](https://github.com/neroyang9999/OKR_Transparency/actions/runs/50954483077) 通过。构建 `cbe93a54-a293-4480-a5b3-b00961fd5ac3` 在独立编译 ap-roster 时引入网页依赖并失败，无发布镜像摘要、无候选、未切流。
+- L3。全库导出和隔离还原成功，文档逐字段比对一致，原镜像在隔离库读写回读通过。原版本可读现有数据，后续发生组织变更需在回切前重新核对。受控证据 v0120-recovery。隔离测试 531 项通过，候选与正式验收未执行。
+- 正式服务仍为 v0.11.3，`okr-transparency-app-v0113-pr57-pr60-f92ab972` 承接 100% 流量，未修改生产记录，无需回切。修复需新 PR 和新标签。
 
 ### 2026-12-21 22:49 · v0.11.3 · 已上线
 
