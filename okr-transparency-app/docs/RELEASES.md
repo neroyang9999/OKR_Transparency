@@ -6,6 +6,15 @@
 
 <!-- 每次追加一节，复制发布手册的记录模板 -->
 
+### 2026-12-22 11:00 · v0.12.1 · 已上线
+
+- neroyang9999 负责发布。包含 [#62](https://github.com/neroyang9999/OKR_Transparency/pull/62) 上版台账、[#63](https://github.com/neroyang9999/OKR_Transparency/pull/63) 跨团队对齐（v0.11.4 未单独上线）、[#64](https://github.com/neroyang9999/OKR_Transparency/pull/64) 季度组织、拆分与 KR 交接、[#65](https://github.com/neroyang9999/OKR_Transparency/pull/65) 版本说明、[#66](https://github.com/neroyang9999/OKR_Transparency/pull/66) v0.12.0 构建失败记录和 [#67](https://github.com/neroyang9999/OKR_Transparency/pull/67) 独立编译修复与 CI。2026 Q4 起各团队直属 Engineering，历史季度保留原组织。
+- 上一版 v0.11.3，保留回切修订 `okr-transparency-app-v0113-pr57-pr60-f92ab972`。旧版读写已在隔离库验证。若发生组织或交接写入，回切前须暂停相关写入并复核兼容性，切流无法撤销数据变化。
+- 主线 `decd2307c4e3dfa1e04a725a6bf1b327035b1561`，远端标签 `v0.12.1`，[主线 CI](https://github.com/neroyang9999/OKR_Transparency/actions/runs/50957032576) 通过。构建 `5a7cfa7a-2a34-4eaa-9db2-d4a173e737cf`，镜像 `sha256:c7d68c35f0290a6468291211bc2d466a5b2eb0556a9f7f6ff4a3bdca45d885b2`。
+- L3。使用此次联合发布前的全库导出，隔离还原后逐文档核对 ID 和字段一致，旧镜像读写回读通过。生产未执行迁移或恢复，基线、候选、切流前后文档数、内容和更新时间指纹一致，工程快照与上版一致。受控证据 v0120-recovery。
+- 候选 `okr-transparency-app-v0121-pr63-pr64-decd2307` 在 0% 流量下核对镜像、配置、IAP 和启动版本。隔离环境 531 项测试及四组浏览器回归通过，覆盖权限、季度、草稿、进度、跨团队对齐、历史保护、拆分与交接。候选与正式域名均用登录态和日志核对 13 个页面及日历、管理和 Q4 组织接口。页头在隔离浏览器核验，未直接读取线上页头。受控证据 v0121-smoke。
+- 11:00:44 确认同一修订承接 100% 生产流量。候选对齐图首次请求 5.46 秒，复测 0.60 秒。正式域名验收页面与关键接口均返回 200，未发现服务错误，未回切。
+
 ### 2026-12-22 10:36 · v0.12.0 · 失败（构建阶段）
 
 - neroyang9999 负责发布。包含 [#62](https://github.com/neroyang9999/OKR_Transparency/pull/62) 上版台账、[#63](https://github.com/neroyang9999/OKR_Transparency/pull/63) 跨团队对齐（v0.11.4）、[#64](https://github.com/neroyang9999/OKR_Transparency/pull/64) 季度组织与交接、[#65](https://github.com/neroyang9999/OKR_Transparency/pull/65) 版本说明。v0.11.4 未单独上线。
