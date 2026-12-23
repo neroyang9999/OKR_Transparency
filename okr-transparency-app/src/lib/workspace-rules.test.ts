@@ -364,6 +364,15 @@ describe("every step has a way back",()=>{
     expect((await personal({id:"r",group:"Once more"},{...mine(),id:"s",title:"Fourth",group:"Once more",objectiveTarget:to("t")})).status).toBe(200)
     expect((await row("s")).supports).toEqual(["t"])
   })
+  it("keeps two personal objectives apart when one takes over the other's name",async()=>{
+    const personal=(name:string,...changes:object[])=>change(name,{action:"personal",unit:a,changes})
+    const learn={group:"Learn",personal:true,mode:"person"}
+    expect((await personal("A1",kr("l",a,{...learn,owner:"A1"}),kr("g",a,{...learn,owner:"A1",group:"Grow"}))).status).toBe(200)
+    expect((await personal("A2",kr("h",a,{...learn,owner:"A2"}))).status).toBe(200)
+    expect((await change("Admin",{changes:[{id:"h",mode:"person",owner:"A1"}]})).status).toBe(200)
+    expect((await personal("A1",{id:"g",group:"Apart"},{id:"l",group:"Grow"})).status).toBe(200)
+    expect(new Set([(await row("l")).objectiveId,(await row("g")).objectiveId,(await row("h")).objectiveId]).size).toBe(3)
+  })
   it("does not hand the alignment of stopped KRs to an objective that is written again",async()=>{
     const personal=(...changes:object[])=>change("A1",{action:"personal",unit:a,changes})
     const to=(id:string)=>({kind:"kr",id})
@@ -380,6 +389,8 @@ describe("every step has a way back",()=>{
     expect((await stop("LeadA","u")).status).toBe(200)
     expect((await stop("A1","o")).status).toBe(200)
     expect((await personal({...mine(),id:"l",title:"Goes on",objectiveTarget:to("u")})).status).toBe(200)
+    // Also when that card gets a new name in the same step.
+    expect((await personal({...mine(),id:"k",title:"Under a new name",group:"Goal later",objectiveTarget:to("u")})).status).toBe(200)
     expect((await restore("A1","n")).status).toBe(200)
     expect((await row("n")).objectiveId).toBe((await row("l")).objectiveId)
   })

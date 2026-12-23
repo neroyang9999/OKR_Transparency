@@ -361,7 +361,7 @@ function change(d,actor,m,a){
    const prev=byId(personalRows,c.id), key=prev&&c.group!==undefined&&!(c.owner&&c.owner!==prev.owner)&&!prev.terminated&&objectiveKey({...prev,...c})
    if(!key||key===objectiveKey(prev))continue
    const rest=personalRows.some(x=>x.id!==c.id&&!x.terminated&&x.objectiveId===prev.objectiveId&&x.owner===prev.owner&&x.home===prev.home&&objectiveKey({...x,...byId(changes,x.id)})!==key)
-   if(!rest||personalRows.some(x=>!x.terminated&&x.objectiveId!==prev.objectiveId&&objectiveKey(x)===key))continue
+   if(!rest||personalRows.some(x=>!x.terminated&&x.objectiveId!==prev.objectiveId&&objectiveKey({...x,...byId(changes,x.id)})===key))continue
    if(!split.has(key)){
      split.set(key,randomUUID());keys.set(key,split.get(key))
      if(prev.objectiveTarget)defaults.set(split.get(key),{kind:prev.objectiveTarget.kind,id:prev.objectiveTarget.id})
@@ -373,7 +373,7 @@ function change(d,actor,m,a){
    const direct=c.supports??prev?.directSupports??[]
    // A new KR may keep what its objective is aligned with already, also when only stopped KRs are left of it.
    const known=keys.get(objectiveKey(g)), had=prev?[prev.objectiveTarget]:[personalRows.find(x=>known&&x.objectiveId===known)?.objectiveTarget,
-     defaults.get(known),...personalRows.filter(x=>x.terminated&&objectiveKey(x)===objectiveKey(g)).map(x=>x.objectiveTarget)]
+     defaults.get(known),...personalRows.filter(x=>x.terminated&&x.owner===g.owner&&x.home===g.home).map(x=>x.objectiveTarget)]
    if(Object.hasOwn(c,'objectiveTarget')&&!had.some(t=>sameTarget(c.objectiveTarget,t)))check(validTarget(c.objectiveTarget,targets),'对齐项已失效，请重新选择')
    if(!sameTarget(g.overrideTarget,prev?.overrideTarget))check(validTarget(g.overrideTarget,targets,true),'对齐项已失效，请重新选择')
    check(!g.overrideTarget||!direct.length,'单独设置时请选择一个对齐项')
