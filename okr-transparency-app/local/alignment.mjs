@@ -33,6 +33,9 @@ function leadsBackTo(row,personalRows,owner,seen=new Set()){
     return !!next&&(next.owner===owner||leadsBackTo(next,personalRows,owner,seen))
   })
 }
+// A colleague's personal KR is stored as its own kind. Versions up to v0.14.1 refuse to save a quarter in which a
+// personal KR supports another one. They read this kind as "not aligned", so going back to them stays possible.
+export const targetOf=row=>({kind:row.personal?'personal':'kr',id:row.id})
 export const sameTarget=(a,b)=>(a?.kind??null)===(b?.kind??null)&&(a?.id??null)===(b?.id??null)
 
 export function targetLabel(target,groups,en,tr=text=>text){
@@ -47,7 +50,7 @@ export function validTarget(target,groups,allowNone=false){
   if(target.kind==='none')return allowNone&&!target.id
   if(typeof target.id!=='string'||!target.id)return false
   if(target.kind==='o')return groups.some(g=>g.title!==undefined&&g.id===target.id)
-  return target.kind==='kr'&&groups.some(g=>g.rows.some(r=>r.id===target.id))
+  return ['kr','personal'].includes(target.kind)&&groups.some(g=>g.rows.some(r=>sameTarget(targetOf(r),target)))
 }
 
 // Old plans used supports[] for explicit KR links. Preserve them until the user
@@ -60,6 +63,6 @@ export function resolveAlignment(row,objectiveTarget){
     objectiveTarget:objectiveTarget??null,
     inherited, directSupports:direct,
     alignedObjectiveId:target?.kind==='o'?target.id:null,
-    supports:target?.kind==='kr'?[target.id]:target?[]:direct
+    supports:['kr','personal'].includes(target?.kind)?[target.id]:target?[]:direct
   }
 }

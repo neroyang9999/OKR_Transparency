@@ -200,6 +200,7 @@ describe("aligning a personal OKR",()=>{
   const goal=(id:string,owner:string,unit:string,more:object={})=>kr(id,unit,{personal:true,mode:"person",owner,...more})
   const save=(name:string,unit:string,...changes:object[])=>change(name,{action:"personal",unit,changes})
   const link=(id:string)=>({kind:"kr",id})
+  const colleague=(id:string)=>({kind:"personal",id})
   const mine=async(id:string)=>project(await live(),1).personalRows.find((g:{id:string})=>g.id===id)
   it("reaches the master, other teams and colleagues, one KR at a time",async()=>{
     await withMaster()
@@ -207,19 +208,23 @@ describe("aligning a personal OKR",()=>{
     expect((await publish("LeadB",kr("other",b))).status).toBe(200)
     expect((await save("B1",b,goal("theirs","B1",b))).status).toBe(200)
     for(const [i,id] of ["m","free","n","other","theirs"].entries()){
-      expect((await save("A1",a,goal("p"+i,"A1",a,{objectiveTarget:link(id)}))).status).toBe(200)
+      const target=id==="theirs"?colleague(id):link(id)
+      expect((await save("A1",a,goal("p"+i,"A1",a,{objectiveTarget:target}))).status).toBe(200)
       expect((await mine("p"+i)).supports).toEqual([id])
     }
     const objective=async(id:string)=>project(await live(),1).rows.find((g:{id:string})=>g.id===id).objectiveId
     expect((await save("A1",a,goal("own","A1",a,{objectiveTarget:{kind:"o",id:await objective("m")}}))).status).toBe(200)
     expect((await save("A1",a,goal("far","A1",a,{objectiveTarget:{kind:"o",id:await objective("other")}}))).status).toBe(409)
+    // v0.14.1 cannot save a quarter where a personal KR supports another one directly, so that form is never stored.
+    expect((await save("A1",a,goal("raw","A1",a,{overrideTarget:link("theirs")}))).status).toBe(409)
+    expect((await save("A1",a,goal("raw","A1",a,{supports:["theirs"]}))).status).toBe(409)
     expect((await save("A1",a,goal("none","A1",a,{objectiveTarget:link("gone")}))).error).toBe("对齐项已失效，请重新选择")
   })
   it("does not let two people align with each other in a circle",async()=>{
     expect((await save("B1",b,goal("theirs","B1",b))).status).toBe(200)
-    expect((await save("A1",a,goal("mine","A1",a,{overrideTarget:link("theirs")}))).status).toBe(200)
-    expect((await save("B1",b,goal("theirs","B1",b,{overrideTarget:link("mine")}))).status).toBe(409)
-    expect((await save("B1",b,goal("second","B1",b,{overrideTarget:link("mine")}))).status).toBe(409)
+    expect((await save("A1",a,goal("mine","A1",a,{overrideTarget:colleague("theirs")}))).status).toBe(200)
+    expect((await save("B1",b,goal("theirs","B1",b,{overrideTarget:colleague("mine")}))).status).toBe(409)
+    expect((await save("B1",b,goal("second","B1",b,{overrideTarget:colleague("mine")}))).status).toBe(409)
   })
   it("keeps a plan editable after the item it supports was stopped",async()=>{
     expect((await publish("LeadA",kr("t",a))).status).toBe(200)

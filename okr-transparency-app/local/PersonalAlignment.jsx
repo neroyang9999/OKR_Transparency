@@ -1,6 +1,6 @@
 import React,{useState} from 'react'
 import {Check,ChevronDown,Link2} from 'lucide-react'
-import {targetLabel} from './alignment.mjs'
+import {targetLabel,targetOf} from './alignment.mjs'
 import {byId,needsTeam} from './model.mjs'
 import styles from './Planner.module.css'
 
@@ -57,7 +57,7 @@ export default function PersonalAlignment({english,tr,team,teams,groups,parent,r
         {!term&&!groups.some(g=>g.scope==='team')&&<p className="py-2 text-sm text-slate-500">{t('本组还没有发布目标，可以先对齐工程总表。','Your team has not published its objectives yet. You can align with the master for now.')}</p>}
         {visible.map(g=><React.Fragment key={g.id}>
           {g.scope==='team'?option({kind:'o',id:g.id},tr(g.title),same({kind:'o',id:g.id}),'o'):<p data-scope={g.scope} className="pb-1 pt-3 text-xs font-medium text-slate-500">{headings[g.scope]}</p>}
-          {g.rows.map(kr=>option({kind:'kr',id:kr.id},tr(kr.title),same({kind:'kr',id:kr.id})||legacy.includes(kr.id),'kr',g.scope==='team'?'':source(kr)))}
+          {g.rows.map(kr=>option(targetOf(kr),tr(kr.title),same(targetOf(kr))||legacy.includes(kr.id),'kr',g.scope==='team'?'':source(kr)))}
         </React.Fragment>)}
         {!visible.length&&term&&<p className="py-3 text-sm text-slate-500">{t('没有匹配项','No matches')}</p>}
         {more&&<p className="py-2 text-xs text-slate-500">{t('其他团队和同事的 KR 可以在上方搜索。','Search above for KRs of other teams and colleagues.')}</p>}
