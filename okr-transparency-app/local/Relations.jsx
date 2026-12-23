@@ -2,6 +2,8 @@ import Copy from './Copy'
 import React,{useState} from 'react'
 import {Search,Plus,X} from 'lucide-react'
 import {byId,clean,needsTeam,retargets,rewords,teamMembers} from './model.mjs'
+import {alignmentTargets,sameTarget} from './alignment.mjs'
+import PersonalAlignment from './PersonalAlignment'
 
 const other='团队其他成果'
 const name=(ctx,id)=>byId(ctx.teams,id)?.name||'待确认'
@@ -54,7 +56,7 @@ function Pick({ctx}){
   const unit=modal.unit||ctx.team?.id
   const [q,setQ]=useState('')
   if(!unit||unit==='eng'||!leads(ctx,unit))return <p>{t('请先选择负责承接的团队。','Choose the team that will claim the KR first.')}</p>
-  const list=rows.filter(g=>g.master&&matches(ctx,g,q)).sort((a,b)=>Number(b.suggest===unit&&needsTeam(b))-Number(a.suggest===unit&&needsTeam(a)))
+  const list=rows.filter(g=>g.master&&!g.terminated&&matches(ctx,g,q)).sort((a,b)=>Number(b.suggest===unit&&needsTeam(b))-Number(a.suggest===unit&&needsTeam(a)))
   return <div className="stack"><p>{ctx.english?<>Choose a master KR for <b>{teamName(ctx,unit)}</b>. {modal.stage?'It goes into your draft and applies when you publish the plan.':'The master updates as soon as you claim it.'} If another team already leads a KR, you can link a KR of your own that supports it.</>:
     <>为 <b>{name(ctx,unit)}</b> 选择总表 KR。{modal.stage?'加入草稿后，发布计划时统一生效。':'确认承接后立即更新总表。'}已有其他团队主责时，可关联独立支持项。</>}</p>
     <SearchBox ctx={ctx} q={q} setQ={setQ}/>
@@ -78,14 +80,15 @@ function Pick({ctx}){
 function Claim({ctx,g}){
   const {modal,teams,canPlan:manager}=ctx
   const t=(zh,en)=>ctx.english?en:zh
-  const options=teams.filter(t=>t.id!=='eng'&&(ctx.canPlan||leads(ctx,t.id)))
+  // The CTO and the VPs can also keep a master KR themselves.
+  const options=[...teams.filter(t=>t.id!=='eng'&&(ctx.canPlan||leads(ctx,t.id))),...(ctx.canPlan&&g.master?teams.filter(t=>t.id==='eng'):[])]
   const proposed=modal.unit||g.suggest
   const [unit,setUnit]=useState(byId(options,proposed)?.id||(!manager&&options.length===1?options[0].id:''))
   if(!options.length)return <p>{t('请由该团队负责人核对。','Ask the lead of this team to review it.')}</p>
   return <div className="stack">
     <Summary ctx={ctx} g={g} exact label={g.master?t('Engineering 总表','Engineering master'):teamName(ctx,g.team)}/>
     {(manager||options.length>1)&&needsTeam(g)&&!modal.draft&&!modal.stage?<label className="field"><Copy en="Receiving team">承接团队</Copy><select aria-label={t('承接团队','Receiving team')} value={unit} onChange={e=>setUnit(e.target.value)}>
-      <option value="">{t('选择团队','Choose a team')}</option>{options.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>:<b>{t('核对团队','Reviewing for')} · {teamName(ctx,unit)}</b>}
+      <option value="">{t('选择团队','Choose a team')}</option>{options.map(o=><option key={o.id} value={o.id}>{o.id==='eng'?t('Engineering · 由 CTO/VP 直接负责','Engineering · Led by the CTO or a VP'):o.name}</option>)}</select></label>:<b>{t('核对团队','Reviewing for')} · {teamName(ctx,unit)}</b>}
     {byId(options,unit)&&<Compare key={unit} ctx={ctx} g={g} unit={unit}/>}
   </div>
 }
@@ -119,7 +122,7 @@ function Compare({ctx,g,unit}){
     if(modal.stage)return modal.stage(changes[0])
     if(await ctx.change({action:'claim',unit,label:name(ctx,unit)+' '+action+' '+g.title,changes})){
       if(modal.claimed)modal.claimed()
-      else if(!ctx.planning)ctx.go('team',{team:unit})
+      else if(!ctx.planning)unit==='eng'?ctx.go('master'):ctx.go('team',{team:unit})
     }
   }
   return <>
@@ -199,11 +202,14 @@ function Write({ctx,g}){
   const {rows,teams,open,modal,actor,memberUnits,personalRows}=ctx
   const t=(zh,en)=>ctx.english?en:zh
   const personal=!!g?.personal||modal.kind==='personal'
+  // Members plan their own OKRs in the planner. This form is how an administrator corrects someone else's.
+  const behalf=!!g?.personal&&g.owner!==actor
   const available=memberUnits.length?memberUnits:teams.filter(t=>t.id!=='eng')
   const [unit,setUnit]=useState(g?.home||modal.unit||(personal?memberUnits[0]?.id:ctx.team?.id)||'')
   const master=unit==='eng'&&!personal
   const boardEdit=ctx.canPlan&&g?.master&&!master&&ctx.master
-  const canAlign=personal||(!master&&!g?.master)
+  const canAlign=!behalf&&(personal||(!master&&!g?.master))
+  const [override,setOverride]=useState({target:g?.overrideTarget??null,supports:g?.directSupports??[]})
   const support=canAlign&&!personal&&byId(rows,modal.support)
   const [group,setGroup]=useState(boardEdit?g.boardGroup||g.group:g?.group||'')
   const blank=()=>({title:'',criterion:'',owner:'',destination:'',supports:[],checked:false})
@@ -213,17 +219,18 @@ function Write({ctx,g}){
   const update=(index,patch)=>setEntries(entries.map((r,i)=>i===index?{...r,checked:false,...patch}:r))
   const toggle=key=>{setPanel(key===panel?'':key);setQ('')}
   const teamGoals=rows.filter(x=>x.team===unit&&!needsTeam(x))
-  const existing=personal?personalRows:teamGoals
+  const theirs=behalf?ctx.allPersonal.filter(x=>x.owner===g.owner):personalRows
+  const existing=personal?theirs:teamGoals
   const groupOptions=master||boardEdit?groups(rows):clean(existing.filter(x=>x.home===unit).map(x=>x.group))
   const targets=canAlign?(personal?teamGoals:rows).filter(x=>x.id!==g?.id):[]
   const {equal,similar,duplicate}=sameness(ctx)
   const searchPool=teamGoals.filter(x=>x.id!==support?.id)
   if(!canAlign&&modal.support)return <p>{t('请从支持方团队关联此项。','Link this KR from the team that supports it.')}</p>
-  if(personal ? ctx.manager||g&&g.owner!==actor : g ? !owns(ctx,g)&&!boardEdit : !leads(ctx,unit))return <p>{t('请由对应的负责人编辑。','Only the person responsible can edit this.')}</p>
+  if(personal ? !behalf||!ctx.manager : g ? !owns(ctx,g)&&!boardEdit : !leads(ctx,unit))return <p>{t('请由对应的负责人编辑。','Only the person responsible can edit this.')}</p>
 
   function option(x){
     const canLink=support&&!x.master&&x.team===unit&&owns(ctx,x)&&x.id!==support.id&&!x.supports.includes(support.id)&&!duplicate(x,support)
-    const claim=!personal&&!master&&x.master&&needsTeam(x)&&!g
+    const claim=!personal&&!master&&x.master&&needsTeam(x)&&!x.terminated&&!g
     const label=personal?t('查看已有结果','View existing KR'):!canAlign?t('查看已有项','View existing KR'):x.candidate?t('核对草案','Review draft'):claim?t('承接','Claim'):canLink?t('确认关联','Link'):t('查看已有项','View existing KR')
     function reuse(){
       if(personal||!canAlign)return open('detail',x.id)
@@ -241,7 +248,7 @@ function Write({ctx,g}){
   }
   const checks=entries.map((v,i)=>{
     const same=entries.some((a,j)=>i!==j&&duplicate(a,v))
-    const pool=personal?[...teamGoals,...personalRows]:[...rows,...ctx.candidates]
+    const pool=personal?[...teamGoals,...theirs]:[...rows,...ctx.candidates]
     const similarRows=pool.filter(x=>x.id!==g?.id&&similar(v,x)&&(!g||!duplicate(g,v)))
     const exact=similarRows.some(x=>(duplicate(x,v)||!v.criterion.trim()&&equal(x.title,v.title))&&
       (personal||x.team===(v.destination||unit)||master&&x.master||master&&!v.destination||x.id===support?.id||x.master&&needsTeam(x)))
@@ -257,6 +264,15 @@ function Write({ctx,g}){
   const invalid=!unit||(!group.trim()&&(master||boardEdit||personal))||checks.some(c=>c.invalid)
   function save(){
     if(invalid)return
+    if(behalf){
+      const {title,criterion,restated}=entries[0], name=group.trim()
+      const patch={id:g.id,...(title.trim()!==g.title?{title:title.trim()}:{}),...(criterion.trim()!==(g.criterion||'')?{criterion:criterion.trim()}:{}),
+        ...(restated===undefined?{}:{restated}),...(name!==g.group?{group:name}:{}),
+        ...(!sameTarget(override.target,g.overrideTarget)||override.supports.length!==(g.directSupports??[]).length?{overrideTarget:override.target,supports:override.supports}:{})}
+      // An objective has one name, so its other KRs follow.
+      const others=name===g.group?[]:theirs.filter(x=>x.id!==g.id&&x.objectiveId===g.objectiveId&&x.home===g.home&&!x.terminated).map(x=>({id:x.id,group:name}))
+      return ctx.change({action:'edit',unit,label:'修改 '+g.owner+' 的个人 OKR · '+title.trim(),changes:[patch,...others]})
+    }
     const changes=entries.map((item,i)=>{
       const fields={title:item.title.trim(),criterion:item.criterion.trim(),...(canAlign||!g?{supports:item.supports}:{}),
         ...(boardEdit?{boardGroup:group.trim()}:{group:group.trim()||other})}
@@ -270,7 +286,7 @@ function Write({ctx,g}){
     ctx.change({action:personal?'personal':g?'edit':'new',unit,label,changes})
   }
   return <div className="stack">
-    <div className="eyebrow">{ctx.periodLabel} · {personal?actor+(unit?' / '+teamName(ctx,unit):''):teamName(ctx,unit)}{g?t(' · 从 '+ctx.monthLabel(ctx.month)+'起生效',' · Applies from '+ctx.monthLabel(ctx.month)):''}</div>
+    <div className="eyebrow">{ctx.periodLabel} · {personal?(behalf?g.owner:actor)+(unit?' / '+teamName(ctx,unit):''):teamName(ctx,unit)}{g?t(' · 从 '+ctx.monthLabel(ctx.month)+'起生效',' · Applies from '+ctx.monthLabel(ctx.month)):''}</div>
     {personal&&!g&&memberUnits.length!==1&&<label className="field"><Copy en="Team">所属团队</Copy><select value={unit} onChange={e=>{setUnit(e.target.value);setEntries(entries.map(v=>({...v,supports:[],checked:false})))}}>
       {!memberUnits.length&&<option value="">{t('请选择本季度所属团队','Choose your team for this quarter')}</option>}{available.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>}
     {!g&&<p className="hint">{master?t('写一个工程目标，把关键结果分给团队。指定团队后自动出现在团队页。','Write one Engineering objective and give its key results to teams. Once a KR has a team, it shows on the page of that team.'):
@@ -284,6 +300,7 @@ function Write({ctx,g}){
     {boardEdit&&<p className="hint">{ctx.english?<>The team objective “{g.group&&ctx.tr(g.group)}” does not change. Edits to the title and acceptance criteria also show in the team.</>:<>团队原目标「{g.group&&ctx.tr(g.group)}」保持不变。修改标题和验收标准会同步到团队。</>}</p>}
     <label className="field">{master||boardEdit?t('总表目标 O','Master objective'):personal?t('个人目标 O','Personal objective'):t('团队目标 O（可选）','Team objective (optional)')}
       <input list="obj" value={group} placeholder={groupOptions.length?t('选择已有目标或输入新目标','Choose an objective or type a new one'):t('本季度要实现什么？','What should this quarter achieve?')} onChange={e=>setGroup(e.target.value)}/></label>
+    {behalf&&group.trim()!==g.group&&<p className="hint">{t('目标改名会同步到这个目标下的其他 KR。','The other KRs under this objective get the new name too.')}</p>}
     <datalist id="obj">{groupOptions.map(o=><option key={o} value={o}>{ctx.tr(o)}</option>)}</datalist>
     {entries.map((item,i)=>{
       const {same,similarRows,exact,conflict}=checks[i]
@@ -299,6 +316,8 @@ function Write({ctx,g}){
           placeholder={support?t('说明和总表不同的验收条件','How this differs from the criteria in the master'):t('上面已写清时，无需重复填写','Leave blank if the key result already says it')}/></label>
         {review&&ctx.db.reports.some(r=>r.id===g.id)&&rewords(g,item)&&<label className="row"><input type="checkbox" checked={item.restated??retargets(g,item)} onChange={e=>update(i,{restated:e.target.checked})}/>
           <Copy en="The target itself changed. Submitted progress needs a review.">验收标准有实质变化，已填进展需要复核</Copy></label>}
+        {behalf&&byId(teams,unit)&&<div className="field">{t('对齐','Aligned with')}<PersonalAlignment team={byId(teams,unit)} teams={teams} groups={alignmentTargets(rows,ctx.allPersonal,unit,g.owner)} english={ctx.english} tr={ctx.tr}
+          parent={g.objectiveTarget} row={{overrideTarget:override.target,supports:override.supports}} expanded={panel==='align'} toggle={show=>setPanel(show?'align':'')} choose={target=>setOverride({target,supports:[]})}/></div>}
         {!g&&master&&<label className="field"><Copy en="Lead team">主责团队</Copy><select value={item.destination} onChange={e=>update(i,{destination:e.target.value,owner:''})}><option value="">{t('待团队承接','Unassigned')}</option>
           {teams.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>}
         {!g&&!personal&&<Person ctx={ctx} unit={master?item.destination:unit} value={item.owner} set={owner=>update(i,{owner})}/>}

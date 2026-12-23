@@ -78,7 +78,7 @@ function review(ctx, entries) {
     const sameName = existing.filter(matches)
     const sameStandard = r => !criterion || same(r.criterion, criterion)
     const others = published.filter(r => matches(r) && !existing.some(x => x.id === r.id))
-    const candidates = !master(ctx) && !ctx.planPersonal ? others.filter(g => needsTeam(g) && sameStandard(g)) : []
+    const candidates = !master(ctx) && !ctx.planPersonal ? others.filter(g => needsTeam(g) && !g.terminated && sameStandard(g)) : []
     const shared = candidates.length === 1 ? candidates[0] : null
     const duplicate = sameName.find(sameStandard) || (!shared && others.find(sameStandard))
     const conflict = duplicate && (duplicate.team !== team || (duplicate.owner || "") !== owner)

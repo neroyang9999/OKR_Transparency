@@ -137,13 +137,17 @@ function App(){
   const canPlan=manager||db.supervisor
   // Maintaining the master does not include starting, closing or archiving a quarter.
   const canStage=manager||current().simulated&&db.supervisor
+  // The CTO and the VPs open quarters. Closing and archiving stay with administrators.
+  const canStart=canStage||canPlan
+  // A new quarter continues the latest one, so that quarter's list decides who may create it.
+  const canCreate=canStage||!!load(periods.filter(id=>!catalog[id]?.archive).at(-1))?.supervisor
   const power={admin:manager,director:!!db.supervisor}
   const editable=allowsOkrEdits(db.stage), reassignable=editable||db.stage==='closing'
   const reportable=allowsProgressUpdates(db.stage)
   const phaseLabel=(english?{setting:'Planning',active:'In progress',closing:'Closing',locked:'Archived'}:{setting:'制定中',active:'进行中',closing:'收尾中',locked:'已归档'})[db.stage]
   async function advance(to){
     const stage=typeof to==='string'?to:({setting:'active',active:'closing',closing:'locked'})[db.stage]
-    if(!canStage||!stage||db.archive)return
+    if(!(canStage||canStart&&db.stage==='setting')||!stage||db.archive)return
     if(!await settleDrafts())return
     const prior=current().calendar.periods.filter(p=>p.id<period&&quarterStatusOf(p)==='active').map(p=>p.shortLabel)
     const free=project(db,1).rows.filter(g=>g.master&&!g.terminated&&needsTeam(g)).length
@@ -278,7 +282,7 @@ function App(){
       await new Promise(resolve=>window.addEventListener('pagehide',resolve,{once:true}))
       return
     }
-    if(create&&!canStage)return
+    if(create&&!canCreate)return
     try{
       let target=load(id)
       if(create){
@@ -418,12 +422,12 @@ function App(){
     if(!planChanges.includes(kind))setToast(null)
     if(kind==='edit'){
       const item=byId(all,id)
-      if(item?.personal){
+      if(item?.personal&&!(manager&&item.owner!==actor)){
         if(item.owner!==actor||!byId(memberUnits,item.team))return notify(english?'No team access':'无权修改此团队的个人目标',true)
         setModal(null);setPlanning({personal:true,unit:item.team});window.scrollTo(0,0);return
       }
     }
-    if(kind==='personal'&&!memberUnits.length)return notify(english?'No team membership':'当前账号没有所属团队',true)
+    if(kind==='personal'&&!memberUnits.length)return notify(english?'You are not in a team yet. Ask an administrator to add you.':'你还没有加入团队，请联系管理员',true)
     if(kind==='personal'||(kind==='new'&&!extra.support)){
       setModal(null)
       const personal=kind==='personal'
@@ -447,7 +451,7 @@ function App(){
     const count=[...past.rows,...past.personalRows].filter(g=>canWrite(g,actor)&&due(g)).length
     return count?[{month:m,count}]:[]
   }):[]
-  const baseContext={tr,source,reload,power,mayFill,missed,thisMonth,canStage,reassignable,viewer:!!current().viewer,allPersonal:view.personalRows,planning,leavePlanner,setPlanning,...view,latestMonth,personalRows,all,memberUnits,canPlan,period,periods,periodLabel,calendarMonth,monthLabel,switchQuarter,people,db,change,go,route:{page,team:unit},month,setMonth,actor,manager,team,tl,home,modal,open,openGoal,transfer,close:()=>setModal(modal?.back||null),notify,editable,reportable,phaseLabel,advance,
+  const baseContext={tr,source,reload,power,mayFill,missed,thisMonth,canStage,canStart,canCreate,reassignable,viewer:!!current().viewer,allPersonal:view.personalRows,planning,leavePlanner,setPlanning,...view,latestMonth,personalRows,all,memberUnits,canPlan,period,periods,periodLabel,calendarMonth,monthLabel,switchQuarter,people,db,change,go,route:{page,team:unit},month,setMonth,actor,manager,team,tl,home,modal,open,openGoal,transfer,close:()=>setModal(modal?.back||null),notify,editable,reportable,phaseLabel,advance,
     drafts,setDrafts,submit,follow,priorIssues,chooseTeam,master,page,filter:filters[page]||baseFilter,setFilter,
     english,setEnglish,statsTeam,setStatsTeam,search,setSearch,tab,setTab,meeting,setMeeting,switchActor,temporary}
   baseContext.calendar=current().calendar

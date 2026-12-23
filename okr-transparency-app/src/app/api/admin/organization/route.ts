@@ -36,7 +36,7 @@ async function organization(request: NextRequest, save: boolean) {
       ...changes.map(({ period, summary, at, actor }) => ({ period, summary, at, actor })),
       ...(workspace?.history ?? [])
     ].reverse();
-    return NextResponse.json({ period, month, editable, teams, history, revision: config.revision, workspaceRevision: workspace?.rev },
+    return NextResponse.json({ period, month, editable, teams, chiefs: workspace?.chiefs, history, revision: config.revision, workspaceRevision: workspace?.rev },
       { headers: { "Cache-Control": "no-store" } });
   }
   if (!editable) return fail("该季度组织只读", 403);
@@ -44,6 +44,7 @@ async function organization(request: NextRequest, save: boolean) {
   if (!body?.team || typeof body.team.id !== "string" || typeof body.team.name !== "string" ||
       typeof body.retire !== "boolean") return fail("请核对团队信息");
   if (body.revision !== config.revision || body.workspaceRevision !== workspace?.rev) return fail("组织已更新，请刷新后重试", 409);
+  if (body.team.id === "eng") return workspace ? saveChiefs(body.team) : fail("该季度没有 CTO/VP 名单，请选择 2027 Q1 及以后的季度");
   let next;
   try {
     next = applyRosterChange(config, period, body.team, body.retire, access.displayName, teams);
@@ -52,7 +53,6 @@ async function organization(request: NextRequest, save: boolean) {
   }
   const { team, retired, summary } = next.organizationChanges.at(-1)!;
   if (workspace) {
-    const { execute } = await import("@lab/store.mjs");
     const unknown = [team.lead, ...team.members].find(email => email && !workspace.people.get(email));
     if (unknown && !retired) return fail(unknown + " 的账号尚未同步到该季度，请核对账号后重试", 409);
     const updated = retired ? { ...workspace.current.find(t => t.id === team.id), retired: true } : {
@@ -60,15 +60,8 @@ async function organization(request: NextRequest, save: boolean) {
       members: team.members.map(email => workspace.people.get(email))
     };
     const changed = body.team.id ? workspace.current.map(t => t.id === team.id ? { ...t, ...updated } : t) : [...workspace.current, updated];
-    try {
-      await execute(localRuntime() ? request.cookies.get("okr-local")?.value ?? "" : "", {
-        type: "change", action: "org", adminCommand: true, actor: "管理视角", period, month, rev: workspace.rev,
-        teams: changed, changes: [], label: summary
-      }, access.email);
-    } catch (error) {
-      if (error instanceof Error && error.name === "WorkflowError") return fail(error.message, 409);
-      throw error;
-    }
+    const refused = await saveRoster(changed, summary);
+    if (refused) return refused;
   } else {
     // Existing workspace quarters have their own dated roster. Only inspect
     // quarters that actually inherit this configuration.
@@ -96,6 +89,32 @@ async function organization(request: NextRequest, save: boolean) {
     }
   }
   return NextResponse.json({ id: team.id, summary });
+
+  async function saveRoster(changed: unknown[], label: string) {
+    const { execute } = await import("@lab/store.mjs");
+    try {
+      await execute(localRuntime() ? request.cookies.get("okr-local")?.value ?? "" : "", {
+        type: "change", action: "org", adminCommand: true, actor: "管理视角", period, month, rev: workspace!.rev,
+        teams: changed, changes: [], label
+      }, access!.email);
+    } catch (error) {
+      if (error instanceof Error && error.name === "WorkflowError") return fail(error.message, 409);
+      throw error;
+    }
+  }
+
+  // Engineering itself holds the CTO and the VPs. Its name and place in the organization never change.
+  async function saveChiefs({ lead, members }: RosterTeam) {
+    if (!lead || !Array.isArray(members)) return fail("请选择工程负责人");
+    const names = [...new Set([lead, ...members])].map(email => ({ email, name: workspace!.people.get(email) }));
+    const unknown = names.find(person => !person.name);
+    if (unknown) return fail(unknown.email + " 的账号未启用或尚未同步到该季度，请核对账号后重试", 409);
+    const before = workspace!.chiefs, listed = (list: string[]) => [...list].sort().join();
+    if (before.lead === lead && listed(before.members) === listed(members.filter(m => m !== lead))) return fail("名单没有变化");
+    const label = "CTO/VP 名单 · " + names.map(person => person.name).join("、");
+    const refused = await saveRoster(workspace!.current.map(t => t.id === "eng" ? { ...t, lead: names[0].name, members: names.slice(1).map(p => p.name) } : t), label);
+    return refused ?? NextResponse.json({ id: "eng", summary: label });
+  }
 }
 
 export function GET(request: NextRequest) { return organization(request, false); }

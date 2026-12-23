@@ -47,6 +47,8 @@ Every user-facing change must first be added under `Unreleased` in `CHANGELOG.md
 
 ## Authentication and Permissions
 
+In the quarter workspace, the lead and the members of Engineering itself are the CTO and the VPs. They publish the master plan, create and start quarters, and can own master KRs. Team leads run their team's plan, and members their personal OKRs. Administrators can also change, stop, restore and hand over anyone's OKRs, manage accounts and the organization, and close or archive quarters.
+
 All OKRs, personal ones included, are visible to everyone with access to the app. JSON APIs, feedback submission, editing, publishing, rollback, and admin configuration require authentication.
 
 Google OAuth is the normal identity source. Configure:
@@ -70,7 +72,7 @@ Accounts in `OKR_ALLOWED_GOOGLE_DOMAINS` that are not present in the admin confi
 - `team_leader`: edit and publish assigned teams.
 - `user`: edit only OKR/KR records whose owner matches one of their `ownerAliases`.
 
-The quarter workspace takes team leads and members from its own organization, not from these fields. There, team leads and administrators may file progress on behalf of an owner, and the Engineering lead may maintain the master plan.
+The quarter workspace takes team leads and members from its own organization, not from these fields. There, team leads and administrators may file progress on behalf of an owner, and the CTO and VPs may file on master KRs.
 
 `OKR_ADMIN_TOKEN` remains available as a break-glass fallback for API calls. In production, keep it in Secret Manager and leave the token UI hidden unless `NEXT_PUBLIC_ENABLE_ADMIN_TOKEN_LOGIN=true` is intentionally set.
 

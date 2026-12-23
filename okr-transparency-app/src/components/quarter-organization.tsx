@@ -14,7 +14,7 @@ import type { Calendar } from "./quarter-calendar";
 import { TeamHandoff } from "./team-handoff";
 
 type Directory = {
-  period: string; month: number; revision: number; workspaceRevision?: number; editable: boolean; teams: RosterTeam[];
+  period: string; month: number; revision: number; workspaceRevision?: number; editable: boolean; teams: RosterTeam[]; chiefs?: RosterTeam;
   history: { period: string; actor: string; at: string; summary: string }[];
 };
 type Editor = { team: RosterTeam; retire: boolean };
@@ -81,7 +81,8 @@ export function QuarterOrganization({ config, calendar, names, accounts, refresh
   const enabled = data?.editable && !disabled && !busy;
   const find = (value: string) => value.toLowerCase().includes(query.toLowerCase().trim());
   const teams = data?.teams ?? [];
-  const totals = new Set(teams.flatMap(t => [t.lead, ...t.members]).filter(Boolean));
+  const chiefs = data?.chiefs ? [data.chiefs.lead, ...data.chiefs.members].filter(Boolean) : [];
+  const totals = new Set([...chiefs, ...teams.flatMap(t => [t.lead, ...t.members])].filter(Boolean));
   const filtered = teams.filter(t => find(t.name) || find(person(t.lead)) || t.members.some(m => find(person(m))));
 
   async function save() {
@@ -137,6 +138,12 @@ export function QuarterOrganization({ config, calendar, names, accounts, refresh
             <input className={field+" pl-9"} type="search" placeholder="搜索团队或成员" value={query} onChange={e=>setQuery(e.target.value)}/></label>
           {enabled && <button className={primary} onClick={()=>edit({team:blank(),retire:false})}><Plus size={16}/>新增团队</button>}
         </div>
+        {tab === 0 && data.chiefs && <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border px-5 py-3 text-sm">
+          <strong className="font-semibold">CTO/VP</strong>
+          <span className="text-slate-600">{chiefs.map(person).join("、") || "未指定"}</span>
+          {enabled && <button aria-label="编辑 CTO/VP" onClick={() => edit({ team: data.chiefs!, retire: false })} className="inline-flex items-center gap-1 text-blue-700"><Pencil size={14}/>编辑</button>}
+          <span className="text-xs text-slate-500">可发布工程总表、新建和启动季度，也可直接负责总表 KR</span>
+        </div>}
         <div className="overflow-x-auto"><table className="w-full whitespace-nowrap text-left text-sm">
           <thead className="bg-slate-50 text-xs text-slate-500"><tr>
             {(tab === 0 ? ["团队","负责人","人数（含 TL）","操作"] : ["成员","负责团队","所属团队"]).map(h=><th key={h} className="px-5 py-3 font-medium">{h}</th>)}
@@ -164,8 +171,8 @@ export function QuarterOrganization({ config, calendar, names, accounts, refresh
             }) : users.filter(u=>find(person(u.email)) || find(u.email) || teams.some(t=>find(t.name)&&(t.lead===u.email||t.members.includes(u.email)))).map(u=>{
               const mine=teams.filter(t=>t.lead===u.email||t.members.includes(u.email));
               return <tr key={u.email}><td className="px-5 py-3">{person(u.email)}</td>
-                <td className="px-5 py-3">{mine.filter(t=>t.lead===u.email).map(t=>t.name).join("、")||"—"}</td>
-                <td className="px-5 py-3">{mine.map(t=><button key={t.id} disabled={!enabled} className="mr-3 inline-flex items-center text-blue-700 disabled:text-slate-600" onClick={()=>edit({team:t,retire:false})}>{t.name}{enabled && <ChevronRight size={14}/>}</button>)}{!mine.length&&"未分配"}</td>
+                <td className="px-5 py-3">{[chiefs.includes(u.email)&&"CTO/VP",...mine.filter(t=>t.lead===u.email).map(t=>t.name)].filter(Boolean).join("、")||"—"}</td>
+                <td className="px-5 py-3">{mine.map(t=><button key={t.id} disabled={!enabled} className="mr-3 inline-flex items-center text-blue-700 disabled:text-slate-600" onClick={()=>edit({team:t,retire:false})}>{t.name}{enabled && <ChevronRight size={14}/>}</button>)}{!mine.length&&(chiefs.includes(u.email)?"Engineering":"未分配")}</td>
               </tr>;
             })}
           </tbody>
@@ -193,22 +200,23 @@ function TeamDialog({editor, set, period, users, person, error, busy, save, clos
   const dialog = useRef<HTMLDialogElement>(null);
   const [q, search] = useState("");
   const {team,retire}=editor;
+  const chiefs=team.id==="eng";
   useEffect(()=>{dialog.current?.showModal();},[]);
-  const title=retire?"撤销团队":team.id?"编辑团队":"新增团队";
+  const title=chiefs?"CTO/VP 名单":retire?"撤销团队":team.id?"编辑团队":"新增团队";
   return <dialog ref={dialog} aria-label={title} onCancel={e=>{e.preventDefault();if(!busy)close();}}
     className="fixed inset-0 m-auto max-h-[90dvh] w-[min(94vw,560px)] rounded-2xl bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-950/35">
     <form className="space-y-4 p-6" onSubmit={e=>{e.preventDefault();save();}}>
       <div className="flex items-center gap-2">{retire?<Archive size={19}/>:<Users size={19}/>}<h3 className="text-lg font-semibold">{title}</h3>
         <span className="ml-auto rounded-md bg-blue-50 px-2 py-1 text-xs text-blue-700">{label(period)} 起生效</span></div>
       {retire ? <p className="text-sm leading-6">确认撤销 <strong>{team.name}</strong>？该团队将退出本季度及后续继承组织的团队列表，之前的记录保留。仍有目标或草稿时无法撤销。</p> : <>
-        <label className="block text-sm">团队名称<input required maxLength={80} value={team.name} className={field+" mt-1"} onChange={e=>set({...team,name:e.target.value})}/></label>
-        <label className="block text-sm">负责人<select required className={field+" mt-1"} value={team.lead} onChange={e=>{
+        {!chiefs&&<label className="block text-sm">团队名称<input required maxLength={80} value={team.name} className={field+" mt-1"} onChange={e=>set({...team,name:e.target.value})}/></label>}
+        <label className="block text-sm">{chiefs?"工程负责人":"负责人"}<select required className={field+" mt-1"} value={team.lead} onChange={e=>{
           const lead=e.target.value;
           set({...team,lead,members:[...new Set([...team.members,team.lead])].filter(m=>m&&m!==lead)});
         }}><option value="">选择已启用的成员</option>{users.map(u=><option value={u.email} key={u.email}>{person(u.email)}</option>)}</select></label>
-        <div className="flex items-center gap-3 text-sm">团队颜色{rosterColors.map(c=><button key={c} type="button" aria-label={"选择 "+c} aria-pressed={team.color===c}
-          className="grid h-6 w-6 place-items-center rounded-full text-white" style={{background:teamColor(c)}} onClick={()=>set({...team,color:c})}>{team.color===c&&<Check size={15}/>}</button>)}</div>
-        <label className="block text-sm">团队成员 · {team.members.length} 人（不含负责人）
+        {!chiefs&&<div className="flex items-center gap-3 text-sm">团队颜色{rosterColors.map(c=><button key={c} type="button" aria-label={"选择 "+c} aria-pressed={team.color===c}
+          className="grid h-6 w-6 place-items-center rounded-full text-white" style={{background:teamColor(c)}} onClick={()=>set({...team,color:c})}>{team.color===c&&<Check size={15}/>}</button>)}</div>}
+        <label className="block text-sm">{chiefs?"其他 CTO/VP":"团队成员"} · {team.members.length} 人（不含负责人）
           <input type="search" placeholder="搜索姓名或邮箱" className={field+" mt-1"} value={q} onChange={e=>search(e.target.value)}/></label>
         <div className="max-h-48 overflow-y-auto rounded-lg border border-border p-2">
           {users.filter(u=>u.email!==team.lead && (person(u.email)+" "+u.email).toLowerCase().includes(q.trim().toLowerCase())).map(u=>
@@ -216,7 +224,8 @@ function TeamDialog({editor, set, period, users, person, error, busy, save, clos
               <input type="checkbox" checked={team.members.includes(u.email)} onChange={e=>set({...team,members:e.target.checked?[...team.members,u.email]:team.members.filter(m=>m!==u.email)})}/>
               {person(u.email)}</label>)}
         </div>
-        <p className="text-xs leading-5 text-slate-500">直属 Engineering。可加入多个团队，只有负责人获得该团队的发布权限。更换负责人后原负责人默认保留为成员。</p>
+        <p className="text-xs leading-5 text-slate-500">{chiefs?"名单上的人权限相同：发布工程总表、新建和启动季度、直接负责总表 KR。更换负责人后原负责人默认留在名单里，不需要时请取消勾选。":
+          "直属 Engineering。可加入多个团队，只有负责人获得该团队的发布权限。更换负责人后原负责人默认保留为成员。"}</p>
       </>}
       {error && <p role="alert" className="rounded-md bg-rose-50 p-3 text-sm text-rose-700">{error}</p>}
       <div className="flex justify-end gap-3"><button type="button" disabled={busy} className="px-3 text-sm" onClick={close}>取消</button>

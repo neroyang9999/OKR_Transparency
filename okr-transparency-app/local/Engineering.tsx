@@ -59,6 +59,8 @@ function groupMean(rows) {
   return weighted(active, r => r.score)
 }
 const groupOf = g => g.boardGroup || g.group
+// A stopped KR no longer waits for a team.
+const unassigned = g => needsTeam(g) && !g.terminated
 function displayGroups(ctx, master) {
   const visible = new Set(ctx.scopeRows.map(g => g.id))
   return clean(master.map(groupOf)).map((name, i) => ({
@@ -136,13 +138,13 @@ export default function Engineering({ ctx }) {
           {!monthly && canPlan && ctx.editable && <button className={b.source} onClick={() => open('new', '', {unit: 'eng'})}><Plus size={15}/>{t('制定 OKR', 'Plan OKRs')}</button>}
           {scopedBatch(ctx).scopeRows.some(g => !g.accepted && canWrite(g, actor)) && <button className={b.outline} onClick={() => open('batch')}>
             <FilePenLine size={16}/>{t('更新 ', 'Update ') + ctx.monthLabel(month) + t('进展','')}</button>}
-          {ctx.db.stage==='setting'?ctx.canStage&&master.length>0?<button className={b.primary} onClick={ctx.advance}>{t('开始执行','Start quarter')}</button>:null:<button className={b.primary} onClick={toggleMeeting}><Presentation size={18}/>{t('会议模式', 'Present')}</button>}
+          {ctx.db.stage==='setting'?ctx.canStart&&master.length>0?<button className={b.primary} onClick={ctx.advance}>{t('开始执行','Start quarter')}</button>:null:<button className={b.primary} onClick={toggleMeeting}><Presentation size={18}/>{t('会议模式', 'Present')}</button>}
         </div>
       </>}
     </div>
     {!meeting && (master.length>0 || monthly) && <div className={b.toolbar} data-report={monthly}>
       {ctx.db.stage==='setting'?<span className={b.planLabel}>{t('季度计划','Quarterly plan')}</span>:progressPicker}
-      {master.some(needsTeam)&&<button className={b.pending} onClick={()=>setFilter({org:'',group:'',owner:'',metric:'',status:filter.status==='waiting'?'all':'waiting'})}>{master.filter(needsTeam).length} {t('条待分配','unassigned')}</button>}
+      {master.some(unassigned)&&<button className={b.pending} onClick={()=>setFilter({org:'',group:'',owner:'',metric:'',status:filter.status==='waiting'?'all':'waiting'})}>{master.filter(unassigned).length} {t('条待分配','unassigned')}</button>}
       <div className={b.filters + ' ' + local.filters}>
         {options('org', t('按团队筛选', 'Filter by team'), t('全部团队', 'All teams'),
           clean(master.map(scopeTeam)).map(id => [id, teamName(id)]), filter.org && teamName(filter.org))}

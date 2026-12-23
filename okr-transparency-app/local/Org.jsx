@@ -20,8 +20,8 @@ export default function Org({ teams, people, rows, month, applyOrg, openGoal, tr
   const byId = id => teams.find(t => t.id === id)
   const team = byId(selected) || byId('eng') || teams[0]
   const assigned = rows.filter(r => r.team === team.id)
-  const movable = assigned.filter(r => !needsTeam(r))
-  const pending = assigned.length - movable.length
+  const movable = assigned.filter(r => !needsTeam(r) && !r.terminated)
+  const pending = assigned.filter(r => needsTeam(r) && !r.terminated).length
   const picked = movable.filter(r => checked.includes(r.id))
 
   function selectTeam(id) {
@@ -83,15 +83,15 @@ export default function Org({ teams, people, rows, month, applyOrg, openGoal, tr
             <span className="muted">{text('换 TL 时随岗项自动交接，指定人员默认不变', 'When the team lead changes, KRs that follow the team lead go to the new lead. Assigned owners stay by default')}</span>
           </label>}
           {assigned.map(r => <div className="org-row" key={r.id}>
-            <input type="checkbox" disabled={needsTeam(r)} aria-label={text('选择 ', 'Select ') + tr(r.title)} checked={checked.includes(r.id)}
+            <input type="checkbox" disabled={needsTeam(r) || r.terminated} aria-label={text('选择 ', 'Select ') + tr(r.title)} checked={checked.includes(r.id)}
               onChange={() => setChecked(toggle(checked, r.id))} />
             <button className="org-title" onClick={() => openGoal(r.id)}>
-              {needsTeam(r) ? <span className="badge amber">{text('待承接', 'To claim')}</span> : r.master && <span className="badge blue"><Copy en="Master">总表</Copy></span>}{tr(r.title)}
+              {r.terminated ? <span className="badge">{text('已终止', 'Stopped')}</span> : needsTeam(r) ? <span className="badge amber">{text('待承接', 'To claim')}</span> : r.master && <span className="badge blue"><Copy en="Master">总表</Copy></span>}{tr(r.title)}
             </button>
             <div className="org-owner" style={english ? { flexWrap: 'wrap' } : undefined}><span>{r.owner || text('待指定', 'Not assigned')}</span>
               <span className={'badge ' + (r.mode === 'lead' ? 'blue' : '')}>{r.mode === 'lead' ? text('随岗', 'Follows team lead') : text('指定', 'Assigned')}</span>
             </div>
-            <button className="btn small ghost" onClick={() => transfer(r.id)}>{needsTeam(r) ? text('核对', 'Review') : text('转交', 'Transfer')}</button>
+            {!r.terminated && <button className="btn small ghost" onClick={() => transfer(r.id)}>{needsTeam(r) ? text('核对', 'Review') : text('转交', 'Transfer')}</button>}
           </div>)}
         </>}
       </section>}
@@ -121,9 +121,9 @@ function OrgChange({ flat, action, team, teams, assigned, picked, pending, peopl
   const cleanLead = lead.trim()
   const destination = lookup(target)
   const changingLead = action === 'edit' && cleanLead && cleanLead !== team.lead
-  const named = assigned.filter(r => r.mode === 'person' && r.owner === team.lead)
+  const named = assigned.filter(r => r.mode === 'person' && r.owner === team.lead && !r.terminated)
   const transfers = changingLead ? named.filter(r => handoff.includes(r.id)) : []
-  const following = changingLead ? assigned.filter(r => r.mode === 'lead') : []
+  const following = changingLead ? assigned.filter(r => r.mode === 'lead' && !needsTeam(r)) : []
   const affected = move ? selectedRows : [...following, ...transfers]
   const nextOwner = r => merge&&r?.mode==='person'?r.owner:move ? destination.lead : cleanLead
   const heading = merge?text('合并团队','Merge team'):create ? text('新建团队', 'New team') : (move ? text('批量转交 KR', 'Transfer selected KRs') : text('调整团队', 'Edit team'))
@@ -189,14 +189,15 @@ function OrgChange({ flat, action, team, teams, assigned, picked, pending, peopl
         </label>
         <datalist id="org-people">{people.map(person => <option key={person} value={person} />)}</datalist>
         {cleanLead && !people.includes(cleanLead) && <span className="org-caption muted">{text('请先在管理后台创建并启用账号', 'Create and enable this account in the admin console first')}</span>}
-        {team.id!=='eng'&&<details className="org-field">
-          <summary><Copy en="Team members ·">团队成员 ·</Copy> {members.filter(n=>n!==cleanLead).length}</summary>
+        <details className="org-field" open={!create&&team.id==='eng'||undefined}>
+          <summary>{!create&&team.id==='eng'?text('其他 CTO/VP ·','Other CTO/VP ·'):<Copy en="Team members ·">团队成员 ·</Copy>} {members.filter(n=>n!==cleanLead).length}</summary>
           <div className="grid max-h-52 grid-cols-2 gap-1 overflow-auto">
           {people.filter(n=>n!==cleanLead).map(n=><label key={n} className="org-option">
             <input type="checkbox" checked={members.includes(n)} onChange={()=>setMembers(toggle(members,n))}/>{n}
           </label>)}</div>
-          <small>{text('仅调整团队归属。已指定的 KR 沿用原负责人，如需变更请先交接。', 'This only changes who belongs to the team. Assigned KRs keep their owner. To change an owner, hand over the KR first.')}</small>
-        </details>}
+          <small>{!create&&team.id==='eng'?text('负责人和名单上的人权限相同：发布工程总表、新建和启动季度，也可以直接负责总表 KR。','The lead and everyone listed here act alike: they publish the master, create and start quarters, and can lead master KRs themselves.'):
+            text('仅调整团队归属。已指定的 KR 沿用原负责人，如需变更请先交接。', 'This only changes who belongs to the team. Assigned KRs keep their owner. To change an owner, hand over the KR first.')}</small>
+        </details>
         {changingLead && <div className="org-impact">
           <b>{text(following.length + ' 条随岗 KR 自动交给 ' + cleanLead, krs(following.length) + ' that ' + (following.length === 1 ? 'follows' : 'follow') + ' the team lead will move to ' + cleanLead)}</b>
           <p>{text(assigned.length - following.length + ' 条指定人员的 KR 默认不变。', krs(assigned.length - following.length) + ' with an assigned owner will not change by default.')}</p>
