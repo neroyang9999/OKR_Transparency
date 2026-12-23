@@ -5,7 +5,7 @@ import { signIn } from "next-auth/react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { CheckCircle2, MessageSquareText, X } from "lucide-react";
 import { useAppIdentity } from "@/components/auth-provider";
-import { normalizeLang } from "@/lib/i18n";
+import { useLanguage } from "@/components/language";
 
 const copy = {
   zh: {
@@ -43,7 +43,7 @@ const copy = {
 export function FeedbackWidget() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const lang = normalizeLang(searchParams.get("lang") ?? undefined);
+  const { lang } = useLanguage();
   const text = copy[lang];
   const identity = useAppIdentity();
   const [open, setOpen] = useState(false);

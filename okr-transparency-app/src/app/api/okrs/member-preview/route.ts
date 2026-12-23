@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { requireApiAccess } from "../../../../lib/admin/api-access";
 import { loadPersonNames } from "../../../../lib/admin/person-names";
-import { normalizeLang } from "../../../../lib/i18n";
+import { requestLanguage } from "../../../../lib/request-language";
 import { periodsForViewer } from "../../../../lib/period-stages";
 import { readPeriodRecords } from "../../../../lib/okr/drafts";
 import { isFirestoreStorageEnabled } from "../../../../lib/storage/mode";
@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
     return new Response(null, {status:404});
   }
 
-  const lang = normalizeLang(query.get("lang") ?? config.settings.defaultLanguage);
+  const lang = await requestLanguage(query.get("lang") ?? undefined, config.settings.defaultLanguage);
   const [records, names] = await Promise.all([readPeriodRecords(period.id, config), loadPersonNames(config)]);
   const personal = memberScopedRecords((records ?? []).filter(row => row.team === team), user.email);
   const objectives = personal.filter(row => !row.kr);

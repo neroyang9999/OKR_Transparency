@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { MemberName } from "../../components/member-name";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
+import { useLanguage } from "@/components/language";
 import { ChevronDown, FilePenLine, History, Presentation, X } from "lucide-react";
 import { period, monthKey, monthLabel, quarterLabel, quarterStatus, type Entry, type Plan } from "./model";
 import { Monthly } from "./monthly";
@@ -29,7 +30,7 @@ export function Overlay({title, children, close, side=false}: {
   title:string; children:ReactNode; close:()=>void; side?:boolean
 }) {
   const ref=useRef<HTMLDialogElement>(null);
-  const english=useSearchParams().get("lang")==="en";
+  const english=useLanguage().lang==="en";
   useEffect(()=>{
     const el=ref.current!;
     el.showModal();
@@ -54,7 +55,6 @@ export function EngineeringBoard({data:initial,choices,personAtStart,startMonth,
   const { entries }=data;
   const all=data.groups.flatMap(g=>g.rows);
   const ownerLabel=(name:string)=>english && name==="待确认"?"TBD":name;
-  const lang=english?"&lang=en":"";
   const people=Array.from(new Set(all.map(kr=>kr.owner).filter(name=>name&&name!=="待确认")));
   const editable=production?undefined:all.find(kr=>kr.id===startEdit && kr.owner===personAtStart);
   const [monthly,setMonthly]=useState(!production && startMonthly);
@@ -183,7 +183,7 @@ export function EngineeringBoard({data:initial,choices,personAtStart,startMonth,
               {people.map(p=><option key={p}>{p}</option>)}
             </select>
           </label>
-          {goBack&&<Link href={english?"/my?lang=en":"/my"} prefetch={false} onNavigate={checkLink}>{english?"My actions":"返回我的行动"}</Link>}
+          {goBack&&<Link href="/my" prefetch={false} onNavigate={checkLink}>{english?"My actions":"返回我的行动"}</Link>}
         </div>
     </div>}
     {monthly?<Monthly english={english} rawEntries={rawEntries} stale={stale} groups={data.groups} entries={entries} month={month} person={person} mine={mine} meeting={meeting}
@@ -217,8 +217,8 @@ export function EngineeringBoard({data:initial,choices,personAtStart,startMonth,
         </div>
       })}
       <div className={s.links}>
-        <Link prefetch={false} onNavigate={checkLink} href={"/okr/ENG-"+detail.id+"?period="+period+lang}>{english?"Full details":"打开完整页"}</Link>
-        <Link prefetch={false} onNavigate={checkLink} href={"/map?period="+period+lang}>{english?"Alignment":"对齐视图"}</Link>
+        <Link prefetch={false} onNavigate={checkLink} href={"/okr/ENG-"+detail.id+"?period="+period}>{english?"Full details":"打开完整页"}</Link>
+        <Link prefetch={false} onNavigate={checkLink} href={"/map?period="+period}>{english?"Alignment":"对齐视图"}</Link>
       </div>
       {detail.owner!=="待确认"&&<button className={s.primary} onClick={()=>{
         if(editing===detail.id){setPanel(null);return;}

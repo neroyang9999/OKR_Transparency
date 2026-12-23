@@ -8,7 +8,8 @@ import { Badge } from "@/components/ui/badge";
 import { buildMyKrEntryTeams, type MyKrEntryTeam } from "@/lib/action-center-entry";
 import { getTeamPageAccess } from "@/lib/team-quarters";
 import { organizationForQuarter, quarterAccess } from "@/lib/team-organization";
-import { hrefWithLang, normalizeLang, type Lang } from "@/lib/i18n";
+import { hrefWithLang, type Lang } from "@/lib/i18n";
+import { requestLanguage } from "@/lib/request-language";
 import { allowsOkrEdits, periodsForViewer, periodStageLabel, sortNewestFirst } from "@/lib/period-stages";
 
 export default async function MyKrSetupPage({
@@ -19,7 +20,7 @@ export default async function MyKrSetupPage({
   if (await opensWorkspace(await searchParams)) return <Workspace/>;
   const query = await searchParams;
   const pageAccess = await getTeamPageAccess(query.period);
-  const lang = normalizeLang(query.lang ?? pageAccess.adminConfig.settings.defaultLanguage);
+  const lang = await requestLanguage(query.lang, pageAccess.adminConfig.settings.defaultLanguage);
   if (!pageAccess.access) {
     return (
       <AppShell active="myActions" hideNavigation>

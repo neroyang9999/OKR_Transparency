@@ -1,11 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useSearchParams } from "next/navigation";
 import { signIn, signOut } from "next-auth/react";
 import { LogIn } from "lucide-react";
 import { useAppIdentity } from "@/components/auth-provider";
-import { normalizeLang } from "@/lib/i18n";
+import { useLanguage } from "@/components/language";
 
 type LoginPanelProps = {
   variant: "login" | "denied";
@@ -13,8 +12,7 @@ type LoginPanelProps = {
 };
 
 export function LoginPanel({ variant, email }: LoginPanelProps) {
-  const searchParams = useSearchParams();
-  const lang = normalizeLang(searchParams.get("lang") ?? undefined);
+  const { lang } = useLanguage();
   const copy = copies[lang];
   const identity = useAppIdentity();
   const [username, setUsername] = useState("admin");

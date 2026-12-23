@@ -1,14 +1,20 @@
 import React,{useState,useEffect,useSyncExternalStore} from 'react'
+import {useLanguage} from '@/components/language'
 import {createDraftSync} from './draft-sync.mjs'
-let workspace,tail=Promise.resolve()
+import {englishMessage} from './messages.mjs'
+import {normalize} from './model.mjs'
+import {isForeign,quarterTexts} from './texts.mjs'
+const none={}
+let workspace,tail=Promise.resolve(),inEnglish=false
+/** The language messages from here on are written in. */
+export const speak=english=>{inEnglish=english}
 export function current(){return workspace}
 export function periods(){return workspace.calendar.periods.map(p=>p.id).sort()}
 export function load(id){return workspace.catalog[id]}
 export function draftKey(scope,unit,month){
  return scope+':'+(scope==='progress'?month:unit)
 }
-const english=()=>new URLSearchParams(location.search).get('lang')==='en'
-const problem=(code,zh,en)=>Object.assign(Error(english()?en:zh),{code})
+const problem=(code,zh,en)=>Object.assign(Error(inEnglish?en:zh),{code})
 const unreachable=()=>problem('offline','网络中断或服务暂不可用，请稍后重试','The service cannot be reached. Try again shortly.')
 async function request(payload){
  const abort=new AbortController()
@@ -22,9 +28,9 @@ async function request(payload){
  if(r.status===401)throw problem('signin','登录已过期。请在新标签页打开本站登录，再回到这里继续','Your sign-in expired. Open this site in a new tab to sign in, then return here.')
  if(!r.headers.get('content-type')?.includes('application/json'))throw unreachable()
  const packet=await r.json().catch(()=>{throw unreachable()})
- if(!r.ok)throw Object.assign(Error(packet.error),{code:packet.code||(r.status>=500?'server':undefined)})
+ if(!r.ok)throw Object.assign(Error(inEnglish?englishMessage(packet.error):packet.error),{code:packet.code||(r.status>=500?'server':undefined)})
  if(packet.token)sessionStorage.setItem('lab.session',packet.token)
- if(payload.type==='load'&&payload.period&&packet.state?.period!==payload.period)throw Error('季度读取不一致，请重新选择')
+ if(payload.type==='load'&&payload.period&&packet.state?.period!==payload.period)throw problem(undefined,'季度读取不一致，请重新选择','The quarter did not load correctly. Choose it again.')
  if(packet.state){
    workspace=packet.state
    workspace.drafts=sync.adopt(owner(),workspace.drafts)
@@ -40,7 +46,7 @@ export function send(payload){
 // A check for news neither waits for saves nor delays them.
 export const poll=()=>request({type:'poll'})
 
-const sync=createDraftSync({send})
+const sync=createDraftSync({send,conflict:()=>problem('draft-conflict','草稿已在其他窗口或由他人更新，请核对。','This draft was changed in another window or by someone else. Please check it.')})
 const owner=()=>workspace.period+'|'+workspace.actor
 export function saveDraft(scope,unit,month,body){
  const {period,actor}=workspace, key=draftKey(scope,unit,month)
@@ -58,7 +64,7 @@ export async function publishDraft(scope,unit,month){
  if(workspace.drafts[key]?.body&&!workspace.drafts[key].rev)saveDraft(scope,unit,month,workspace.drafts[key].body)
  await sync.flush(owner(),key)
  const entry=workspace.drafts[key]
- if(!entry?.rev)throw Error('草稿尚未保存，请核对后再发布')
+ if(!entry?.rev)throw problem(undefined,'草稿尚未保存，请核对后再发布','This draft is not saved yet. Check it before publishing.')
  return {scope,rev:entry.rev}
 }
 export const settleDraft=(key,keepMine)=>sync.resolve(owner(),key,keepMine)
@@ -71,7 +77,6 @@ export function dropDrafts(list){
 }
 /** Counts how often someone else's version took the place of the one on this page. */
 export const draftReplaced=key=>workspace.drafts[key]?.replaced||0
-const none={}
 export function useDraftBody(key){
  // Read from where the edit lands. The page would otherwise miss the very first change to a new draft.
  return useSyncExternalStore(sync.subscribe,()=>sync.get(owner(),key)?.body||none,()=>none)
@@ -80,6 +85,54 @@ export function useDraftBody(key){
 export function useDraftStatus(key){
  return useSyncExternalStore(sync.subscribe,()=>sync.get(owner(),key)?.status||'saved',()=>'saved')
 }
+const words=new Map(),readers=new Set()
+let arrivals=0
+const known=(db,lang)=>words.get(db?.period+'|'+lang)||none
+const untranslated=(db,lang)=>!!db&&!db.archive&&quarterTexts(db).some(text=>isForeign(text,lang)&&!Object.hasOwn(known(db,lang),text))
+async function translate(db,lang,only){
+ const answer=await fetch('/api/workspace/translations?'+new URLSearchParams({period:db.period,lang,...only}),{cache:'no-store'}).then(r=>r.ok?r.json():null).catch(()=>null)
+ if(answer&&Object.keys(answer.texts).length){
+  words.set(db.period+'|'+lang,{...known(db,lang),...answer.texts})
+  arrivals++
+  for(const notify of readers)notify()
+ }
+ return answer
+}
+/**
+ * What others wrote, in the reader's language. The first quarter given is the one on screen.
+ * tr: a text as it is shown. The original stays until a translation is there.
+ * source: the original behind a text someone copied from the screen, for checks that look for the same goal.
+ */
+export function useTranslations(quarters,lang){
+ useSyncExternalStore(change=>{readers.add(change);return ()=>readers.delete(change)},()=>arrivals,()=>0)
+ const maps=quarters.map(db=>known(db,lang))
+ return {
+  tr:text=>{const map=maps.find(m=>Object.hasOwn(m,text));return map?map[text]:text},
+  source:text=>originals(maps[0]).get(normalize(text))??text
+ }
+}
+const reversed=new WeakMap()
+function originals(map){
+ if(!reversed.has(map))reversed.set(map,new Map(Object.entries(map).map(([text,shown])=>[normalize(shown),text]).filter(([key])=>key)))
+ return reversed.get(map)
+}
+/** Fetches what is missing for one quarter. Shows nothing. */
+export function Translations({db,lang}){
+ useEffect(()=>{
+  let live=true,timer,wait=2000
+  async function load(){
+   if(!live||!untranslated(db,lang))return
+   const answer=await translate(db,lang)
+   // More to come, an outage, or a text saved after this answer was put together.
+   if(live&&untranslated(db,lang))timer=setTimeout(load,answer?.pending&&!answer.failed?500:wait*=2)
+  }
+  load()
+  return ()=>{live=false;clearTimeout(timer)}
+ },[db,lang])
+ return null
+}
+/** Stored translations arrive quickly. Waiting for them briefly saves the reader a page that changes language. */
+const readable=(db,lang)=>untranslated(db,lang)&&Promise.race([translate(db,lang,{stored:1}),new Promise(done=>setTimeout(done,1000))])
 function useUnsavedDrafts(){
  useEffect(()=>{
   const save=()=>{if(sync.unsaved())sync.flushAll()}
@@ -106,8 +159,10 @@ function useUnsavedDrafts(){
 }
 export function Bootstrap({App}){
  const [ready,set]=useState(false),[error,warn]=useState('')
+ const {lang}=useLanguage(), english=lang==='en'
+ speak(english)
  useUnsavedDrafts()
- useEffect(()=>{send({type:'load',period:new URLSearchParams(location.search).get('period')}).then(()=>set(true)).catch(e=>warn(e.message))},[])
- if(!ready)return <main className="p-10 text-center">{error||'正在读取季度…'}</main>
+ useEffect(()=>{send({type:'load',period:new URLSearchParams(location.search).get('period')}).then(()=>readable(load(current().period),lang)).then(()=>set(true)).catch(e=>warn(e.message))},[])
+ if(!ready)return <main className="p-10 text-center">{error||(english?'Loading the quarter…':'正在读取季度…')}</main>
  return <App/>
 }

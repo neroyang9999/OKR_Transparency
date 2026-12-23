@@ -15,7 +15,8 @@ export function combineRows(before,theirs,mine){
   return result
 }
 
-export function createDraftSync({send,delay=800,longest=5000,retry=4000}){
+const changedElsewhere=()=>Object.assign(Error('草稿已在其他窗口或由他人更新，请核对。'),{code:'draft-conflict'})
+export function createDraftSync({send,delay=800,longest=5000,retry=4000,conflict=changedElsewhere}){
   const entries=new Map(), listeners=new Set()
   const emit=()=>{for(const listener of listeners)listener()}
   const waiting=e=>e.dirty||!!e.running
@@ -68,7 +69,7 @@ export function createDraftSync({send,delay=800,longest=5000,retry=4000}){
     const known=e.unconfirmed.includes(text)||text===plain(e.body)
     if(!known&&e.target.scope!=='progress'){
       e.remote=remote
-      throw Object.assign(Error('草稿已在其他窗口或由他人更新，请核对。'),{code:'draft-conflict'})
+      throw conflict()
     }
     if(!known)e.body=combineRows(JSON.parse(e.saved||'null'),remote.body,e.body)
     Object.assign(e,{rev:remote.rev,saved:text,unconfirmed:[]})

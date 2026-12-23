@@ -1,11 +1,12 @@
 import React,{useState,useEffect,useLayoutEffect,useRef} from 'react'
-import {Bootstrap,current,periods as savedQuarters,load,send,poll as checkNews,saveDraft,flushDrafts,dropDrafts,useDraftBody} from './client'
+import {Bootstrap,current,periods as savedQuarters,load,send,poll as checkNews,saveDraft,flushDrafts,dropDrafts,useDraftBody,Translations,useTranslations} from './client'
 import {CheckCircle2,TriangleAlert,X,MessageSquareText} from 'lucide-react'
 import {Studio,Overlay,useScope} from './views.jsx'
 import {Local,routeMap} from './local'
 import {AppShell} from '@/components/app-shell'
 import {allowsOkrEdits,allowsProgressUpdates} from '@/lib/period-stages'
 import {quarterStatusOf} from '@/app/my/quarter'
+import {useLanguage} from '@/components/language'
 import {Archive} from './Archive'
 
 import Engineering from './Engineering'
@@ -67,7 +68,7 @@ function App(){
     const previous=byId(v.teams,prev.unit)
     const team=v.teams.find(t=>[t.id,t.name].includes(q.get("team")))||
       (current().isAdmin||preferred.includes(previous)?previous:null)||preferred[0]||memberTeams(v,current().actor)[0]||v.teams.find(t=>t.parent==='eng')
-    return {...prev,setup,page,unit:team?.id,month,english:q.get("lang")==="en",
+    return {...prev,setup,page,unit:team?.id,month,
       filters:{master:{...baseFilter,org:q.get('group')||''},team:baseFilter,map:{mapTeam:q.get('team')?team?.id:'',personalScope:q.has('scope')?q.get('scope')==='team':undefined},my:{...baseFilter,recent:q.get('sort')==='recent',actionTab:q.get('view')||({fill:'followup',review:'draftPlans'})[q.get('filter')]||prev.filters?.my?.actionTab}},
       statsTeam:q.get('team')?team?.id:'',search:{q:q.get('q')||'',kind:q.get('type')||'',health:q.get('confidence')||'',status:q.get('status')||'',team:q.get('team')?team?.id:''},
       detail:q.get('detail')||q.get('edit'),editing:q.has('edit'),tab:q.get('tab')==='monthly'||q.has('month')?'monthly':'plan'}
@@ -91,7 +92,11 @@ function App(){
   const switchingRef=useRef(false)
   const [switching,setSwitching]=useState(false)
   const [activeEditor,setActiveEditor]=useState(null)
-  const [english,setEnglish]=useState(!!initial.english)
+  const {lang,choose}=useLanguage(), english=lang==='en'
+  const setEnglish=value=>choose(value?'en':'zh')
+  // My actions also lists what is still open from earlier quarters.
+  const shownQuarters=[db,...page==='my'?periods.filter(id=>id<period).map(load).filter(q=>q&&!q.archive):[]]
+  const {tr,source}=useTranslations(shownQuarters,lang)
   useEffect(()=>{document.title=periodLabel+' · Team OKR'+(current().simulated?' · 本地预览':'')},[periodLabel])
   const monthLabel=n=>english?['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][calendarMonth(n)-1]:calendarMonth(n)+' 月'
   const [statsTeam,setStatsTeam]=useState(initial.statsTeam||'')
@@ -102,7 +107,7 @@ function App(){
   },[initial])
   useEffect(()=>{
     function remember(){
-      const value=JSON.stringify({page,planning,unit,month,actor,filters,tab,english,statsTeam,search,scrollY:window.scrollY})
+      const value=JSON.stringify({page,planning,unit,month,actor,filters,tab,statsTeam,search,scrollY:window.scrollY})
       // Refresh this tab independently. A newly opened file uses the last active view.
       try{sessionStorage.setItem(viewKey,value)}catch{}
       try{localStorage.setItem(viewKey,value)}catch{}
@@ -114,7 +119,7 @@ function App(){
       window.removeEventListener('scrollend',remember)
       window.removeEventListener('pagehide',remember)
     }
-  },[viewKey,page,planning,unit,month,actor,filters,tab,english,statsTeam,search])
+  },[viewKey,page,planning,unit,month,actor,filters,tab,statsTeam,search])
   const timer=useRef()
   const editScope=JSON.stringify([period,page,unit,actor,month,tab,meeting,!!planning,filters[page]?.status,filters[page]?.actionTab])
   const editing=activeEditor?.scope===editScope?activeEditor.id:''
@@ -135,7 +140,7 @@ function App(){
   const power={admin:manager,director:!!db.supervisor}
   const editable=allowsOkrEdits(db.stage), reassignable=editable||db.stage==='closing'
   const reportable=allowsProgressUpdates(db.stage)
-  const phaseLabel=(english?{setting:'Setting',active:'In progress',closing:'Closing',locked:'Archived'}:{setting:'制定中',active:'进行中',closing:'收尾中',locked:'已归档'})[db.stage]
+  const phaseLabel=(english?{setting:'Planning',active:'In progress',closing:'Closing',locked:'Archived'}:{setting:'制定中',active:'进行中',closing:'收尾中',locked:'已归档'})[db.stage]
   async function advance(to){
     const stage=typeof to==='string'?to:({setting:'active',active:'closing',closing:'locked'})[db.stage]
     if(!canStage||!stage||db.archive)return
@@ -144,10 +149,10 @@ function App(){
     const free=project(db,1).rows.filter(g=>g.master&&!g.terminated&&needsTeam(g)).length
     const otherDrafts=Object.values(current().drafts).filter(d=>d.body&&Object.keys(d.body).length).length
     const lines=english?[
-      otherDrafts&&otherDrafts+' unpublished drafts will be kept.',
-      stage==='active'&&free&&free+' master KRs have no team yet. Nobody can report on them until a team takes them.',
+      otherDrafts&&(otherDrafts===1?'1 unpublished draft':otherDrafts+' unpublished drafts')+' will be kept.',
+      stage==='active'&&free&&(free===1?'1 master KR has':free+' master KRs have')+' no team yet. Nobody can report on '+(free===1?'it':'them')+' until a team claims '+(free===1?'it.':'them.'),
       stage==='active'&&prior.length&&prior.join(', ')+' will move to closing: progress can still be added, goals are frozen.',
-      {active:'Start this quarter?',closing:'Freeze the plan and allow progress updates only?',locked:'Archive this quarter?'}[stage]
+      {active:'Start this quarter?',closing:'Freeze the plan and allow progress updates only?',locked:'The quarter becomes read-only. Unpublished work is kept as read-only drafts. Archive it?'}[stage]
     ]:[
       otherDrafts&&'有 '+otherDrafts+' 份未发布的草稿，会保留。',
       stage==='active'&&free&&'还有 '+free+' 条总表 KR 没有主责团队，承接前没人能填进展。',
@@ -192,7 +197,6 @@ function App(){
   const lastRoute=useRef('')
   useEffect(()=>{
     const q=new URLSearchParams({period})
-    if(english)q.set('lang','en')
     if(page==='team'&&team)q.set("team",team.name)
     if(page==='map'){if(filters.map?.mapTeam)q.set('team',filters.map.mapTeam);if(filters.map?.personalScope!=null)q.set('scope',filters.map.personalScope?'team':'engineering')}
     if(page==='stats'&&statsTeam)q.set('team',statsTeam)
@@ -207,8 +211,7 @@ function App(){
     const key=[page,period,planning?.personal,page==='team'?unit:'',modal?.kind==='detail'?modal.id:''].join('/')
     if(location.pathname+location.search!==next)history[lastRoute.current&&lastRoute.current!==key?'pushState':'replaceState'](null,'',next)
     lastRoute.current=key
-    document.documentElement.setAttribute("lang",english?'en':'zh-CN')
-  },[page,unit,period,month,english,tab,filters,search,statsTeam,modal,planning])
+  },[page,unit,period,month,tab,filters,search,statsTeam,modal,planning])
   useEffect(()=>{
     async function back(){
       await Promise.race([flushDrafts(),new Promise(resolve=>setTimeout(resolve,3000))])
@@ -267,7 +270,6 @@ function App(){
       if(!info)return
       const path=routeMap[page]
       const q=new URLSearchParams({period:id})
-      if(english)q.set('lang','en')
       if(path==='/search'){if(search.q)q.set('q',search.q);if(search.kind&&search.kind!=='unset')q.set('type',search.kind);if(search.health&&search.health!=='unset')q.set('confidence',search.health)}
       const unitId=page==='stats'?statsTeam:page==='search'?search.team:page==='team'?unit:''
       const previous=byId(teams,unitId)
@@ -280,13 +282,13 @@ function App(){
     try{
       let target=load(id)
       if(create){
-        if(target){setPeriods(savedQuarters());notify('这个季度已经存在，请直接切换',true);return}
-        if(id<=Object.keys(catalog).filter(q=>catalog[q].archive).sort().at(-1)){notify('历史季度保留只读',true);return}
+        if(target){setPeriods(savedQuarters());notify(english?'This quarter already exists. Switch to it instead.':'这个季度已经存在，请直接切换',true);return}
+        if(id<=Object.keys(catalog).filter(q=>catalog[q].archive).sort().at(-1)){notify(english?'Earlier quarters are read-only.':'历史季度保留只读',true);return}
         await send({type:'create',id,actor,period,month})
         setPeriods(savedQuarters())
       }else{await send({type:'load',period:id})}
       target=load(id)
-      if(!target||current().period!==id)throw Error('季度未同步，请重试')
+      if(!target||current().period!==id)throw Error(english?'The quarter did not load. Try again.':'季度未同步，请重试')
       sessionStorage.setItem('lab.period',id)
       if(id===period){setModal(null);return}
       const m=startMonth(target)
@@ -299,7 +301,7 @@ function App(){
       go(create?'master':page);setTab('plan')
       if(create){
         setPlanning({unit:'eng'})
-        notify(periodName(id)+' 总表已创建，可以填写第一个目标')
+        notify(english?periodName(id)+' created. Add its first objective.':periodName(id)+' 总表已创建，可以填写第一个目标')
       }
     }catch(e){notify(e.message,true)}
   }
@@ -314,7 +316,8 @@ function App(){
     if(shown?.basis===undefined||basisOf(data,shown.kind,shown.id)===shown.basis)return false
     const org=shown.kind==='org'
     const by=data.events.findLast(e=>org?e.teams?.length:e.changes?.some(x=>x.id===shown.id))?.by
-    const title=org?english?'the organization':'组织设置':'「'+(byId(project(data,3).all,shown.id)?.title||'KR')+'」'
+    const goal=org?'':tr(byId(project(data,3).all,shown.id)?.title||'KR')
+    const title=org?english?'the organization':'组织设置':english?'“'+goal+'”':'「'+goal+'」'
     setModal(null)
     notify(english?(by||'Someone else')+' just changed '+title+'. Open it again to see the new version.':(by||'其他人')+' 刚修改了'+title+'，请重新打开，核对后再改',true)
     return true
@@ -362,7 +365,7 @@ function App(){
       if(page==='master')setTab('plan')
       setFilter({...baseFilter,collapsed:[],folded:[],metric:''})
     }
-    notify(label+(english?' · Saved':' · 已保存'))
+    notify(english?'Saved':label+' · 已保存')
     return true
   }
   const priorIssues=page==='my'&&reportable?priorOpen(periods,period,db,month,actor,teams):[]
@@ -372,7 +375,7 @@ function App(){
     if(ok)notify(ok.stale?english?'Updated by someone else. Check again.':'其他人刚更新了内容，请核对后再操作':english?'Saved':'已保存')
   }
   async function submit(items){
-    let reason=english?'This record has changed. Check it again.':'记录已变化，请重新核对'
+    let reason=english?'This KR has changed. Check it again.':'记录已变化，请重新核对'
     const result=!meeting&&reportable&&await mutate({type:'report',items},e=>{reason=e.message})
     return result?.ok?result:{ok:[],errors:Object.fromEntries(items.map(x=>[x.id,reason]))}
   }
@@ -400,7 +403,7 @@ function App(){
     const timer=setInterval(poll,15000)
     window.addEventListener('focus',poll)
     return ()=>{alive=false;clearInterval(timer);window.removeEventListener('focus',poll)}
-  },[period,planning,db.rev])
+  },[period,planning,db.rev,english])
   const open=(kind,id='',extra={})=>{
     if(switchingRef.current||period!==current().period)return
     if(kind==='identity'&&!current().simulated)return
@@ -444,7 +447,7 @@ function App(){
     const count=[...past.rows,...past.personalRows].filter(g=>canWrite(g,actor)&&due(g)).length
     return count?[{month:m,count}]:[]
   }):[]
-  const baseContext={reload,power,mayFill,missed,thisMonth,canStage,reassignable,viewer:!!current().viewer,allPersonal:view.personalRows,planning,leavePlanner,setPlanning,...view,latestMonth,personalRows,all,memberUnits,canPlan,period,periods,periodLabel,calendarMonth,monthLabel,switchQuarter,people,db,change,go,route:{page,team:unit},month,setMonth,actor,manager,team,tl,home,modal,open,openGoal,transfer,close:()=>setModal(modal?.back||null),notify,editable,reportable,phaseLabel,advance,
+  const baseContext={tr,source,reload,power,mayFill,missed,thisMonth,canStage,reassignable,viewer:!!current().viewer,allPersonal:view.personalRows,planning,leavePlanner,setPlanning,...view,latestMonth,personalRows,all,memberUnits,canPlan,period,periods,periodLabel,calendarMonth,monthLabel,switchQuarter,people,db,change,go,route:{page,team:unit},month,setMonth,actor,manager,team,tl,home,modal,open,openGoal,transfer,close:()=>setModal(modal?.back||null),notify,editable,reportable,phaseLabel,advance,
     drafts,setDrafts,submit,follow,priorIssues,chooseTeam,master,page,filter:filters[page]||baseFilter,setFilter,
     english,setEnglish,statsTeam,setStatsTeam,search,setSearch,tab,setTab,meeting,setMeeting,switchActor,temporary}
   baseContext.calendar=current().calendar
@@ -462,6 +465,7 @@ function App(){
   const active={master:'engineering',my:'myActions',team:'overview',stats:'teams',map:'okrMap',search:'search'}[page]
   const Page={master:Engineering,team:Team,my:MyActions,stats:Statistics,map:MapView,search:SearchPage}[page]
   return <Studio.Provider value={ctx}><Local.Provider value={ctx}>
+    {shownQuarters.map(q=><Translations key={q.period} db={q} lang={lang}/>)}
     <div inert={switching} aria-busy={switching}>
     <div id="production-view">
       <AppShell active={active} teamScope={{team:team?.name,period}}>
@@ -471,7 +475,7 @@ function App(){
     </div>
     <div className="workflow">
       {modal&&<Overlay key={modal.kind+modal.id}/>}
-      {toast&&<div role="status" className={'toast '+(toast.error?'bad':'')}>{toast.error?<TriangleAlert size={17}/>:<CheckCircle2 size={17}/>}{toast.text}<button onClick={()=>setToast(null)} aria-label="关闭提示"><X size={15}/></button></div>}
+      {toast&&<div role="status" className={'toast '+(toast.error?'bad':'')}>{toast.error?<TriangleAlert size={17}/>:<CheckCircle2 size={17}/>}{toast.text}<button onClick={()=>setToast(null)} aria-label={english?'Dismiss':'关闭提示'}><X size={15}/></button></div>}
     </div>
     </div>
   </Local.Provider></Studio.Provider>

@@ -43,7 +43,7 @@ describe("personal OKR navigation", () => {
 
   it("preserves the quarter and language, and resolves KR owners independently of parent email", () => {
     const link = memberLinks(config, "2026-q2", "en");
-    expect(link(personal)).toBe("/?team=TPM+Team&period=2026-q2&member=yang.luo%40unitxlabs.com&lang=en");
+    expect(link(personal)).toBe("/?team=TPM+Team&period=2026-q2&member=yang.luo%40unitxlabs.com");
     expect(link({...personal, kr: "Deliver", owner: "TPM Lead"})).toContain("member=lead%40unitxlabs.com");
     expect(link({...personal, team: "QA Team"})).toBeUndefined();
     expect(link({...personal, owner_email: undefined, owner: "Yang Luo"})).toBeUndefined();

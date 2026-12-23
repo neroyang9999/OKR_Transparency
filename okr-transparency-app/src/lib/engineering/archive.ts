@@ -145,10 +145,10 @@ export async function readArchive(): Promise<ArchiveQuarter[]> {
 // Client-side team filters can change after rendering. Only send names for other quarters.
 export function quarterChoices(archive: ArchiveQuarter[], english: boolean, group?: string) {
   return [
-    { id: period, href: quarterHref(period, english) },
+    { id: period, href: quarterHref(period) },
     ...archive.map(item => {
       const teams = item.teams.map(team => team.name);
-      return { id: item.period, teams, href: quarterHref(item.period, english, item.period === activePeriod ? undefined : matchingTeam(teams, group)) };
+      return { id: item.period, teams, href: quarterHref(item.period, item.period === activePeriod ? undefined : matchingTeam(teams, group)) };
     })
   ];
 }

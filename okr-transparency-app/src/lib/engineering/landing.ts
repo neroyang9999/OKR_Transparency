@@ -15,5 +15,6 @@ export async function openCurrentQuarter(query: { lang?: string }) {
   const visible = [activePeriod, period].filter(id => !live || access.role === "super_admin" ||
     !adminConfig.periods.some(p => p.id === id && p.status === "planned"));
   const current = calendar ? landingQuarter(calendar)?.id : visible[0];
-  if (current) redirect(quarterHref(current, (query.lang ?? adminConfig.settings.defaultLanguage) === "en"));
+  // A link with a language still sets it for someone who never chose one.
+  if (current) redirect(quarterHref(current) + (query.lang ? "&lang=" + (query.lang === "en" ? "en" : "zh") : ""));
 }

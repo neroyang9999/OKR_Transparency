@@ -13,7 +13,8 @@ import { toOkrTreeResponse } from "@/lib/okr/store";
 import { memberLinks } from "../../lib/okr/member-links";
 import { searchOkrs } from "@/lib/okr/search";
 import { confidenceLevels, okrTypes, type ConfidenceLevel, type OkrType } from "@/lib/okr/types";
-import { normalizeLang, t } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
+import { requestLanguage } from "@/lib/request-language";
 import { periodsForViewer, periodStageLabel, resolveViewerPeriod } from "@/lib/period-stages";
 
 export default async function SearchPage({
@@ -38,7 +39,7 @@ export default async function SearchPage({
   if (directEngineering(selectedPeriod) && isSoftware(params.team)) params.team = undefined;
   const [snapshot, names] = await Promise.all([readPeriodSnapshot(selectedPeriod), loadPersonNames(pageAccess.adminConfig)]);
   const data = toOkrTreeResponse(snapshot);
-  const lang = normalizeLang(params.lang);
+  const lang = await requestLanguage(params.lang, pageAccess.adminConfig.settings.defaultLanguage);
   const memberHref = memberLinks(pageAccess.adminConfig, selectedPeriod, lang);
   const results = searchOkrs(data.records, {
     q: params.q ?? "",
@@ -57,7 +58,6 @@ export default async function SearchPage({
       </div>
 
       <form className="mb-5 grid gap-3 rounded-lg border border-border bg-white p-4 shadow-subtle md:grid-cols-[1fr_180px_160px_160px_160px_auto]">
-        {lang === "en" && <input type="hidden" name="lang" value="en" />}
         <input
           name="q"
           defaultValue={params.q ?? ""}

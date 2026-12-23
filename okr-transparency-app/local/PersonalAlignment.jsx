@@ -3,21 +3,21 @@ import {Check,ChevronDown,Link2} from 'lucide-react'
 import {targetLabel} from './alignment.mjs'
 import styles from './Planner.module.css'
 
-export default function PersonalAlignment({english,team,groups,parent,row,expanded,toggle,choose}){
+export default function PersonalAlignment({english,tr,team,groups,parent,row,expanded,toggle,choose}){
   const t=(zh,en)=>english?en:zh
   const [query,setQuery]=useState('')
   const current=row?row.overrideTarget:parent
   const legacy=row?.supports||[]
   const inherited=!!row&&!current&&!legacy.length
   const same=target=>current?.kind===target?.kind&&current?.id===target?.id
-  const label=target=>targetLabel(target,groups,english)
+  const label=target=>targetLabel(target,groups,english,tr)
   const follow=t('跟随 O','Follow O')
-  const followLabel=follow+' · '+(parent?.kind==='o'?groups.find(g=>g.id===parent.id)?.title||label(parent):label(parent))
+  const followLabel=follow+' · '+(parent?.kind==='o'?tr(groups.find(g=>g.id===parent.id)?.title||'')||label(parent):label(parent))
   const value=legacy.length?legacy.map(id=>label({kind:'kr',id})).join(' / '):
     inherited?follow:!row&&!parent?t('选择团队目标或 KR（可选）','Choose a team objective or KR (optional)'):label(current)
   const term=query.trim().toLowerCase()
   const matches=s=>!term||s.toLowerCase().includes(term)
-  const visible=groups.map(g=>({...g,rows:g.rows.filter(r=>matches([g.title,r.title,r.owner].join(' ')))})).filter(g=>g.rows.length)
+  const visible=groups.map(g=>({...g,rows:g.rows.filter(r=>matches([g.title,r.title,r.owner,tr(g.title),tr(r.title)].join(' ')))})).filter(g=>g.rows.length)
   function select(target){
     choose(target)
     setQuery('')
@@ -48,8 +48,8 @@ export default function PersonalAlignment({english,team,groups,parent,row,expand
         {row&&option(null,followLabel,inherited,'inherit')}
         {option(row?{kind:'none'}:null,t('不对齐','Independent'),row?current?.kind==='none':!parent,'none')}
         {visible.map(g=><React.Fragment key={g.id}>
-          {option({kind:'o',id:g.id},g.title,same({kind:'o',id:g.id}),'o')}
-          {g.rows.map(kr=>option({kind:'kr',id:kr.id},kr.title,same({kind:'kr',id:kr.id})||legacy.includes(kr.id),'kr'))}
+          {option({kind:'o',id:g.id},tr(g.title),same({kind:'o',id:g.id}),'o')}
+          {g.rows.map(kr=>option({kind:'kr',id:kr.id},tr(kr.title),same({kind:'kr',id:kr.id})||legacy.includes(kr.id),'kr'))}
         </React.Fragment>)}
         {!visible.length&&<p className="py-3 text-sm text-slate-500">{term?t('没有匹配项','No matches'):t('本季度暂无可对齐的团队目标','No available team objectives')}</p>}
       </div>

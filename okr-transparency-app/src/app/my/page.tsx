@@ -26,7 +26,8 @@ import { canPromptForMyKrs } from "@/lib/action-center-entry";
 import { getTeamPageAccess } from "@/lib/team-quarters";
 import { visibleQuarterRecords } from "@/lib/team-organization";
 import { getTeamEditPolicy } from "@/lib/admin/permissions";
-import { hrefWithLang, normalizeLang, translateText, type Lang } from "@/lib/i18n";
+import { hrefWithLang, translateText, type Lang } from "@/lib/i18n";
+import { requestLanguage } from "@/lib/request-language";
 import { readStoredDraft, readPeriodRecords } from "@/lib/okr/drafts";
 import { isMemberScopedRecord } from "@/lib/okr/owner-scope";
 import { readProgressNotesInPeriod, type ProgressNote } from "@/lib/okr/progress-notes";
@@ -53,7 +54,7 @@ export default async function MyActionsPage({
   if (await opensWorkspace(await searchParams)) return <Workspace/>;
   const query = await searchParams;
   const pageAccess = await getTeamPageAccess(query.period);
-  const lang = normalizeLang(query.lang ?? pageAccess.adminConfig.settings.defaultLanguage);
+  const lang = await requestLanguage(query.lang, pageAccess.adminConfig.settings.defaultLanguage);
   if (!pageAccess.access) {
     return (
       <AppShell active="myActions" hideNavigation>

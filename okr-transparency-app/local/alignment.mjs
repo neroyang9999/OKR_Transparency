@@ -10,11 +10,11 @@ export function teamTargets(rows, unit){
   return [...groups.values()]
 }
 
-export function targetLabel(target,groups,en){
+export function targetLabel(target,groups,en,tr=text=>text){
   if(!target||target.kind==='none')return en?'Independent':'不对齐'
   const row=target.kind==='o'?groups.find(g=>g.id===target.id):groups.flatMap(g=>g.rows).find(g=>g.id===target.id)
-  if(!row)return en?'Target unavailable':'原对齐项已变更'
-  return (target.kind==='o'?'O · ':'KR · ')+row.title
+  if(!row)return en?'Aligned item changed':'原对齐项已变更'
+  return (target.kind==='o'?'O · ':'KR · ')+tr(row.title)
 }
 
 export function validTarget(target,groups,allowNone=false){

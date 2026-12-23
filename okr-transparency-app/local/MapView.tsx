@@ -7,7 +7,7 @@ import { byId, clean, due, filed, months, needsTeam, required, watch } from "./m
 
 // Keep the live canvas and grouping model. The third column is a view of assignments,
 // with one entry per real KR even when it contributes to several results.
-function mapModel({ rows, teams, english, monthLabel }, selected,personalScope=false) {
+function mapModel({ rows, teams, english, monthLabel, tr }, selected,personalScope=false) {
   const root = personalScope ? {...byId(teams,selected),name:byId(teams,selected)?.name+(english?" objectives":" 目标")} : byId(teams, "eng");
   const team = g => personalScope&&g.personal ? {name:g.owner}: byId(teams, g.team);
   const band = g => needsTeam(g) ? (english ? "Unassigned" : "待确认团队") :
@@ -17,20 +17,24 @@ function mapModel({ rows, teams, english, monthLabel }, selected,personalScope=f
   const incoming = new Set(assignments.flatMap(g=>g.supports));
   const targets = personalScope?rows.filter(g=>!g.personal):rows.filter(g => incoming.has(g.id) || (!selected && g.master));
   const group = g => g.master ? g.boardGroup || g.group : team(g).name + " · " + g.group;
+  // Titles are looked up in both languages, see the search box of the canvas.
+  const heading = (g, words=tr) => g.master ? words(g.boardGroup || g.group) : team(g).name + " · " + words(g.group);
+  const localized = (text:string) => ({ objective:english ? {zh:"",en:text} : {zh:text,en:""} });
   const titles=clean([...rows.filter(g=>g.master),...targets].map(g=>g.objectiveId||group(g)));
   const parents = g => g.alignedObjectiveId
     ? ["O"+(titles.indexOf(g.alignedObjectiveId)+1)]
     : clean([!personalScope&&g.master&&g.team!=="eng"&&g.id,...g.supports]);
   const status = g => watch(g) ? "Red" : due(g) ? "Yellow" : "Green";
   const score = g => required(g) && filed(g) && g.report.pct != null ? g.report.pct / 100 : null;
-  const title = g => [
-    needsTeam(g)&&(english?"Unassigned":"待分配"),g.stage==='setting'&&(english?'Setting':'制定中'),g.terminated&&(english?'Stopped':'已终止'),
+  const title = (g, words=tr) => [
+    needsTeam(g)&&(english?"Unassigned":"待分配"),g.stage==='setting'&&(english?'Planning':'制定中'),g.terminated&&(english?'Stopped':'已终止'),
     g.id.length<=12 && g.id,
     g.accepted && monthLabel(g.accepted.month) + (english ? " accepted" : "已验收"),
     g.review && (english ? "Review required" : "待复核"),
     g.issues.length && (english ? g.issues.length+" open" : "未结 "+g.issues.length+" 项"),
-    g.title
+    words(g.title)
   ].filter(Boolean).join(" · ");
+  const original = (text:string) => text;
   const units = [root.name, ...clean([...targets.map(band), ...assignments.map(g => team(g).name)])]
     .map((name,index) => ({
       id:name, name, enabled:true, parentTeam:index ? root.name : "",
@@ -38,25 +42,25 @@ function mapModel({ rows, teams, english, monthLabel }, selected,personalScope=f
       color:["blue","emerald","violet","rose","amber","slate"][index%6]
     }));
   const objectives = titles.map((key,index) => {
-    const results = targets.filter(g=>(g.objectiveId||group(g))===key); const title=results.length?group(results[0]):key;
+    const results = targets.filter(g=>(g.objectiveId||group(g))===key); const title=results.length?heading(results[0],original):key;
     const active = results.filter(required);
     const confidence = results.some(watch) ? "Red" : active.some(due) ? "Yellow" : "Green";
     return {
-      okr_id:"O"+(index+1), objective:title, team:root.name, confidence, score:null,
+      okr_id:"O"+(index+1), objective:title, localized:localized(results.length?heading(results[0]):key), team:root.name, confidence, score:null,
       owner:(english ? "Linked KRs · " : "关联 KR · ") + (active.length
         ? (english ? "Updated this month " : "本月已更新 ") + active.filter(filed).length + "/" + active.length
-        : (results.some(r=>r.exempt)?(english?'Exempt':'本月免更新'):(english?'Not due':'暂无应更新项')))
+        : (results.some(r=>r.exempt)?(english?'No update due':'本月免更新'):(english?'Not due':'暂无应更新项')))
     };
   }).filter(o=>targets.some(g=>(g.objectiveId||group(g))===titles[Number(o.okr_id.slice(1))-1]));
   const results = targets.map(g => ({
-    okr_id:g.id, objective:title(g), owner:g.owner, team:band(g),
+    okr_id:g.id, objective:title(g,original), localized:localized(title(g)), owner:g.owner, team:band(g),
     aligned_to_id:"O"+(titles.indexOf(g.objectiveId||group(g))+1), confidence:status(g), score:score(g)
   }));
   const deliveries = assignments.map(g => {
     const relation = personalScope ? (g.alignedObjectiveId?parents(g)[0]:"KR") : clean([g.master && g.team !== "eng" && (english ? "Shared" : "共用"),
       g.supports.length && (english ? "Support" : "独立支持")]).join(" / ");
     return {
-      okr_id:"delivery:"+g.id, objective:relation+" · "+title(g), team:team(g).name,
+      okr_id:"delivery:"+g.id, objective:relation+" · "+title(g,original), localized:localized(relation+" · "+title(g)), team:team(g).name,
       owner:g.owner, aligned_to_id:parents(g)[0], confidence:status(g), score:score(g), objective_scope:"member"
     };
   });
@@ -148,7 +152,7 @@ export default function MapView({ ctx }) {
         </button>)}
       </div>
     </div>}
-    {personalScope&&individual.some(g=>!g.alignedObjectiveId&&!g.supports.length)&&<details className="mb-3 text-sm"><summary>{ctx.english?"Independent member goals":"个人独立目标"} · {individual.filter(g=>!g.alignedObjectiveId&&!g.supports.length).length}</summary>{individual.filter(g=>!g.alignedObjectiveId&&!g.supports.length).map(g=><button key={g.id} className="block py-1 text-blue-700" onClick={()=>ctx.openGoal(g.id)}>{g.owner} · {g.title}</button>)}</details>}
+    {personalScope&&individual.some(g=>!g.alignedObjectiveId&&!g.supports.length)&&<details className="mb-3 text-sm"><summary>{ctx.english?"Independent member goals":"个人独立目标"} · {individual.filter(g=>!g.alignedObjectiveId&&!g.supports.length).length}</summary>{individual.filter(g=>!g.alignedObjectiveId&&!g.supports.length).map(g=><button key={g.id} className="block py-1 text-blue-700" onClick={()=>ctx.openGoal(g.id)}>{g.owner} · {ctx.tr(g.title)}</button>)}</details>}
     {model.columns.l2.objectiveCount>0 ?
       <AlignmentCanvas key={ctx.period+":"+active+":"+personalScope} model={model} lang={lang} updated={updated} pending={pending} exempt={exempt} openGoal={ctx.openGoal}/> :
       <div className="rounded-lg border border-dashed border-border bg-white p-8 text-center text-sm text-muted-foreground">

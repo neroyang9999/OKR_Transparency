@@ -4,6 +4,7 @@ import { GET } from "./route";
 
 const mocks = vi.hoisted(() => ({ authorize: vi.fn(), records: vi.fn(), notes: vi.fn(), byObjective: vi.fn(), firestore: vi.fn() }));
 vi.mock("../../../../lib/admin/api-access", () => ({requireApiAccess: mocks.authorize}));
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }), headers: async () => new Headers() }));
 vi.mock("../../../../lib/okr/drafts", () => ({readPeriodRecords: mocks.records}));
 vi.mock("../../../../lib/storage/mode", () => ({isFirestoreStorageEnabled: mocks.firestore}));
 vi.mock("../../../../lib/okr/progress-notes", () => ({

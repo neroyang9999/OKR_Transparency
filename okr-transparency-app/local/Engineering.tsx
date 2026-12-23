@@ -10,7 +10,6 @@ import q from '@/app/engineering/quarter.module.css'
 import s from '@/app/engineering/monthly.module.css'
 import local from './Engineering.module.css'
 import { canWrite, filed, required, due, scopeTeam, needsTeam, planOwner, clean, watch } from './model.mjs'
-import { englishQ1 } from '@/app/engineering/q4-english'
 
 // The published table requires a score. Here a written report can have no percentage.
 const pct = n => n == null ? '—' : Number(n.toFixed(1)) + '%'
@@ -39,13 +38,15 @@ function coverage(items, t) {
   return items.length ? t('本月已更新 ', 'Updated ') + items.filter(filed).length + '/' + items.length
     : t('已验收，无需更新', 'Accepted · no update due')
 }
+// Each open issue was written on its own, so it is also translated on its own.
+const openText = (g, kind, tr) => g.issues.filter(i => i.kind === kind).map(i => tr(i.text)).join(' / ')
 function reportNote(g, ctx) {
   const t = (zh, en) => ctx.english ? en : zh
   const accepted = g.accepted && ctx.monthLabel(g.accepted.month) + t('已验收', ' accepted')
   const issues = g.issues.map(i => ctx.monthLabel(i.month) +
-    (i.kind === 'decision' ? t('待决策', ' decision') : t('风险', ' risk')) + ' · ' + i.text)
-  const result = g.terminated ? g.reason : needsTeam(g)?t('待分配','Unassigned'):g.exempt ? g.accepted.actual : g.review ? t('验收标准有变，需复核', 'Criteria changed. Review required.') :
-    filed(g) ? g.report.actual : t('待更新', 'Pending')
+    (i.kind === 'decision' ? t('待决策', ' decision needed') : t('风险', ' risk')) + ' · ' + ctx.tr(i.text))
+  const result = g.terminated ? ctx.tr(g.reason) : needsTeam(g)?t('待分配','Unassigned'):g.exempt ? ctx.tr(g.accepted.actual) : g.review ? t('验收标准有变，需复核', 'Criteria changed. Review required.') :
+    filed(g) ? ctx.tr(g.report.actual) : t('待更新', 'Pending')
   return [accepted, ...issues, result].filter(Boolean).join(' · ')
 }
 function weighted(rows,read) {
@@ -61,12 +62,12 @@ const groupOf = g => g.boardGroup || g.group
 function displayGroups(ctx, master) {
   const visible = new Set(ctx.scopeRows.map(g => g.id))
   return clean(master.map(groupOf)).map((name, i) => ({
-    id: 'O' + (i + 1), name, label:name,
+    id: 'O' + (i + 1), name, label:ctx.tr(name),
     rows: master.filter(g => groupOf(g) === name).map((g, index) => {
       const score = required(g) && filed(g) ? g.report.pct : null
       const prior = g.previous?.month === ctx.month - 1 && g.previous.criteriaKey === g.criteriaKey ? g.previous.pct : null
-      return { ...g, number: index + 1, title:g.title,
-        goal:g.criterion,
+      return { ...g, number: index + 1, title:ctx.tr(g.title),
+        goal:ctx.tr(g.criterion),
         score, prior, delta: score != null && prior != null ? score - prior : null,
         watch: watch(g) }
     }).filter(g => visible.has(g.id))
@@ -82,12 +83,13 @@ export default function Engineering({ ctx }) {
   const shown = visible.flatMap(g => g.rows)
   const people = clean(master.map(planOwner))
   const teamName = id => id === 'waiting' ? t('待确认团队', 'Unassigned') : teams.find(x => x.id === id)?.name || id
+  const ownerName = name => english && name === '待确认' ? 'TBD' : name
   const folded = filter.collapsed || []
   const allClosed = !!visible.length && visible.every(g => folded.includes(g.name))
   const monthly = ctx.db.stage!=='setting' && (tab === 'monthly' || meeting)
   const choices = [['all', t('全部状态', 'All statuses')], ['done', t('已更新', 'Updated')], ['due', t('待更新', 'Pending')],
-    ['risk', t('需关注', 'For review')], ['stopped', t('已终止','Stopped')], ['accepted', t('已验收', 'Accepted')], ['exempt', t('本月免更新', 'No update due')], ['waiting', t('待确认团队', 'Unassigned team')]]
-  const scope = [filter.org && teamName(filter.org), filter.owner, filter.group,
+    ['risk', t('需关注', 'Needs attention')], ['stopped', t('已终止','Stopped')], ['accepted', t('已验收', 'Accepted')], ['exempt', t('本月免更新', 'No update due')], ['waiting', t('待确认团队', 'Unassigned team')]]
+  const scope = [filter.org && teamName(filter.org), ownerName(filter.owner), ctx.tr(filter.group),
     filter.status !== 'all' && choices.find(([id]) => id === filter.status)?.[1], filter.q].filter(Boolean).join(' · ')
   const reset = () => setFilter({ q: '', org: '', owner: '', status: 'all', group: '', metric:'', collapsed: [] })
   function toggleMeeting() {
@@ -145,7 +147,7 @@ export default function Engineering({ ctx }) {
         {options('org', t('按团队筛选', 'Filter by team'), t('全部团队', 'All teams'),
           clean(master.map(scopeTeam)).map(id => [id, teamName(id)]), filter.org && teamName(filter.org))}
         {options('owner', t('按负责人筛选', 'Filter by owner'), t('全部负责人', 'All owners'),
-          people.map(name => [name, name]), filter.owner)}
+          people.map(name => [name, ownerName(name)]), ownerName(filter.owner))}
         <label><ListFilter size={16}/>{choices.find(([id]) => id === filter.status && id !== 'all')?.[1]
           || groups.find(g => g.name === filter.group)?.id || t('筛选', 'Filter')}
           <select aria-label={t('筛选关键结果', 'Filter key results')} value={filter.group || filter.status || 'all'}
@@ -177,11 +179,14 @@ function QuarterPlan({ctx,visible,folded,t}) {
   const [picked,setPicked]=useState('')
   const imported=ctx.db.importedMaster
   const planning=imported&&ctx.db.stage==='setting'
+  const {tr}=ctx
   const groups=visible.map(o=>{
     const source=imported&&ctx.db.events[0].changes.find(r=>r.group===o.name)
-    return {...o,cn:o.label,en:source?.groupEn||o.label}
+    // The second name only appears as a hint on the first.
+    return {...o,cn:ctx.english?o.name:o.label,en:source?.groupEn||(ctx.english?o.label:o.name)}
   })
-  const display=ctx.english&&imported?englishQ1({groups,entries:{},teams:[],changes:[],translations:imported.translations}).groups:groups
+  const display=groups.map(o=>({...o,rows:o.rows.map(r=>({...r,short:tr(r.short),note:tr(r.note),extra:tr(r.extra),
+    timeline:r.timeline?.map(([date,label,short])=>[date,tr(label),tr(short)] as [string,string,string])}))}))
   const byKey=new Map<string,(typeof groups)[number]['rows'][number]>(groups.flatMap(o=>o.rows.map(r=>[r.id,r])))
   const writable=ctx.mayFill
   const slots={
@@ -227,11 +232,12 @@ function QuarterPlan({ctx,visible,folded,t}) {
 }
 
 function LatestResult({g,ctx,t}) {
-  const {status,result} = progressSummary(g,ctx)
-  const issue = g.decision ? t('待决策','Decision') : g.risk ? t('有风险','Risk') : ''
+  const {status,result:written} = progressSummary(g,ctx)
+  const result = ctx.tr(written)
+  const issue = g.decision ? t('待决策','Decision needed') : g.risk ? t('有风险','Risk') : ''
   return <span className={q.progress}>
     <small>{status}</small>
-    {(issue||result) && <span title={[result,g.decision,g.risk].filter(Boolean).join(' · ')}>
+    {(issue||result) && <span title={[result,openText(g,'decision',ctx.tr),openText(g,'risk',ctx.tr)].filter(Boolean).join(' · ')}>
       {issue && <strong className={local.issue}>{issue}{result && ' · '}</strong>}{result}
     </span>}
   </span>
@@ -252,7 +258,7 @@ export function scopedBatch(ctx) {
   const shown=displayGroups(ctx,ctx.rows.filter(g=>g.master)).flatMap(x=>x.rows)
   const key=ctx.filter.metric
   const scopeRows=summaryFilters(shown,monthEnd(ctx).elapsed)[key]
-  const labels=ctx.english ? {below:'Below elapsed time',due:'Pending',watch:'For review'} : {below:'低于时间进度',due:'待更新',watch:'需关注'}
+  const labels=ctx.english ? {below:'Below elapsed time',due:'Pending',watch:'Needs attention'} : {below:'低于时间进度',due:'待更新',watch:'需关注'}
   return {...ctx,scopeRows,scopeTitle:ctx.scopeTitle+' / '+labels[key]}
 }
 function Monthly({ ctx, groups, shown, t }) {
@@ -288,7 +294,7 @@ function Monthly({ ctx, groups, shown, t }) {
       <div className={s.metric}>
         <span>{!meeting && <ChartNoAxesColumn size={16}/>}{!reporting.length&&shown.some(needsTeam)?t('待分配','Unassigned'):meanLabel(reporting,t)}</span>
         <strong title={t('有完成度的 KR 数量', 'KRs with completion values') + ' ' + scored.length}>{pct(average(scored, r => r.score))}</strong>
-        <small>{!reporting.length&&shown.some(needsTeam)?t('暂不计入应更新','Not due'):coverage(reporting,t)}{shown.some(r=>r.exempt) && t(' · 免更新 ', ' · Exempt ')+shown.filter(r=>r.exempt).length}</small>
+        <small>{!reporting.length&&shown.some(needsTeam)?t('暂不计入应更新','Not due'):coverage(reporting,t)}{shown.some(r=>r.exempt) && t(' · 免更新 ', ' · No update due ')+shown.filter(r=>r.exempt).length}</small>
       </div>
       {!first && <div className={s.metric}>
         <span>{!meeting && <TrendingUp size={16}/>}{t('同项环比', 'Like-for-like change')}
@@ -303,7 +309,7 @@ function Monthly({ ctx, groups, shown, t }) {
       </div>}
       {metric('below', t('季度时间进度', 'Quarter elapsed'), pct(elapsed), t('按月末 ', 'Month end ') + asOf, CalendarDays)}
       {!!filters.due.length && metric('due', t('待更新', 'Pending'), count(filters.due.length), t('仅看待更新项', 'View pending'), PencilLine)}
-      {metric('watch', t('总表需关注', 'Master KRs for review'), filters.watch.length+' KR', t('风险、待决策或待复核', 'Risks, decisions or reviews'), TriangleAlert)}
+      {metric('watch', t('总表需关注', 'Master KRs needing attention'), filters.watch.length+(english&&filters.watch.length!==1?' KRs':' KR'), t('风险、待决策或待复核', 'Risks, decisions or reviews'), TriangleAlert)}
     </section>
   }
   function renderRow(g) {
@@ -362,12 +368,12 @@ function Monthly({ ctx, groups, shown, t }) {
   return <div className={[s.report, s.q4, meeting ? s.meeting : s.table, first && s.first].filter(Boolean).join(' ')}>
     {summaryBar()}
     {supporting.length>0 && <details className={local.support}>
-      <summary>{t('另有团队支持项需关注 ', 'Linked team KRs for review ')}{supporting.length} KR</summary>
+      <summary>{t('另有团队支持项需关注 ', 'Linked team KRs needing attention: ')}{supporting.length}{t(' KR','')}</summary>
       {supporting.map(g=><button key={g.id} onClick={()=>open('detail',g.id)}>
-        {g.owner} · {g.title} · {g.decision||g.risk||t('待复核','Review')}</button>)}
+        {g.owner} · {ctx.tr(g.title)} · {openText(g,'decision',ctx.tr)||openText(g,'risk',ctx.tr)||t('待复核','Review')}</button>)}
     </details>}
     {matched && <div className={s.selection}>
-      {selected === 'watch' ? t('需关注', 'For review') : selected === 'due' ? t('待更新', 'Pending') : t('低于季度时间进度，仅供对照', 'Below elapsed time · for reference')} · {matched.length}
+      {selected === 'watch' ? t('需关注', 'Needs attention') : selected === 'due' ? t('待更新', 'Pending') : t('低于季度时间进度，仅供对照', 'Below elapsed time · for reference')} · {matched.length}
       <button onClick={() => select('')}>{t('清除筛选', 'Clear filter')}<X size={13}/></button>
     </div>}
     <div className={s.boards} data-single={!meeting || active.length < 2}>

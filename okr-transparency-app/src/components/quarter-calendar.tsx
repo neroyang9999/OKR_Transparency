@@ -42,7 +42,6 @@ export function HistoricalPicker({selected,lang,path,team}:{selected:string;lang
    const row=calendar?.periods.find(p=>p.id===e.target.value)
    if(!row)return
    const query=new URLSearchParams({period:row.id})
-   if(en)query.set("lang","en")
    if(team)query.set("team",team)
    if(path==="/search"){
      const form=e.currentTarget.form

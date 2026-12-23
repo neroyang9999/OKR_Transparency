@@ -21,10 +21,10 @@ describe("Engineering quarter picker", () => {
 
   it("carries the selected group between matching archives but never into a standalone Engineering board", () => {
     expect(quarterChoices(archive, true, "System & Infra").map(item => item.href)).toEqual([
-      "/engineering?period=2027-q1&lang=en",
-      "/engineering?period=2026-q4&lang=en",
-      "/engineering?period=2026-q3&group=System+%26+Infra&lang=en",
-      "/engineering?period=2026-q2&lang=en"
+      "/engineering?period=2027-q1",
+      "/engineering?period=2026-q4",
+      "/engineering?period=2026-q3&group=System+%26+Infra",
+      "/engineering?period=2026-q2"
     ]);
   });
 

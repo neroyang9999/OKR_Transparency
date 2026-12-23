@@ -89,6 +89,20 @@ async function failedPrecondition(response: Response) {
   return body?.error?.status === "FAILED_PRECONDITION";
 }
 
+/**
+ * Adds or replaces single fields and leaves the rest of the document alone, so
+ * that writers of different fields never conflict. Creates a missing document.
+ * Field names have to be plain identifiers.
+ */
+export async function mergeFirestoreFields(documentPath: string, fields: Record<string, unknown>) {
+  const name = `projects/${await getProjectId()}/databases/${process.env.FIRESTORE_DATABASE_ID || "(default)"}/documents/${documentPath}`;
+  const response = await firestoreFetch(":commit", {
+    method: "POST",
+    body: JSON.stringify({ writes: [{ update: { name, fields: encodeFirestoreFields(fields) }, updateMask: { fieldPaths: Object.keys(fields) } }] })
+  });
+  await assertOk(response, `merge ${documentPath}`);
+}
+
 export async function deleteFirestoreDocument(documentPath: string) {
   const response = await firestoreFetch(documentPath, { method: "DELETE" });
   if (response.status === 404) return false;

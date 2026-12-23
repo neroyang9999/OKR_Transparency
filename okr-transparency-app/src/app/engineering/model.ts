@@ -59,10 +59,9 @@ export function quarterStatus(id: string, english: boolean, revision = false) {
   return english ? "Planning" : "规划中";
 }
 export const quarterLabel = (id: string) => id.toUpperCase().replace("-", " ");
-export function quarterHref(id: string, english: boolean, group?: string) {
+export function quarterHref(id: string, group?: string) {
   const params = new URLSearchParams({ period: id });
   if (group && id !== period) params.set("group", group);
-  if (english) params.set("lang", "en");
   return "/engineering?" + params.toString();
 }
 export const monthKey = (id: string, month: number) => id + "@" + month;

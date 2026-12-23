@@ -4,14 +4,15 @@ import {useCalendar} from "./quarter-calendar";
 import Link,{Local} from "@lab/local";
 import {useContext} from "react";
 import Image from "next/image";
-import { usePathname, useSearchParams, type ReadonlyURLSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { signIn, signOut, useSession } from "next-auth/react";
 import { BarChart3, BriefcaseBusiness, GitBranch, Search, Table2, UserRound, Users } from "lucide-react";
 import { useAppIdentity } from "@/components/auth-provider";
 import { APP_VERSION } from "@/lib/app-version";
 import { quarterHref } from "@/app/engineering/model";
-import { guardNavigation } from "@/app/engineering/month-editor";
-import { hrefWithLang, normalizeLang, t } from "@/lib/i18n";
+import { confirmLeave, guardNavigation } from "@/app/engineering/month-editor";
+import { useLanguage } from "@/components/language";
+import { hrefWithLang, t, type Lang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import styles from "./preview-nav.module.css";
 
@@ -31,7 +32,9 @@ export function AppShell({
   const ctx=useContext(Local);
   const identity = useAppIdentity();
   const {calendar}=useCalendar(!ctx);
-  const lang = ctx ? (ctx.english?"en":"zh") : normalizeLang(searchParams.get("lang") ?? undefined);
+  const language=useLanguage();
+  const router=useRouter();
+  const lang = ctx ? (ctx.english?"en":"zh") : language.lang;
   const { data: session } = useSession();
   const currentEmail = identity.mode === "iap" ? identity.email : session?.user?.email;
   const preview = identity.preview;
@@ -43,7 +46,7 @@ export function AppShell({
   const activeNav = inTeamView || active === "teams" ? "overview" : active;
   const selectedQuarter = ctx?.period ?? teamScope?.period;
   const sharedQuarter = (identity.localWorkspace || ctx) && selectedQuarter;
-  const home = engineering && sharedQuarter ? quarterHref(sharedQuarter, !zh) : hrefWithLang(engineering ? "/engineering" : "/", lang);
+  const home = engineering && sharedQuarter ? quarterHref(sharedQuarter) : hrefWithLang(engineering ? "/engineering" : "/", lang);
   const accountLabel = ctx?.actor || (preview ? (zh ? "本地预览" : "Local preview") : currentEmail || (zh ? "账户" : "Account"));
 
   // Only the standalone master has a separate scope. Q1 drill-downs are team pages.
@@ -125,7 +128,13 @@ export function AppShell({
                 </Link>
               </>
             )}
-            <LanguageToggle pathname={pathname} searchParams={searchParams} />
+            <LanguageToggle current={lang} choose={next => {
+              if (ctx) ctx.setEnglish(next === "en");
+              else if (confirmLeave(!zh)) {
+                language.choose(next);
+                router.refresh();
+              }
+            }} />
             {!hideNavigation && (
               <details
                 className={styles.account}
@@ -137,7 +146,7 @@ export function AppShell({
                   <small>{accountLabel} · v{APP_VERSION}</small>
                   {ctx && [["period","季度管理","Quarters"],...(preview?[["identity","切换模拟身份","Switch local role"]]:[]),...(ctx.manager&&ctx.editable?[["org","组织与交接","Organization"]]:[]),["log","变更历史","History"],["guide","如何填写 OKR","Guide"]].map(([id,cn,en])=><button key={id} onClick={e=>{e.currentTarget.closest("details")?.removeAttribute("open");ctx.open(id)}}>{zh?cn:en}</button>)}
                   {ctx?.manager&&<Link href="/admin" prefetch={false}>{zh?"管理后台":"Admin"}</Link>}
-                  {calendar?.defaultId&&!ctx&&<a href={"/engineering?period="+calendar.defaultId+(zh?"":"&lang=en")}>{zh?"返回季度工作区":"Quarter workspace"}</a>}
+                  {calendar?.defaultId&&!ctx&&<a href={"/engineering?period="+calendar.defaultId}>{zh?"返回季度工作区":"Quarter workspace"}</a>}
                   {!engineering && identity.mode === "authjs" && (
                     currentEmail
                       ? <button type="button" onClick={() => void signOut()}>{zh ? "退出登录" : "Sign out"}</button>
@@ -168,41 +177,26 @@ export function AppShell({
   );
 }
 
-function LanguageToggle({
-  pathname,
-  searchParams
-}: {
-  pathname: string;
-  searchParams: URLSearchParams | ReadonlyURLSearchParams;
-}) {
-  const currentLang = normalizeLang(searchParams.get("lang") ?? undefined);
-  const hrefFor = (nextLang: "zh" | "en") => {
-    const params = new URLSearchParams(searchParams.toString());
-    if (nextLang === "en") params.set("lang", "en");
-    else params.delete("lang");
-    const query = params.toString();
-    return query ? `${pathname}?${query}` : pathname;
-  };
-
+function LanguageToggle({ current, choose }: { current: Lang; choose: (lang: Lang) => void }) {
   return (
     <div
       className="ml-2 inline-flex h-9 shrink-0 items-center rounded-md border border-border bg-white p-0.5 text-sm font-medium shadow-subtle"
-      aria-label={t(currentLang, "languageLabel")}
+      role="group"
+      aria-label={t(current, "languageLabel")}
     >
       {(["zh", "en"] as const).map((lang) => (
-        <Link
-          key={lang} data-locale={lang}
-          href={hrefFor(lang)}
-          onNavigate={lang === currentLang ? event => event.preventDefault() : guardNavigation(currentLang === "en")}
-          prefetch={false}
+        <button
+          key={lang}
+          type="button"
+          onClick={() => { if (lang !== current) choose(lang); }}
           className={cn(
             "grid h-7 min-w-9 place-items-center rounded px-2 text-slate-600 hover:bg-slate-100 hover:text-slate-950",
-            currentLang === lang && "bg-blue-50 text-blue-700"
+            current === lang && "bg-blue-50 text-blue-700"
           )}
-          aria-current={currentLang === lang ? "true" : undefined}
+          aria-pressed={current === lang}
         >
-          {lang === "zh" ? t(currentLang, "chinese") : t(currentLang, "english")}
-        </Link>
+          {lang === "zh" ? t(current, "chinese") : t(current, "english")}
+        </button>
       ))}
     </div>
   );

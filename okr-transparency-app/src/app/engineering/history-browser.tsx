@@ -52,7 +52,7 @@ function TeamDocuments({ period, teams, selected, lang, past }: Props) {
         <nav aria-label={zh ? "历史团队" : "Teams"} className="flex gap-1 overflow-x-auto md:flex-col">
           {filtered.map(team => (
             <Link key={team.name} prefetch={false} onNavigate={() => window.scrollTo(0, 0)}
-              href={quarterHref(period, !zh, team.name)}
+              href={quarterHref(period, team.name)}
               aria-current={current === team ? "page" : undefined}
               className="flex shrink-0 items-center justify-between gap-3 rounded-md px-3 py-2.5 text-sm text-slate-700 hover:bg-slate-50 aria-[current=page]:bg-blue-50 aria-[current=page]:font-semibold aria-[current=page]:text-blue-700">
               {team.name}

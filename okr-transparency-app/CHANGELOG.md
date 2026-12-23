@@ -4,6 +4,9 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
+- Remember each person's language. Links no longer carry one, so opening a colleague's link does not switch it, and the pages someone moves to stay in the language they chose. Browsers without any Chinese start in English.
+- Show 2027 Q1 goals, criteria, progress and open issues in the reader's language, Chinese or English, with the original at hand. Claiming, handing over, planning, reporting and details are now fully in English too, including the reasons why something could not be saved. A KR typed again in its translated form is recognised as the same one.
+
 ## v0.14.1 - 2026-12-23
 
 - Keep the very first character typed into a new monthly update. v0.14.0 was built but not deployed because of this.

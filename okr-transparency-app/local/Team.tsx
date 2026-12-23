@@ -49,7 +49,7 @@ export default function Team({ ctx }) {
         <div className="min-w-0">
           <h1 title={title}>{title}</h1>
           <div className={styles.meta}>
-            {ctx.periodControl} {total} {english ? "objectives" : "个目标"} · {allRows.length} {english ? "KRs" : "条 KR"}
+            {ctx.periodControl} {total} {english ? total===1?"objective":"objectives" : "个目标"} · {allRows.length} {english ? allRows.length===1?"KR":"KRs" : "条 KR"}
             <button onClick={() => ctx.go("master")} className="ml-1 inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-blue-700">
               <BookOpen size={14}/>{english ? "Master" : "总表"}
             </button>
@@ -61,7 +61,7 @@ export default function Team({ ctx }) {
         title={english ? "Organization settings" : "组织设置"} onClick={() => open("org")}><Settings2 size={16}/></button>}
       {editable && <>
         <button className={control} onClick={() => open("pick", "", { unit })}>{english ? "From master" : "从总表承接"}
-          {publicCount > 0 && <span className="text-xs text-slate-500">{english ? " · Open to all " : " · 公共池 "}{publicCount}</span>}
+          {publicCount > 0 && <span className="text-xs text-slate-500">{english ? " · Unassigned " : " · 公共池 "}{publicCount}</span>}
         </button>
         <button className={control} onClick={() => open("new", "", { unit })}>{english ? "Plan OKRs" : "制定 OKR"}</button>
       </>}
@@ -90,8 +90,8 @@ export default function Team({ ctx }) {
               <span>{english ? "Excluded from team totals until confirmed" : "待核对项不计入本组更新统计"}</span> :
               <span>{ctx.db.stage==='setting'?ctx.phaseLabel:expected.length ? (ctx.monthLabel(ctx.month)+(english?" updated ":"已更新 "))+expected.filter(filed).length+"/"+expected.length : (english?"No updates due":"本月无更新任务")}
                 {allRows.some(r=>r.exempt) && <> · {english ? "Accepted, no update due" : "已验收免更新"} {allRows.filter(r=>r.exempt).length}</>}
-                {allRows.some(watch)&&<> · <button className="text-blue-700 hover:underline" onClick={()=>pick("risk")}>{english?"Needs attention":"需关注"} {allRows.filter(watch).length} KR</button></>}</span>}
-            {["due","risk"].includes(filter.status) && <span className="text-blue-700">{filter.status==="risk"?(english?"For review":"仅看需关注"):(english?"Pending":"仅看待更新")} · {visible.length} KR</span>}
+                {allRows.some(watch)&&<> · <button className="text-blue-700 hover:underline" onClick={()=>pick("risk")}>{english?"Needs attention":"需关注"} {allRows.filter(watch).length} {english&&allRows.filter(watch).length!==1?"KRs":"KR"}</button></>}</span>}
+            {["due","risk"].includes(filter.status) && <span className="text-blue-700">{filter.status==="risk"?(english?"Needs attention only":"仅看需关注"):(english?"Pending only":"仅看待更新")} · {visible.length} {english&&visible.length!==1?"KRs":"KR"}</span>}
             {(filter.q || !["all", "mine", "claim"].includes(filter.status)) &&
               <button className="text-blue-600" onClick={() => pick("all")}>{english ? "Clear filters" : "重置筛选"}</button>}
           </div>
@@ -139,7 +139,7 @@ function ObjectiveBlock({ index, group, records, ctx }) {
           {!queue && !!expected.length && <span className="text-xs text-slate-500">{ctx.monthLabel(ctx.month)}{english?" updated ":"已更新 "}{reported}/{expected.length}</span>}
           <ChevronDown size={16} className="ml-auto"/>
         </span>
-        <span className={styles.title}>{english ? "Objective: " : "目标："}{group}</span>
+        <span className={styles.title}>{english ? "Objective: " : "目标："}{ctx.tr(group)}</span>
         {!queue && (progress!=null ? <>
           <span className={styles.track} aria-hidden><span style={{width: progress + "%"}}/></span>
           <strong className={styles.percent}>{progress}%</strong>
@@ -157,7 +157,7 @@ function ObjectiveBlock({ index, group, records, ctx }) {
           <CircleDot size={15} aria-hidden/>
           <div className="min-w-0">
             {!queue && g.master && !pending && g.team !== "eng" && <Badge className="mr-2" tone="blue">{english ? "Shared with master" : "总表共用"}</Badge>}
-            <button className={styles.krTitle + " text-left"} onClick={() => openGoal(g.id)}>{g.title}</button>
+            <button className={styles.krTitle + " text-left"} onClick={() => openGoal(g.id)}>{ctx.tr(g.title)}</button>
             <small className="relative ml-2 font-normal text-slate-500">
               {personal && (pending ? (english ? "Unassigned" : "团队待定") : byId(ctx.teams, g.team)?.name) + " · "}
               <MemberName href={g.owner}>{g.owner}</MemberName>
@@ -168,17 +168,17 @@ function ObjectiveBlock({ index, group, records, ctx }) {
               <button className={action} aria-expanded={editing} onClick={() => ctx.editRow(g.id)}>
                 {fillLabel(g,ctx)}
               </button>}
-            {mayTransfer && !queue && <button className={action+" handoff-action"} onClick={() => ctx.transfer(g.id)}>{english ? "Transfer" : "交接"}</button>}
+            {mayTransfer && !queue && <button className={action+" handoff-action"} onClick={() => ctx.transfer(g.id)}>{english ? "Hand over" : "交接"}</button>}
             {g.supports.map(id => {const parent=byId(ctx.rows,id); return parent && <button key={id} onClick={() => openGoal(id)}
               className="relative mt-1 flex max-w-full items-center gap-1.5 rounded-full bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700">
-              <Link2 className="h-3.5 w-3.5 shrink-0"/>{english ? "Supports" : "独立支持"} · {parent.team!==g.team && byId(ctx.teams,parent.team)?.name+" · "}{parent.title}
+              <Link2 className="h-3.5 w-3.5 shrink-0"/>{english ? "Supports" : "独立支持"} · {parent.team!==g.team && byId(ctx.teams,parent.team)?.name+" · "}{ctx.tr(parent.title)}
             </button>})}
             {!editing && <ResultLine g={g} ctx={ctx} result={result}/>}
             {!editing && g.decision && <button className="relative mt-1 block text-left text-sm font-normal text-amber-800 hover:underline" onClick={() => openGoal(g.id)}>
-              {g.issues.filter(i=>i.kind==='decision').map(i=>ctx.monthLabel(i.month)+(english?' Decision · ':' 待决策 · ')+i.text).join('；')}
+              {g.issues.filter(i=>i.kind==='decision').map(i=>ctx.monthLabel(i.month)+(english?' Decision needed · ':' 待决策 · ')+ctx.tr(i.text)).join(english?'; ':'；')}
             </button>}
             {!editing && g.risk && <button className="relative mt-1 block text-left text-sm font-normal text-amber-800 hover:underline" onClick={() => openGoal(g.id)}>
-              {g.issues.filter(i=>i.kind==='risk').map(i=>ctx.monthLabel(i.month)+(english?' Risk · ':' 风险 · ')+i.text).join('；')}
+              {g.issues.filter(i=>i.kind==='risk').map(i=>ctx.monthLabel(i.month)+(english?' Risk · ':' 风险 · ')+ctx.tr(i.text)).join(english?'; ':'；')}
             </button>}
           </div>
           {pct != null && <span className={styles.track} aria-hidden><span style={{width: Math.min(100, pct) + "%"}}/></span>}

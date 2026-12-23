@@ -4,6 +4,9 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { AuthProvider } from "@/components/auth-provider";
 import { FeedbackWidget } from "@/components/feedback-widget";
+import { FollowLanguage, LanguageProvider } from "@/components/language";
+import { readAdminConfig } from "@/lib/admin/config";
+import { requestLanguage, savedLanguage } from "@/lib/request-language";
 import { getCurrentSessionUser } from "@/lib/admin/permissions";
 import { isIapAuthenticationRequired } from "@/lib/iap-auth";
 import "./globals.css";
@@ -32,14 +35,21 @@ export default async function RootLayout({
 }>) {
   const iapMode = isIapAuthenticationRequired() || localRuntime();
   const preview = previewEnabled();
-  const iapUser = iapMode ? await getCurrentSessionUser() : null;
+  const saved = await savedLanguage();
+  const [iapUser, lang] = await Promise.all([
+    iapMode ? getCurrentSessionUser() : null,
+    // Only someone who never chose a language needs the configured default.
+    saved ?? readAdminConfig().then((config) => requestLanguage(undefined, config.settings.defaultLanguage)).catch(() => requestLanguage())
+  ]);
 
   return (
-    <html lang="zh-CN">
+    <html lang={lang === "en" ? "en" : "zh-CN"}>
       <body>
         <AuthProvider localWorkspace={workspaceEnabled()} mode={iapMode ? "iap" : "authjs"} email={iapUser?.email} preview={preview || localRuntime()} engineering={engineeringLive()}>
-          {children}
-          <Suspense fallback={null}><FeedbackWidget /></Suspense>
+          <LanguageProvider saved={saved} initial={lang}>
+            {children}
+            <Suspense fallback={null}><FeedbackWidget /><FollowLanguage /></Suspense>
+          </LanguageProvider>
         </AuthProvider>
       </body>
     </html>

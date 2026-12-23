@@ -20,34 +20,38 @@ const errorsEn = {
   '此行已被更新，请核对最新内容': 'Review the latest changes to this KR.',
   '验收口径有变化，请核对后再提交': 'Review the new criteria before submitting.',
   '上月结果已变更，请重新核对后再沿用': 'Check last month’s results before reusing them.',
-  '请核对实际值和百分比': 'Check the result and percentage.'
+  '请核对实际值和百分比': 'Check the result and percentage.',
+  '记录已变化，请重新核对': 'This update changed. Check it again.',
+  '该项已验收，请先恢复月度更新': 'This KR is accepted. Resume updates first.',
+  '跟进事项有变化，请重新核对': 'The follow-up items have changed. Check them again.',
+  '单项内容请控制在 2000 字以内': 'Keep each entry within 2,000 characters.'
 }
 const manual = { same: false, sourceVersion: null }
 
-function Result({ report, label, t, monthLabel, issues = [] }) {
+function Result({ report, label, t, tr, monthLabel, issues = [] }) {
   if (!report) return <span className="muted">{t('暂无上次记录', 'No previous update')}</span>
   return <div className="mon-result">
     <div className="mon-meta">{label || monthLabel(report.month)}
       {report.pct != null && <strong>{report.pct}%</strong>}
       {report.same && <span>{t('无变化', 'Unchanged')}</span>}
     </div>
-    <div>{report.actual}</div>
+    <div>{report.actual && tr(report.actual)}</div>
     {issues.map(i => <div key={i.id} className={i.kind==='risk'?'mon-risk':'mon-decision'}>
-      {monthLabel(i.month)} {i.kind==='risk'?t('风险','Risk'):t('待决策','Decision')} · {i.text}
+      {monthLabel(i.month)} {i.kind==='risk'?t('风险','Risk'):t('待决策','Decision needed')} · {tr(i.text)}
     </div>)}
   </div>
 }
 
-function ReadOnlyDraft({ draft, reset, notify, t, accepted }) {
+function ReadOnlyDraft({ draft, reset, notify, t, tr, accepted }) {
   const [fallback, setFallback] = useState(false)
   const text = [draft.title, draft.actual, draft.pct !== '' && draft.pct != null && draft.pct + '%',
-    draft.risk && t('风险 · ', 'Risk · ') + draft.risk, draft.decision && t('待决策 · ', 'Decision · ') + draft.decision].filter(Boolean).join('\n')
+    draft.risk && t('风险 · ', 'Risk · ') + draft.risk, draft.decision && t('待决策 · ', 'Decision needed · ') + draft.decision].filter(Boolean).join('\n')
   async function copy() {
     try { await navigator.clipboard.writeText(text); notify(t('已复制草稿', 'Draft copied')) }
     catch { setFallback(true) }
   }
   return <div className="mon-locked">
-    <strong>{draft.title}</strong>
+    <strong>{draft.title && tr(draft.title)}</strong>
     <div role="alert" className="mon-error">{accepted?t('该项已验收，草稿可复制或撤销。','Already accepted. Copy or discard this draft.'):t('更新权限已变化，草稿仍可复制或撤销，无法提交。', 'Your access changed. You may copy or discard this draft, but cannot submit it.')}</div>
     <textarea readOnly rows={3} aria-label={t('只读草稿','Read-only draft')} value={text} onFocus={e => e.target.select()}/>
     <div className="mon-tools">
@@ -58,7 +62,7 @@ function ReadOnlyDraft({ draft, reset, notify, t, accepted }) {
   </div>
 }
 
-function Editor({ row, draft, error, change, reset, reuse, quick, t, monthLabel, mayConfirm, db, month, actor, stillValid }) {
+function Editor({ row, draft, error, change, reset, reuse, quick, t, tr, monthLabel, mayConfirm, db, month, actor, stillValid }) {
   const value = draft || startDraft(row)
   const [expanded, setExpanded] = useState(null)
   const more = expanded ?? flagged(value)
@@ -73,9 +77,9 @@ function Editor({ row, draft, error, change, reset, reuse, quick, t, monthLabel,
     {row.review && <div className="mon-risk">{t('验收标准已变，请核对原内容是否仍然有效。', 'The criteria changed. Check whether this result still holds.')}
       {!draft && <button className="mon-text" onClick={stillValid}><Check size={14}/>{t('仍然有效','Still valid')}</button>}</div>}
     <div className="mon-inputs">
-      <textarea rows={quick ? 3 : 2} autoFocus={quick} aria-label={row.title + t(' 本月实际结果', ' Actual result')} placeholder={t('一句话说明 ' + monthLabel(month) + '实际结果','Summarize results for ' + monthLabel(month))}
+      <textarea rows={quick ? 3 : 2} autoFocus={quick} aria-label={tr(row.title) + t(' 本月实际结果', ' Actual result')} placeholder={t('一句话说明 ' + monthLabel(month) + '实际结果','Summarize results for ' + monthLabel(month))}
         value={value.actual} onChange={e => change({ actual: e.target.value, ...manual })}/>
-      <label className="mon-pct"><input aria-label={row.title + t(' 完成度（选填）', ' Completion (optional)')} type="number" min="0" max="100" step="any"
+      <label className="mon-pct"><input aria-label={tr(row.title) + t(' 完成度（选填）', ' Completion (optional)')} type="number" min="0" max="100" step="any"
         placeholder={t('选填','Opt.')} value={value.pct} onChange={e => change({ pct: e.target.value, ...manual })}/><span>%</span></label>
     </div>
     <div className="mon-tools">
@@ -89,9 +93,9 @@ function Editor({ row, draft, error, change, reset, reuse, quick, t, monthLabel,
     {draft?.same && flagged(row) && <div className="mon-risk">{t('请核对是否仍需跟进，未确认解决的事项会继续保留。', 'Unresolved items will stay open.')}</div>}
     {row.issues.map(item=>{
       const checked=resolved.includes(item.id)
-      const label=item.kind==='risk'?t('风险','Risk'):t('待决策','Decision')
+      const label=item.kind==='risk'?t('风险','Risk'):t('待决策','Decision needed')
       return <div key={item.id} className="flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-200 py-1.5 text-xs">
-        <span className={checked?'text-slate-500 line-through':'text-amber-800'}>{monthLabel(item.month)} {label} · {item.text}</span>
+        <span className={checked?'text-slate-500 line-through':'text-amber-800'}>{monthLabel(item.month)} {label} · {tr(item.text)}</span>
         {mayConfirm&&<button type="button" className="mon-text" aria-pressed={checked}
           onClick={()=>change({resolved:checked?resolved.filter(id=>id!==item.id):[...resolved,item.id]})}>
           {checked?t('提交后解决 · 撤销','Will resolve · Undo'):t('标为已解决','Mark resolved')}</button>}
@@ -109,13 +113,13 @@ function Editor({ row, draft, error, change, reset, reuse, quick, t, monthLabel,
     </label>}
     {more && <div className="mon-extra">
       <label>{row.risk?t('补充风险','New risk'):t('风险','Risk')}<input {...fields('risk',t('可能影响交付的事项','What could affect delivery?'))}/></label>
-      <label>{row.decision?t('新增待决策','New decision'):t('待决策','Decision')}<input {...fields('decision',t('需要谁决定什么','Who needs to decide what?'))}/></label>
+      <label>{row.decision?t('新增待决策','New decision needed'):t('待决策','Decision needed')}<input {...fields('decision',t('需要谁决定什么','Who needs to decide what?'))}/></label>
     </div>}
     {existing && <div className="mon-caption">{t('后续月份已有同名事项，将沿用原处理记录。若为不同问题，请区分描述。','A later month has the same item. Its resolution will be kept. Use different wording for a separate issue.')}</div>}
     {issue ? <div className="mon-error" role="alert">{t(issue, errorsEn[issue] || issue)}
-      {draft.criteriaKey !== row.criteriaKey && <p>{t('当前标准 · ', 'Current criteria · ')}{row.criterion}</p>}
-      {draft.version !== (row.report?.version || 0) && <Result {...{t, monthLabel}} report={row.report} label={t('最新提交','Latest update')}/>}
-      {draft.same && <Result {...{t, monthLabel}} report={row.previous} label={t('最新上月记录','Latest prior result')}/>}
+      {draft.criteriaKey !== row.criteriaKey && <p>{t('当前标准 · ', 'Current criteria · ')}{row.criterion && tr(row.criterion)}</p>}
+      {draft.version !== (row.report?.version || 0) && <Result {...{t, tr, monthLabel}} report={row.report} label={t('最新提交','Latest update')}/>}
+      {draft.same && <Result {...{t, tr, monthLabel}} report={row.previous} label={t('最新上月记录','Latest prior result')}/>}
       <div className="mon-tools">
         <button className="btn small" onClick={reset}>{t('放弃草稿', 'Discard draft')}</button>
         <button className="btn small" onClick={() => change({ ...manual, version: row.report?.version || 0,
@@ -127,7 +131,7 @@ function Editor({ row, draft, error, change, reset, reuse, quick, t, monthLabel,
 
 export default function Monthly({ ctx, quickId, inline = false, onClose }) {
   const rows = [...ctx.rows, ...(ctx.allPersonal || ctx.personalRows || [])]
-  const { actor, month, teams, scopeRows = rows, submit, close, notify, drafts, setDrafts, monthLabel } = ctx
+  const { actor, month, teams, scopeRows = rows, submit, close, notify, drafts, setDrafts, monthLabel, tr } = ctx
   const t = (zh, en) => ctx.english ? en : zh
   const status = useDraftStatus('progress:' + month)
   const saved = { saved: t('草稿已保留','Draft saved'), pending: t('正在保存','Saving…'), saving: t('正在保存','Saving…'),
@@ -172,7 +176,8 @@ export default function Monthly({ ctx, quickId, inline = false, onClose }) {
   const search = query.trim().toLowerCase()
   const visible = quickId ? [quickId] : tabs.find(([key]) => key === tab)[2].filter(id => {
     const row = all.get(id)
-    return !search || [id, drafts[id]?.title, row?.title, row?.owner, row?.criterion, row?.group, row?.boardGroup, row && teamName(row)]
+    return !search || [id, drafts[id]?.title, row?.title, row?.owner, row?.criterion, row?.group, row?.boardGroup, row && teamName(row),
+      ...[row?.title, row?.criterion, row?.group, row?.boardGroup].filter(Boolean).map(tr)]
       .join(' ').toLowerCase().includes(search)
   })
   const groups = new Map()
@@ -231,7 +236,7 @@ export default function Monthly({ ctx, quickId, inline = false, onClose }) {
     const issues = { ...invalid, ...result.errors }
     const failed = Object.keys(issues).length
     const message = t('已提交 ' + result.ok.length + ' 条' + (failed ? '，' + failed + ' 条未提交，请核对' : ''),
-      result.ok.length + ' submitted' + (failed ? ', ' + failed + ' need review' : ''))
+      result.ok.length + ' submitted' + (failed ? ', ' + failed + (failed===1 ? ' needs review' : ' need review') : ''))
     setErrors(issues)
     setSummary(message)
     notify(message, !!failed)
@@ -243,13 +248,13 @@ export default function Monthly({ ctx, quickId, inline = false, onClose }) {
     {ctx.english && <style>{'.workflow .mon-quick .mon-editor::before{content:"Actual result · completion optional"}@media(max-width:940px){.workflow .mon-last .mon-meta::before{content:"Previous update"}}'}</style>}
     {!quickId && <>
       <div className="mon-head">
-        <div><strong>{pending.length?t('本月还需更新 '+pending.length+' 条',pending.length+' updates due this month'):t('本月已全部更新','All updates submitted')}</strong></div>
+        <div><strong>{pending.length?t('本月还需更新 '+pending.length+' 条',pending.length+(pending.length===1?' update':' updates')+' due this month'):t('本月已全部更新','All updates submitted')}</strong></div>
       </div>
       <div className="mon-tabs">{tabs.map(([key, label, list]) =>
         <button key={key} aria-pressed={tab === key} onClick={() => setTab(key)}>{label} <span>{list.length}</span></button>)}</div>
       {tab === 'drafts' && <div className="mon-caption">{t('本月全部草稿。已失去更新权限的草稿不会提交。', 'All drafts this month. Read-only drafts will not be submitted.')}</div>}
       {tab !== 'drafts' && locked.length > 0 && <button className="mon-text mon-caption" onClick={() => { setTab('drafts'); setQuery('') }}>
-        {locked.length}{t(' 条草稿的权限已变化，查看并复制',' read-only drafts · View and copy')}</button>}
+        {locked.length}{t(' 条草稿的权限已变化，查看并复制',(locked.length===1?' read-only draft':' read-only drafts')+' · View and copy')}</button>}
       {!!batch.length && <div className="mon-batch">
         <label><input type="checkbox" checked={chosen.length === batch.length}
           onChange={e => setSelection(e.target.checked ? Object.fromEntries(batch.map(id => [id, all.get(id).previous.version])) : {})}/>
@@ -260,32 +265,32 @@ export default function Monthly({ ctx, quickId, inline = false, onClose }) {
       <div className="mon-grid mon-labels"><span>{t('关键结果 / 主责人','KR / owner')}</span><span>{t('参考记录','Previous result')}</span><span>{monthLabel(month)}{t('实际结果 · 完成度选填',' result · completion optional')}</span></div>
     </>}
     {[...groups].map(([name, groupIds]) => <React.Fragment key={name}>
-      {!quickId && <div className="mon-group">{name} <span>{groupIds.length} KR</span></div>}
+      {!quickId && <div className="mon-group">{tr(name)} <span>{groupIds.length} {ctx.english && groupIds.length!==1 ? 'KRs' : 'KR'}</span></div>}
       {groupIds.map(id => {
       const row = all.get(id), draft = drafts[id]
       const reset = () => change(id, null)
-      if (!writable(row)) return draft ? <ReadOnlyDraft key={id} {...{ draft, reset, notify, t }} accepted={row?.accepted}/> :
+      if (!writable(row)) return draft ? <ReadOnlyDraft key={id} {...{ draft, reset, notify, t, tr }} accepted={row?.accepted}/> :
         quickId ? <p className="empty">{row?.accepted?t('该项已验收，无需重复更新。','Already accepted.'):t('当前无法更新此项。','Not editable.')}</p> : null
       const editingNow = quickId || due(row) || draft || editing[id]
       return <article key={id} className={'mon-grid mon-row' + (draft ? ' mon-changed' : '')}>
         {!inline && <div>
           <div className="mon-meta">
-            {!quickId && batch.includes(id) && <input type="checkbox" aria-label={t('选择沿用 ', 'Reuse ') + row.title}
+            {!quickId && batch.includes(id) && <input type="checkbox" aria-label={t('选择沿用 ', 'Reuse ') + tr(row.title)}
               checked={chosen.includes(id)} onChange={e => setSelection({ ...selection, [id]: e.target.checked ? row.previous.version : null })}/>}
-            {(row.master || row.personal) && <span className="badge blue">{row.personal ? t('个人','Personal') : t('总表','Engineering')}</span>}
+            {(row.master || row.personal) && <span className="badge blue">{row.personal ? t('个人','Personal') : t('总表','Master')}</span>}
             <span className={'badge ' + (row.review || draft ? 'amber' : row.report ? 'green' : '')}>
-              {row.review ? t('待复核','Review') : draft ? t('草稿','Draft') : row.report ? t('已更新','Updated') : t('待更新','Pending')}</span>
+              {row.review ? t('待复核','Needs review') : draft ? t('草稿','Draft') : row.report ? t('已更新','Updated') : t('待更新','Pending')}</span>
             <span>{teamName(row)} · {row.owner}</span>
           </div>
-          <strong className="mon-title">{row.title}</strong>
-          {row.criterion&&<details open={!!quickId || !!row.review || duplicateTitle(row)}><summary>{t('验收标准', 'Acceptance criteria')}</summary>{row.criterion}</details>}
+          <strong className="mon-title">{tr(row.title)}</strong>
+          {row.criterion&&<details open={!!quickId || !!row.review || duplicateTitle(row)}><summary>{t('验收标准', 'Acceptance criteria')}</summary>{tr(row.criterion)}</details>}
 
         </div>}
-        <div className="mon-last"><Result {...{t, monthLabel}} report={row.review ? row.report : row.previous} label={row.review ? t('原标准下的提交','Previous criteria') : ''}/></div>
-        {editingNow ? <Editor {...{ row, draft, reset, t, monthLabel, month }} db={ctx.db} error={errors[id]} quick={!!quickId} mayConfirm={canConfirm(row,teams,actor,ctx.power)}
+        <div className="mon-last"><Result {...{t, tr, monthLabel}} report={row.review ? row.report : row.previous} label={row.review ? t('原标准下的提交','Previous criteria') : ''}/></div>
+        {editingNow ? <Editor {...{ row, draft, reset, t, tr, monthLabel, month }} db={ctx.db} error={errors[id]} quick={!!quickId} mayConfirm={canConfirm(row,teams,actor,ctx.power)}
           actor={actor} stillValid={() => save({ [id]: startDraft(row) }, [id])}
           change={fields => change(id, fields)} reuse={eligible.includes(id) ? () => reuse([id]) : null}/> :
-          <div className="mon-done"><Result {...{t, monthLabel}} report={row.report} issues={row.issues}/><button className="btn small" onClick={() => setEditing({ ...editing, [id]: true })}><Pencil/>{t('修正', 'Revise')}</button></div>}
+          <div className="mon-done"><Result {...{t, tr, monthLabel}} report={row.report} issues={row.issues}/><button className="btn small" onClick={() => setEditing({ ...editing, [id]: true })}><Pencil/>{t('修正', 'Revise')}</button></div>}
       </article>
       })}
     </React.Fragment>)}
@@ -296,7 +301,7 @@ export default function Monthly({ ctx, quickId, inline = false, onClose }) {
     </div>}
     <div className="mon-save">
       <div aria-live="polite">{targets.length && !['saved','pending','saving'].includes(status) ? <span className="mon-error" role="alert">{saved}</span> : summary || (targets.length ? saved : '')}
-        {hidden > 0 && <button className="mon-text" onClick={() => { setTab('drafts'); setQuery('') }}>{t('查看 ' + hidden + ' 条隐藏的修改','Show ' + hidden + ' hidden changes')}</button>}</div>
+        {hidden > 0 && <button className="mon-text" onClick={() => { setTab('drafts'); setQuery('') }}>{t('查看 ' + hidden + ' 条隐藏的修改','Show ' + hidden + (hidden===1 ? ' hidden change' : ' hidden changes'))}</button>}</div>
       <div>
         <button className="btn" onClick={finish}>{t('返回', 'Back')}</button>
         <button className="btn primary" disabled={!targets.length || sending} onClick={() => save()}><Send/>{sending ? t('提交中…','Submitting…') : inline ? t('提交 ' + monthLabel(month) + '进展','Submit ' + monthLabel(month) + ' update') : quickId ? t('提交','Submit') :

@@ -47,7 +47,8 @@ import { memberScopedRecords, ownerScopeForTeam, ownerScopeForUser, teamScopedRe
 import { readProgressNotesInPeriod, type ProgressNote } from "@/lib/okr/progress-notes";
 import { okrDetailHref } from "@/lib/periods";
 import { allowsOkrEdits, allowsProgressUpdates, okrEditsClosedReason, periodsForViewer, progressClosedReason, resolveViewerPeriod } from "@/lib/period-stages";
-import { hrefWithLang, normalizeLang, t, translateText, type Lang } from "@/lib/i18n";
+import { hrefWithLang, t, translateText, type Lang } from "@/lib/i18n";
+import { requestLanguage } from "@/lib/request-language";
 
 
 export default async function HomePage({
@@ -61,7 +62,7 @@ export default async function HomePage({
   const { team, period, lang: rawLang, mode, member, detail, master, refTeam } = query;
   const pageAccess = await getTeamPageAccess(period);
   const { adminConfig, sessionUser, access, quarters } = pageAccess;
-  const lang = normalizeLang(rawLang ?? adminConfig.settings.defaultLanguage);
+  const lang = await requestLanguage(rawLang, adminConfig.settings.defaultLanguage);
   const periods = periodsForViewer(adminConfig, access?.role);
   const selectedPeriod = resolveViewerPeriod(period, adminConfig, access?.role);
   const flat = directEngineering(selectedPeriod);

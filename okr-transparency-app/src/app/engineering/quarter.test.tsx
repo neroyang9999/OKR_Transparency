@@ -117,10 +117,10 @@ describe("Q1 localization", () => {
     expect(html).not.toMatch(/[\u4e00-\u9fff]/);
     expect(html).toContain('aria-label="Update Feb progress for Catalog"');
     expect(html).toContain("Verified");
-    expect(html).toContain('href="/my?lang=en"');
-    expect(html).toContain('href="/engineering?period=2027-q1&amp;tab=monthly&amp;month=2&amp;edit=1-1&amp;lang=en"');
+    expect(html).toContain('href="/my"');
+    expect(html).toContain('href="/engineering?period=2027-q1&amp;tab=monthly&amp;month=2&amp;edit=1-1"');
     const zh = renderToStaticMarkup(<EngineeringActions {...props} english={false} />);
     expect(zh).toContain("更新书目的2月进展");
-    expect(zh).not.toContain("lang=en");
+    expect(html + zh).not.toContain("lang=");
   });
 });
