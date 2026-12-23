@@ -326,6 +326,38 @@ describe("every step has a way back",()=>{
     expect((await stop("A1","q")).status).toBe(200)
     for(const owner of ["A2","A1"])expect((await change("Admin",{changes:[{id:"p",mode:"person",owner}]})).status).toBe(200)
     expect((await personal({...mine(),id:"r",title:"Third",group:"New name"})).status).toBe(200)
+    // Only the spelling changes. The stopped KR takes it over, or the plan would show the objective twice.
+    expect((await personal({id:"p",group:"New Name."},{id:"r",group:"New Name."})).status).toBe(200)
+    expect((await row("q")).group).toBe("New Name.")
+  })
+  it("moves a stopped KR only when its whole objective is renamed",async()=>{
+    const goal={group:"Goal"}, master={...goal,home:"eng",master:true}
+    expect((await publish("Admin",kr("m",a,master),kr("n",a,master))).status).toBe(200)
+    expect((await publish("LeadA",kr("t",a,goal),kr("u",a,goal),kr("v",a,goal))).status).toBe(200)
+    expect((await stop("Admin","n")).status).toBe(200)
+    expect((await stop("LeadA","v")).status).toBe(200)
+    // Down to the team: the master keeps its objective for what stays there.
+    expect((await change("Admin",{action:"place",changes:[{id:"m",master:false,home:a,group:"Other results",boardGroup:"Goal"}]})).status).toBe(200)
+    expect((await row("n")).group).toBe("Goal")
+    // One KR gets another objective, the rest stay.
+    expect((await change("LeadA",{action:"edit",unit:a,changes:[{id:"t",group:"Elsewhere"}]})).status).toBe(200)
+    expect((await row("v")).group).toBe("Goal")
+    expect((await restore("LeadA","v")).status).toBe(200)
+    expect((await row("v")).group).toBe("Goal")
+    // Also for a KR that came down from the master, and when an owner changes in the same step.
+    expect((await publish("LeadA",kr("w",a,{group:"Other results"}))).status).toBe(200)
+    expect((await stop("LeadA","m")).status).toBe(200)
+    expect((await publish("LeadA",{id:"w",group:"Real name",mode:"person",owner:"A1"})).status).toBe(200)
+    expect((await row("m")).group).toBe("Real name")
+  })
+  it("gives part of a personal objective its own alignment once it has its own name",async()=>{
+    const personal=(...changes:object[])=>change("A1",{action:"personal",unit:a,changes})
+    const to=(id:string)=>({kind:"kr",id})
+    expect((await publish("LeadA",kr("t",a),kr("u",a))).status).toBe(200)
+    expect((await personal({...mine(),objectiveTarget:to("t")},{...mine(),id:"q",title:"Second",objectiveTarget:to("t")})).status).toBe(200)
+    expect((await personal({id:"p",group:"Apart"},{...mine(),id:"r",title:"Third",group:"Apart"},{id:"q",objectiveTarget:to("u")})).status).toBe(200)
+    expect([(await row("p")).supports,(await row("r")).supports,(await row("q")).supports]).toEqual([["t"],["t"],["u"]])
+    expect((await row("r")).objectiveId).toBe((await row("p")).objectiveId)
   })
   it("keeps a handed over KR apart from the former objective in every month",async()=>{
     expect((await publish("LeadA",kr("t",a),kr("u",a))).status).toBe(200)
@@ -340,6 +372,10 @@ describe("every step has a way back",()=>{
     expect((await stop("LeadA","t")).status).toBe(200)
     expect((await change("LeadA",{action:"restore",month:2,changes:[{id:"t",terminated:false}]})).status).toBe(200)
     expect((await restore("LeadA","t")).status).toBe(200)
+    // A stop planned for later can be brought forward.
+    expect((await change("LeadA",{action:"terminate",month:3,changes:[{id:"t",terminated:true,reason:"Ends in June"}]})).status).toBe(200)
+    expect((await change("LeadA",{action:"terminate",month:2,changes:[{id:"t",terminated:true,reason:"Ended early"}]})).status).toBe(200)
+    for(const month of [3,2])expect((await change("LeadA",{action:"restore",month,changes:[{id:"t",terminated:false}]})).status).toBe(200)
     expect((await reorganize(list=>list.map(t=>t.id===a?{...t,members:["A2"]}:t))).status).toBe(200)
     expect((await change("LeadA",{changes:[{id:"t",team:a,editors:["A2"]}]})).status).toBe(200)
     expect(await row("t")).toMatchObject({owner:"A1",editors:["A2"]})
@@ -347,7 +383,7 @@ describe("every step has a way back",()=>{
   it("refuses changes without content and fields that are worked out",async()=>{
     for(const data of [{action:"note",changes:[]},{action:"note",changes:[],label:{x:1}},{changes:[{id:"x"}],people:{x:1}},{changes:{}}])expect((await change("A1",data)).status).toBe(409)
     expect((await change("B1",{action:"personal",unit:b,changes:[kr("theirs",b,{personal:true,mode:"person",owner:"B1"})]})).status).toBe(200)
-    expect((await change("A1",{action:"personal",unit:a,changes:[{...mine(),directSupports:["theirs"]}]})).status).toBe(409)
+    for(const more of [{directSupports:["theirs"]},{objectiveId:"theirs"}])expect((await change("A1",{action:"personal",unit:a,changes:[{...mine(),...more}]})).status).toBe(409)
     as("Admin")
     expect((await roster(new NextRequest("https://review.example.org/api/admin/organization?period="+period))).status).toBe(200)
   })

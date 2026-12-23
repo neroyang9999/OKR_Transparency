@@ -334,7 +334,7 @@ function change(d,actor,m,a){
    const settled=(month,item)=>!!byId(project(d,month).all,item.id)?.terminated===!!item.terminated
    for(const [kind,list] of [['teams',diffs],['changes',changes]])for(const item of list){
      const current=byId(kind==='teams'?teams:rows,item.id)
-     const later=d.events.find(e=>e.month>m&&e[kind]?.some(x=>x.id===item.id&&fields(item).some(k=>Object.hasOwn(x,k)&&!same(current?.[k],item[k])&&!(k==='terminated'&&settled(e.month,item)))))
+     const later=d.events.find(e=>e.month>m&&e[kind]?.some(x=>x.id===item.id&&fields(item).some(k=>Object.hasOwn(x,k)&&!same(current?.[k],item[k])&&!(['terminated','reason'].includes(k)&&Object.hasOwn(item,'terminated')&&settled(e.month,item)))))
      check(!later,later&&(current?.name||current?.title||'该项')+'：'+(3*(Number(d.period.at(-1))-1)+later.month)+' 月起已有同一项调整，请切换到该月修改')
    }
  }
@@ -342,7 +342,7 @@ function change(d,actor,m,a){
  if(a.action==='restore')check(changes.every(x=>x.terminated===false))
  check(changes.every(c=>!Object.hasOwn(c,'accepted')&&!Object.hasOwn(c,'exempt')&&!Object.hasOwn(c,'report')),'进展需通过月报提交')
  // Worked out from the fields that are sent, never sent themselves.
- check(changes.every(c=>!['directSupports','inherited','alignedObjectiveId'].some(k=>Object.hasOwn(c,k))))
+ check(changes.every(c=>!['directSupports','inherited','alignedObjectiveId','objectiveId','ownerId','criteriaRevision'].some(k=>Object.hasOwn(c,k))))
  if(a.action==='personal')check(changes.every(c=>c.personal||byId(rows,c.id)?.personal))
  check(new Set(changes.map(c=>c.id)).size===changes.length,'一条 KR 只能变更一次')
  // Whoever maintains the master decides on its KRs, not on a team's own.
@@ -352,6 +352,19 @@ function change(d,actor,m,a){
  const defaults=new Map()
  const handed=new Map()
  const personalRows=rows.filter(x=>x.personal)
+ // Part of a personal objective that gets a name of its own becomes an objective of its own, aligned as before.
+ // Under one identity, aligning one of the two would silently change the other.
+ const split=new Map(), chosen=new Set()
+ for(const c of changes){
+   const prev=byId(personalRows,c.id), key=prev&&c.group!==undefined&&!(c.owner&&c.owner!==prev.owner)&&!prev.terminated&&objectiveKey({...prev,...c})
+   if(!key||key===objectiveKey(prev))continue
+   const rest=personalRows.some(x=>x.id!==c.id&&!x.terminated&&x.objectiveId===prev.objectiveId&&x.owner===prev.owner&&x.home===prev.home&&objectiveKey({...x,...byId(changes,x.id)})!==key)
+   if(!rest||personalRows.some(x=>!x.terminated&&x.objectiveId!==prev.objectiveId&&objectiveKey(x)===key))continue
+   if(!split.has(key)){
+     split.set(key,randomUUID());keys.set(key,split.get(key))
+     if(prev.objectiveTarget)defaults.set(split.get(key),{kind:prev.objectiveTarget.kind,id:prev.objectiveTarget.id})
+   }
+ }
  // Only what this change picks has to be valid. An alignment that went stale earlier is shown to its owner, not refused.
  function checkAlignment(prev,g,c){
    const targets=alignmentTargets(rows,personalRows,g.team,g.owner)
@@ -436,22 +449,19 @@ function change(d,actor,m,a){
       check(g.mode==='lead'||g.mode==='person'&&uid(g.owner),'未匹配有效负责人')
    }
    // The objective is stored once. Repeating it would bring it back in a month where the KR has moved on.
-   const patch={...c,...(prev?.objectiveId?{}:{objectiveId:keys.get(key)})}
+   const apart=prev&&c.group!==undefined&&key!==objectiveKey(prev)?split.get(key):undefined
+   const patch={...c,...(apart?{objectiveId:apart}:prev?.objectiveId?{}:{objectiveId:keys.get(key)})}
    if(!g.personal)check(!Object.hasOwn(c,'overrideTarget')&&!Object.hasOwn(c,'objectiveTarget'))
    if(g.personal && Object.hasOwn(c,'objectiveTarget')){
-     const id=prev?.objectiveId??patch.objectiveId, target=c.objectiveTarget
+     const id=patch.objectiveId??prev.objectiveId, target=c.objectiveTarget
      const previous=defaults.get(id)
-     check(!defaults.has(id)||(previous?.kind===target?.kind&&previous?.id===target?.id),'同一个目标只能有一个默认对齐项')
+     check(!chosen.has(id)||(previous?.kind===target?.kind&&previous?.id===target?.id),'同一个目标只能有一个默认对齐项')
      defaults.set(id,target?{kind:target.kind,id:target.id}:null)
+     chosen.add(id)
      delete patch.objectiveTarget
    }
    if(g.personal&&prev&&(g.owner!==prev.owner||unit!==prev.team))handOver(prev,g,patch)
    if(!prev||c.mode||c.owner)patch.ownerId=g.mode==='person'?uid(g.owner):null
-   if(stopping&&!c.terminated&&!prev.boardGroup){
-     // The objective may have been renamed while the KR was stopped.
-     const running=rows.filter(x=>x.id!==prev.id&&!x.terminated&&x.objectiveId===prev.objectiveId&&x.home===prev.home&&(!prev.personal||x.owner===prev.owner))
-     if(running.length&&!running.some(x=>objectiveKey(x)===key))patch.group=running[0].group
-   }
    delete patch.restated
    if(prev&&['title','criterion'].some(k=>c[k]!==undefined&&c[k]!==prev[k])&&d.reports.some(r=>r.id===c.id)){
      // Rewording keeps existing reports valid. Different figures are taken as a new target unless the editor says otherwise.
@@ -461,9 +471,10 @@ function change(d,actor,m,a){
    return patch
  })
  // A stopped KR goes along when its objective gets a new name. Otherwise the old name would stay behind with it.
- for(const x of rows)if(x.terminated&&!x.boardGroup&&!byId(patches,x.id)){
-   const names=rows.filter(y=>!y.terminated&&y.objectiveId===x.objectiveId&&objectiveKey(y)===objectiveKey(x)).map(y=>byId(patches,y.id)?.group)
-   if(names.length&&names.every(n=>n&&normalize(n)===normalize(names[0]))&&normalize(names[0])!==normalize(x.group))patches.push({id:x.id,group:names[0]})
+ // A KR that leaves for another team or person takes no name along.
+ for(const x of rows)if(x.terminated&&!byId(patches,x.id)){
+   const names=rows.filter(y=>!y.terminated&&objectiveKey(y)===objectiveKey(x)).map(y=>{const p=byId(patches,y.id);return p&&!(p.home&&p.home!==y.home)&&!(y.personal&&p.owner&&p.owner!==y.owner)?p.group:undefined})
+   if(names.length&&names.every(n=>n===names[0])&&names[0]&&names[0]!==x.group)patches.push({id:x.id,group:names[0]})
  }
  const event={month:m,at:Date.now(),by:actor,byId:uid(actor),changes:patches,teams:diffs,people:a.people||[],label:a.label,
   affected:rows.filter(r=>r.mode==='lead'&&!needsTeam(r)&&diffs.some(t=>t.id===r.team&&t.lead)).map(r=>r.id),personal:changes.length?changes.every(c=>(byId(rows,c.id)??c).personal):a.action==='personal'}

@@ -60,8 +60,11 @@ export default function Planner({ctx}){
   const freshGroup=()=>({key:uid(),title:'',rows:[fresh()]})
   const source=personal?personalRows.filter(g=>g.team===unit):rows.filter(g=>master?g.master:scopeTeam(g)===unit)
   const stopped=r=>!!r.id&&!!byId(ctx.all,r.id)?.terminated
-  // A personal KR that goes to somebody else in a later month is no longer planned here.
-  const leaving=r=>personal&&!!r.id&&(byId(ctx.all,r.id)?.latestOwner??actor)!==actor
+  // A KR that goes to another person or team in a later month is no longer planned here. Administrators still can.
+  const leaving=r=>{
+    const g=r.id&&!r.stage&&byId(source,r.id)
+    return !!g&&!master&&(personal?g.latestOwner!==actor:!manager&&g.team===unit&&g.latestTeam!==unit)
+  }
   const shared=r=>!!r.stage||r.id&&r.home!==unit
   const readOnly=r=>stopped(r)||leaving(r)||shared(r)
   const publishedGroups=()=>{
@@ -141,7 +144,7 @@ export default function Planner({ctx}){
     const o=groups[i]
     modify(i,{rows:o.rows.map((r,k)=>k===j?{...r,independent:false,...patch}:r)})
   }
-  const canAssign=r=>!byId(ctx.all,r.id)?.terminated&&!readOnly(r)||(!master&&!personal&&r.team===unit&&(!r.stage||r.stage.team===unit))
+  const canAssign=r=>!stopped(r)&&!leaving(r)&&(!readOnly(r)||!master&&!personal&&r.team===unit&&(!r.stage||r.stage.team===unit))
   const toggle=id=>setCollapsed(prev=>prev.includes(id)?prev.filter(x=>x!==id):[...prev,id])
   function focus(id){
     setCollapsed(prev=>prev.filter(x=>x!==id))
@@ -222,6 +225,9 @@ export default function Planner({ctx}){
   for(const o of groups){
     const group=objectiveName(o.title)
     const named=normalize(ctx.source(group))
+    // A card with only stopped KRs is history. It takes up no name.
+    const idle=o.rows.length>0&&o.rows.every(stopped)
+    if(idle)continue
     if(seenObjectives.has(named))check(o,null,lang('同一计划中目标名称重复。请区分名称或合并后再发布。','Two objectives in this plan share a name. Rename or merge them before publishing.'))
     seenObjectives.add(named)
     if(!group)check(o,null,lang('请填写目标 O','Enter the objective'))
@@ -229,14 +235,16 @@ export default function Planner({ctx}){
     const aligned=o.rows.map(r=>r.id&&byId(base,r.id)).find(Boolean)?.objectiveTarget
     if(personal&&!sameTarget(o.target,aligned)&&!validTarget(o.target,options))check(o,null,lang('对齐项已失效，请重新选择目标或 KR','The aligned item is no longer available. Choose an objective or KR again.'))
     const weighted=o.rows.filter(r=>!readOnly(r)&&!byId(ctx.all,r.id)?.terminated)
-    if(weighted.some(r=>r.weight!==''&&r.weight!=null)&&(weighted.some(r=>r.weight==null||r.weight===''||Number(r.weight)<0)||Math.abs(weighted.reduce((n,r)=>n+Number(r.weight||0),0)-100)>0.001))check(o,null,lang('请补齐本目标权重，合计 100%，或全部留空等权','Weights under this objective must add up to 100%. Leave them all blank for equal weights.'))
+    // Weights that nobody touched here are left alone, for example after one of the KRs was stopped.
+    const reweighed=weighted.some(r=>!byId(base,r.id)||ownEdits(r,group,byId(base,r.id)).includes('weight'))
+    if(reweighed&&weighted.some(r=>r.weight!==''&&r.weight!=null)&&(weighted.some(r=>r.weight==null||r.weight===''||Number(r.weight)<0)||Math.abs(weighted.reduce((n,r)=>n+Number(r.weight||0),0)-100)>0.001))check(o,null,lang('请补齐本目标权重，合计 100%，或全部留空等权','Weights under this objective must add up to 100%. Leave them all blank for equal weights.'))
     if(!o.rows.length)check(o,null,lang('每个目标至少需要一条 KR','Each objective needs at least one KR'))
     for(const r of o.rows){
       const title=r.title.trim(),criterion=r.criterion.trim()
       if(r.stage){
         const original=byId(ctx.all,r.id)
         if(master)check(o,r,lang('旧草稿中的团队项不会加入总表，请移除此行后由团队承接。','Team items from an older draft do not join the master. Remove this row and let the team claim the KR.'))
-        else if(!original||stamp(original)!==r.stamp)check(o,r,lang('被引用的结果已变化，请移除此行并重新核对','The shared KR has changed. Remove this row and check it again.'))
+        else if(!original||original.terminated||stamp(original)!==r.stamp)check(o,r,lang('被引用的结果已变化，请移除此行并重新核对','The shared KR has changed. Remove this row and check it again.'))
         else if(r.stage.mode==='person'&&!teamMembers(ctx,unit).includes(r.stage.owner))check(o,r,lang('请移除此行并重新承接，改选本组成员。','Remove this row, then claim the KR again with an owner from this team.'))
         else {changes.push(r.stage);staged++}
         continue
@@ -271,7 +279,8 @@ export default function Planner({ctx}){
       if(!personal&&owner&&owner!==before?.owner&&!teamMembers(ctx,r.team).includes(owner))check(o,r,lang('请重新选择主责团队内的负责人','Choose an owner from the lead team'))
       if(personal&&!sameTarget(r.overrideTarget,before?.overrideTarget)&&!validTarget(r.overrideTarget,options,true))check(o,r,lang('对齐项已失效，请重新选择','The aligned item is no longer available. Choose it again.'))
       const alignment=personal&&(!before||edits.includes('overrideTarget'))?{overrideTarget:r.overrideTarget??null}:{}
-      if(personal&&JSON.stringify(before?.objectiveTarget??null)!==JSON.stringify(o.target??null)){
+      // A new KR also says so when the alignment of its objective was removed here.
+      if(personal&&(!sameTarget(before?.objectiveTarget,o.target)||!before&&!sameTarget(aligned,o.target))){
         alignment.objectiveTarget=o.target??null
       }
       if(!master&&r.supports.some(id=>!byId(targetList,id)&&!before?.supports.includes(id)))check(o,r,lang('对齐目标已变更，请重新选择','The aligned KR has changed. Choose it again.'))
@@ -284,7 +293,8 @@ export default function Planner({ctx}){
         if(edits.includes('weight'))patch.weight=r.weight==null||r.weight===''?null:Number(r.weight)
         if(!master&&edits.includes('supports'))patch.supports=r.supports
         if(!personal&&owner!==before.owner)Object.assign(patch,{mode:owner?'person':'lead',owner})
-        if(personal)Object.assign(patch,alignment)
+        // v0.14.1 asks for the marker. A page that stays open keeps working if that version comes back.
+        if(personal)Object.assign(patch,{personal:true},alignment)
         if(reported.has(r.id)&&rewords(before,{title,criterion})){
           patch.restated=r.restated??retargets(before,{title,criterion})
           if(patch.restated)changedStandards++
@@ -427,7 +437,7 @@ export default function Planner({ctx}){
                   <div className="flex min-w-0 items-start gap-2">
                     <span className="shrink-0 whitespace-nowrap pt-2 text-xs font-medium text-slate-500">KR{j+1}</span>
                     <div className="min-w-0 flex-1">
-                      {locked?<button id={r.key} className="pt-2 text-left text-sm font-medium text-blue-700" onClick={()=>ctx.openGoal(r.id)}>{ctx.tr(r.title)} · {g?.terminated?lang('已终止','Stopped'):leaving(r)?lang('将转给 '+g.latestOwner,'Going to '+g.latestOwner):r.stage?(r.stage.candidate===false?lang('独立支持待发布','Independent draft'):lang('共用待发布','Shared draft')):lang('共用','Shared')}</button>:
+                      {locked?<button id={r.key} className="pt-2 text-left text-sm font-medium text-blue-700" onClick={()=>ctx.openGoal(r.id)}>{ctx.tr(r.title)} · {g?.terminated?lang('已终止','Stopped'):leaving(r)?lang('将转给 ','Going to ')+(personal?g.latestOwner:teamName(g.latestTeam)):r.stage?(r.stage.candidate===false?lang('独立支持待发布','Independent draft'):lang('共用待发布','Shared draft')):lang('共用','Shared')}</button>:
                         <textarea rows={1} className={input} id={r.key} aria-label={lang('关键结果 KR','Key result')} placeholder={lang('写清交付结果、数量和期限','Result, target and deadline')} value={r.title} onChange={e=>change({title:e.target.value})}/>}
                       {locked?<p className="mt-1 text-xs text-slate-500">{r.criterion?ctx.tr(r.criterion):lang('沿用原验收标准','Original criteria')}</p>:
                         <details className={styles.criterion} data-empty={!r.criterion}>
@@ -466,6 +476,7 @@ export default function Planner({ctx}){
                   <input type="checkbox" checked={r.restated??retargets(byId(base,r.id),r)} onChange={e=>change({restated:e.target.checked})}/>
                   {lang('验收标准有实质变化，已填进展需要复核','The target itself changed. Submitted progress needs a review')}</label>}
                 {dirty&&issue&&!hint&&<p className="mt-1 text-xs text-amber-800">{issue.reason}</p>}
+                {dirty&&stopped(r)&&!!byId(base,r.id)&&ownEdits(r,byId(base,r.id).group,byId(base,r.id)).length>0&&<p className="mt-1 text-xs text-amber-800">{lang('这条 KR 已终止，草稿里对它的修改不会发布。','This KR was stopped. The changes to it in this draft are not published.')}</p>}
                 {dirty&&issue?.clash&&<Clash ctx={ctx} clash={issue.clash} latest={published(byId(source,r.id),master)} settle={theirs=>settle(r,theirs)}/>}
                 {dirty&&issue?.gone&&<button className={action+' mt-1'} onClick={()=>{
                   const nextRows=o.rows.filter(k=>k!==r), known=base.filter(b=>b.id!==r.id)

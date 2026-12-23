@@ -75,7 +75,7 @@ function Overview(){
   const {teams,rows,month,go,manager,open,monthLabel,period,canPlan,editable}=useApp()
   const {english,text}=useWords()
   const groups=[...teams.filter(t=>t.id!=='eng'||!t.members||rows.some(g=>scopeTeam(g)==='eng')),{id:'waiting',name:'待确认团队'}]
-  const waiting=rows.filter(needsTeam)
+  const waiting=rows.filter(g=>needsTeam(g)&&!g.terminated)
   return <section className="panel overview">
     <div className="overviewHead"><div><h3>{monthLabel(month)}<Copy en=" team progress">团队执行情况</Copy></h3><p>{text('已更新 / 应更新。共用项仅计一次。待分配、已终止及此前已验收的交付不计入应更新。','Updated / due. A shared KR counts once. Unassigned KRs, stopped KRs and KRs accepted in an earlier month are not due.')}</p></div>
       <div className="row"><span><Copy en="Master">总表</Copy> <b>{count(rows.filter(g=>g.master),english)}</b></span><span><Copy en="All KRs">全量</Copy> <b>{count(rows,english)}</b></span>{manager&&editable&&<button className="btn small" onClick={()=>open('org')}><Copy en="Organization">组织设置</Copy></button>}</div></div>

@@ -294,7 +294,7 @@ export default function MyActions({ ctx }) {
         const team = byId(teams,claim?g.unit:g.team);
         const label = claim ? team?.name || teamName(g) : teamName(g);
         const {result,status,score:value}=progressSummary(g,ctx);
-        const detail = !ctx.reportable || tracking || (!claim && (g.accepted || (watch(g) && !due(g))));
+        const detail = !ctx.reportable || tracking || (!claim && (g.terminated || g.accepted || (watch(g) && !due(g))));
         const editing = !detail && !claim && ctx.editing===g.id;
         return <React.Fragment key={g.id}><article className={s.row} data-id={g.id} data-personal={!!g.personal}>
           <span className={s.avatar} aria-hidden style={{backgroundColor:teamColor(team?.color || ["blue","violet","emerald","amber","rose","slate"][teams.indexOf(team)%6])}}>{teamInitials(label)}</span>

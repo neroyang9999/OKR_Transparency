@@ -44,8 +44,15 @@ export function mergePlan(groups,base,published,newKey,named=title=>title.trim()
     const rows=[], moving=new Map()
     const siblings=tracked(o).filter(r=>!latest.get(r.id).terminated)
     // One KR went to another objective while the rest stayed. That is no new name for the whole objective.
-    const alone=new Set(siblings.filter(r=>latest.get(r.id).group!==known.get(r.id).group&&
-      siblings.some(x=>x!==r&&known.get(x.id).group===known.get(r.id).group&&latest.get(x.id).group!==latest.get(r.id).group)))
+    // The name that most of them have now is the name of the objective.
+    const usual=before=>{
+      const now=siblings.filter(r=>known.get(r.id).group===before).map(r=>latest.get(r.id).group)
+      return now.includes(before)?before:now.reduce((best,name)=>now.filter(n=>n===name).length>now.filter(n=>n===best).length?name:best,now[0])
+    }
+    const alone=new Set(siblings.filter(r=>{
+      const before=known.get(r.id).group, now=latest.get(r.id).group
+      return now!==before&&now!==usual(before)
+    }))
     let target=o.target, follow=o.target
     for(const r of o.rows){
       const before=r.id&&!r.stage&&known.get(r.id), now=before&&latest.get(r.id)
@@ -112,5 +119,9 @@ export function settleRow(groups,base,key,now,theirs,newKey,named=title=>title.t
   const settled={...row}
   for(const f of clash)if(f!=='group')settled[f]=now[f]
   const next=groups.map(x=>x===o?{...x,title:renaming?now.group:x.title,rows:x.rows.map(r=>r===row?settled:r)}:x)
-  return {groups:next,base:nextBase}
+  if(!renaming)return {groups:next,base:nextBase}
+  // The objective may already be on another card. The two then become one.
+  const kept=next.find(x=>x.key===o.key), published=x=>x.rows.filter(r=>r.id&&!r.stage).map(r=>nextBase.find(b=>b.id===r.id)).filter(Boolean)
+  const home=next.find(x=>x!==kept&&named(x.title)===now.group&&(!published(x).length||published(x).some(b=>b.group===now.group)))
+  return {groups:home?next.filter(x=>x!==kept).map(x=>x===home?{...x,rows:[...x.rows,...kept.rows]}:x):next,base:nextBase}
 }

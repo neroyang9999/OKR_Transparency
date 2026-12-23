@@ -102,6 +102,58 @@ describe("editing a plan while others publish",()=>{
       expect(merged.groups.flatMap(o=>o.rows.flatMap(r=>clashes(r,o.title,merged.base.find(x=>x.id===r.id),now.find(x=>x.id===r.id))))).toEqual([])
     }
   })
+  it("still asks about the name when most of an objective was renamed and one KR went elsewhere",()=>{
+    const old=[row("a"),row("b"),row("c")]
+    const mine=plan(...old).map(o=>({...o,title:"Typed by me"}))
+    const now=[row("a",{group:"Growth"}),row("b",{group:"Reliability"}),row("c",{group:"Reliability"})]
+    const merged=mergePlan(mine,old,now,key)
+    expect(titles(merged.groups)).toEqual([["Typed by me","Deliver b","Deliver c"],["Growth","Deliver a"]])
+    const settled=settleRow(merged.groups,merged.base,"b",now[1],false,key)
+    expect([settled.groups[0].title,settled.groups[0].rows.flatMap(r=>clashes(r,"Typed by me",settled.base.find(x=>x.id===r.id),now.find(x=>x.id===r.id)))]).toEqual(["Typed by me",[]])
+  })
+  it("puts an objective on one card when the latest version joins it with another",()=>{
+    const old=[row("a"),row("q",{group:"Speed"})]
+    const mine=plan(...old).map(o=>o.title==="Quality"?{...o,title:"Quality 2027"}:o)
+    const now=[row("a",{group:"Speed"}),row("q",{group:"Speed"})]
+    const merged=mergePlan(mine,old,now,key)
+    const settled=settleRow(merged.groups,merged.base,"a",now[0],true,key)
+    expect(settled.groups.map(o=>[o.title,o.rows.map(r=>r.id).sort().join()])).toEqual([["Speed","a,q"]])
+  })
+  it("keeps every row once and can always be settled, whatever happens in between",()=>{
+    let seed=7
+    const random=(n:number)=>(seed=(seed*1103515245+12345)%2147483648)%n
+    const names=["Quality","Speed","Growth","Reach"]
+    for(let round=0;round<400;round++){
+      let now=Array.from({length:3+random(4)},(_,i)=>row("k"+i,{group:names[random(3)]})), base=now, groups=plan(...now), typed=0
+      for(let step=0;step<8;step++){
+        const o=groups[random(groups.length)], r=now[random(now.length)], kind=random(8)
+        if(kind===0&&o)groups=groups.map(x=>x===o?{...x,title:"Mine "+random(3)}:x)
+        else if(kind===1&&o)groups=groups.map(x=>x===o?{...x,rows:[...x.rows,row("",{key:"new"+round+"-"+typed++,title:"Typed"})]}:x)
+        else if(kind===2&&o?.rows[0]?.id)groups=groups.map(x=>x===o?{...x,rows:x.rows.map((y,i)=>i?y:{...y,title:"Edited "+y.id})}:x)
+        else if(kind===3&&r)now=now.map(g=>g===r?{...g,group:names[random(4)]}:g)
+        else if(kind===4&&r)now=now.map(g=>g.group===r.group?{...g,group:"Renamed "+random(3)}:g)
+        else if(kind===5&&r)now=now.map(g=>g===r?{...g,title:"Theirs "+step}:g)
+        else if(kind===6&&now.length>1)now=now.filter(g=>g!==r)
+        else now=[...now,row("j"+round+"-"+step,{group:names[random(4)]})]
+        const merged=mergePlan(groups,base,now,key)
+        groups=merged.groups;base=merged.base
+        expect(mergePlan(groups,base,now,key).changed).toBe(false)
+        const ids=groups.flatMap(x=>x.rows.map(y=>y.id||y.key))
+        expect(new Set(ids).size).toBe(ids.length)
+        for(const g of now)expect(ids).toContain(g.id)
+        expect(ids.filter(id=>id.startsWith("new"))).toHaveLength(typed)
+      }
+      const open=()=>groups.flatMap(x=>x.rows.filter(y=>y.id&&now.some(g=>g.id===y.id)&&clashes(y,x.title,base.find(b=>b.id===y.id),now.find(g=>g.id===y.id)).length))
+      for(let guard=0;open().length;guard++){
+        expect(guard).toBeLessThan(30)
+        const y=open()[0]
+        ;({groups,base}=settleRow(groups,base,y.key,now.find(g=>g.id===y.id),!!random(2),key))
+        expect(mergePlan(groups,base,now,key).groups.flatMap(x=>x.rows)).toHaveLength(groups.flatMap(x=>x.rows).length)
+      }
+      const cards=groups.map(x=>[x.title,x.rows.filter(y=>now.some(g=>g.id===y.id&&g.group===x.title)).length] as const).filter(([,n])=>n>0).map(([title])=>title)
+      expect(new Set(cards).size).toBe(cards.length)
+    }
+  })
   it("gives up an owner chosen for a KR that lost its team",()=>{
     const old=[row("a",{team:"t1",owner:"Ann"})]
     for(const was of [old,[row("a",{team:"t1"})]]){
