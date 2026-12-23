@@ -210,11 +210,12 @@ export const normalize=s=>(s||'').toLowerCase().replace(/[\s。；：;:]|[.，,]
 export function canConfirm(g,teams,actor,power={}){
   if(g.archived||!['active','closing'].includes(g.stage))return false
   if(power.admin)return true
-  if(g.personal)return g.owner===actor
+  // Someone who handed it over still files their months, but no longer closes it for the new owner.
+  if(g.personal)return g.owner===actor&&g.latestOwner===actor
   if(actor===admin)return true
   // Editing the historical facts does not grant authority over a successor's tasks.
   const then=g.owner===actor||leads(teams,actor,g.team)||teamMembers({teams},'eng').includes(actor)
-  return then&&[g.latestOwner,g.latestLead,...g.latestDirectors].includes(actor)
+  return then&&(!!power.director||[g.latestOwner,g.latestLead,...g.latestDirectors].includes(actor))
 }
 export const kindLabel=kind=>kind==='risk'?'风险':'待决策'
 function recordFollow(db,g,month,by,follow,label){
@@ -301,7 +302,8 @@ export function validate(db){
     for(const items of [teams,rows]){
       const seen=new Set()
       function visit(node,path){
-        if(!node||path.has(node.id))fail('调整后出现无效引用或循环，请检查 '+m+' 月的关系')
+        if(node&&path.has(node.id))fail('「'+(node.title||node.name)+'」会形成互相对齐的循环，请换一个对齐项')
+        if(!node)fail('调整后出现无效引用，请检查 '+(3*(Number(db.period.at(-1))-1)+m)+' 月的关系')
         if(seen.has(node.id))return
         const parents=items===teams?[node.parent].filter(Boolean):node.supports
         for(const key of parents)visit(byId(items,key),new Set([...path,node.id]))

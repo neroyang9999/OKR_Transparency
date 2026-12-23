@@ -81,7 +81,8 @@ export function QuarterOrganization({ config, calendar, names, accounts, refresh
   const enabled = data?.editable && !disabled && !busy;
   const find = (value: string) => value.toLowerCase().includes(query.toLowerCase().trim());
   const teams = data?.teams ?? [];
-  const totals = new Set(teams.flatMap(t => [t.lead, ...t.members]).filter(Boolean));
+  const chiefs = data?.chiefs ? [data.chiefs.lead, ...data.chiefs.members].filter(Boolean) : [];
+  const totals = new Set([...chiefs, ...teams.flatMap(t => [t.lead, ...t.members])].filter(Boolean));
   const filtered = teams.filter(t => find(t.name) || find(person(t.lead)) || t.members.some(m => find(person(m))));
 
   async function save() {
@@ -139,7 +140,7 @@ export function QuarterOrganization({ config, calendar, names, accounts, refresh
         </div>
         {tab === 0 && data.chiefs && <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border px-5 py-3 text-sm">
           <strong className="font-semibold">CTO/VP</strong>
-          <span className="text-slate-600">{[data.chiefs.lead, ...data.chiefs.members].filter(Boolean).map(person).join("、") || "未指定"}</span>
+          <span className="text-slate-600">{chiefs.map(person).join("、") || "未指定"}</span>
           {enabled && <button aria-label="编辑 CTO/VP" onClick={() => edit({ team: data.chiefs!, retire: false })} className="inline-flex items-center gap-1 text-blue-700"><Pencil size={14}/>编辑</button>}
           <span className="text-xs text-slate-500">可发布工程总表、新建和启动季度，也可直接负责总表 KR</span>
         </div>}
@@ -170,8 +171,8 @@ export function QuarterOrganization({ config, calendar, names, accounts, refresh
             }) : users.filter(u=>find(person(u.email)) || find(u.email) || teams.some(t=>find(t.name)&&(t.lead===u.email||t.members.includes(u.email)))).map(u=>{
               const mine=teams.filter(t=>t.lead===u.email||t.members.includes(u.email));
               return <tr key={u.email}><td className="px-5 py-3">{person(u.email)}</td>
-                <td className="px-5 py-3">{mine.filter(t=>t.lead===u.email).map(t=>t.name).join("、")||"—"}</td>
-                <td className="px-5 py-3">{mine.map(t=><button key={t.id} disabled={!enabled} className="mr-3 inline-flex items-center text-blue-700 disabled:text-slate-600" onClick={()=>edit({team:t,retire:false})}>{t.name}{enabled && <ChevronRight size={14}/>}</button>)}{!mine.length&&"未分配"}</td>
+                <td className="px-5 py-3">{[chiefs.includes(u.email)&&"CTO/VP",...mine.filter(t=>t.lead===u.email).map(t=>t.name)].filter(Boolean).join("、")||"—"}</td>
+                <td className="px-5 py-3">{mine.map(t=><button key={t.id} disabled={!enabled} className="mr-3 inline-flex items-center text-blue-700 disabled:text-slate-600" onClick={()=>edit({team:t,retire:false})}>{t.name}{enabled && <ChevronRight size={14}/>}</button>)}{!mine.length&&(chiefs.includes(u.email)?"Engineering":"未分配")}</td>
               </tr>;
             })}
           </tbody>

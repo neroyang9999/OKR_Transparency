@@ -2,6 +2,7 @@ import Copy from './Copy'
 import React,{useState} from 'react'
 import {ArrowRight,X} from 'lucide-react'
 import {needsTeam,teamMembers} from './model.mjs'
+import {alignmentTargets,validTarget} from './alignment.mjs'
 
 export default function Transfer({ctx,g}){
   return g.personal?<PersonalTransfer ctx={ctx} g={g}/>:<ResultTransfer ctx={ctx} g={g}/>
@@ -14,6 +15,9 @@ function PersonalTransfer({ctx,g}){
   if(!ctx.manager)return <p>{t('个人 KR 只能由管理员转交。','Only an administrator can hand over a personal KR.')}</p>
   const teams=ctx.teams.filter(team=>team.id!=='eng'&&(ctx.editable||team.id===g.team))
   const members=teamMembers(ctx,unit).filter(name=>unit!==g.team||name!==g.owner)
+  // An objective of the former team, or a KR of the new owner, cannot be kept as the alignment.
+  const aligned=g.inherited?g.objectiveTarget:g.overrideTarget
+  const loses=owner&&aligned&&aligned.kind!=='none'&&!validTarget(aligned,alignmentTargets(ctx.rows,ctx.allPersonal,unit,owner))
   function confirm(){
     ctx.change({label:g.title+' · 个人 KR 由 '+g.owner+' 转给 '+owner,
       changes:[{id:g.id,mode:'person',owner,...(unit===g.team?{}:{team:unit,home:unit})}]})
@@ -26,6 +30,7 @@ function PersonalTransfer({ctx,g}){
     <label className="field">{t('新负责人','New owner')}<select aria-label={t('新负责人','New owner')} value={owner} onChange={e=>setOwner(e.target.value)}>
       <option value="">{t('选择成员','Choose a member')}</option>{members.map(name=><option key={name} value={name}>{name}</option>)}</select></label>
     <p className="muted">{t('从 '+ctx.monthLabel(ctx.month)+'起由新负责人更新。之前的进展保留，同一目标下的其他 KR 不变。','The new owner files updates from '+ctx.monthLabel(ctx.month)+'. Earlier progress is kept, and other KRs under the same objective stay.')}</p>
+    {loses&&<p className="hint">{t('现在的对齐项不适用于新负责人，转交后变为不对齐，由新负责人重新选择。','The current alignment does not apply to the new owner. It is removed, and the new owner can choose another one.')}</p>}
     <div className="footer"><button type="button" className="btn" onClick={ctx.close}><Copy en="Cancel">取消</Copy></button>
       <button type="button" className="btn primary" disabled={!owner} onClick={confirm}>{t('确认转交','Hand over')}</button></div>
   </div>

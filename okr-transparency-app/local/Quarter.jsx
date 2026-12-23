@@ -19,7 +19,7 @@ export function QuarterControl({ctx}){
 }
 
 export default function Quarter({ctx}){
-  const {period,periods,canStage,canStart,teams,switchQuarter,english}=ctx
+  const {period,periods,canStage,canStart,canCreate,teams,switchQuarter,english}=ctx
   const last=periods.at(-1)
   const next=Number(last.at(-1))%4+1
   const [year,setYear]=useState(Number(last.slice(0,4))+Number(next===1))
@@ -35,7 +35,7 @@ export default function Quarter({ctx}){
     </div>}
     {canStage&&!ctx.db.archive&&ctx.db.stage==='locked'&&<button className="link" onClick={()=>ctx.advance('closing')}>{english?'Reopen for final updates':'重新开放收尾'}</button>}
     {canStage&&!ctx.db.archive&&ctx.db.stage==='closing'&&permitted&&<button className="link" onClick={()=>ctx.advance('active')}>{english?'Resume quarter':'恢复执行'}</button>}
-    {canStart?<div className="box stack">
+    {canCreate?<div className="box stack">
       <h3>{english?'New quarter':'新建季度总表'}</h3>
       <p>{english?'Publish the plan and start the quarter. The quarter before it moves to closing: progress can still be added, goals are frozen.':'发布计划后点击「开始执行」。上一季度同时进入收尾：可补录进展，目标不能再改。'}</p>
       <div className="row">

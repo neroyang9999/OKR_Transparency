@@ -139,6 +139,8 @@ function App(){
   const canStage=manager||current().simulated&&db.supervisor
   // The CTO and the VPs open quarters. Closing and archiving stay with administrators.
   const canStart=canStage||canPlan
+  // A new quarter continues the latest one, so that quarter's list decides who may create it.
+  const canCreate=canStage||!!load(periods.filter(id=>!catalog[id]?.archive).at(-1))?.supervisor
   const power={admin:manager,director:!!db.supervisor}
   const editable=allowsOkrEdits(db.stage), reassignable=editable||db.stage==='closing'
   const reportable=allowsProgressUpdates(db.stage)
@@ -280,7 +282,7 @@ function App(){
       await new Promise(resolve=>window.addEventListener('pagehide',resolve,{once:true}))
       return
     }
-    if(create&&!canStart)return
+    if(create&&!canCreate)return
     try{
       let target=load(id)
       if(create){
@@ -449,7 +451,7 @@ function App(){
     const count=[...past.rows,...past.personalRows].filter(g=>canWrite(g,actor)&&due(g)).length
     return count?[{month:m,count}]:[]
   }):[]
-  const baseContext={tr,source,reload,power,mayFill,missed,thisMonth,canStage,canStart,reassignable,viewer:!!current().viewer,allPersonal:view.personalRows,planning,leavePlanner,setPlanning,...view,latestMonth,personalRows,all,memberUnits,canPlan,period,periods,periodLabel,calendarMonth,monthLabel,switchQuarter,people,db,change,go,route:{page,team:unit},month,setMonth,actor,manager,team,tl,home,modal,open,openGoal,transfer,close:()=>setModal(modal?.back||null),notify,editable,reportable,phaseLabel,advance,
+  const baseContext={tr,source,reload,power,mayFill,missed,thisMonth,canStage,canStart,canCreate,reassignable,viewer:!!current().viewer,allPersonal:view.personalRows,planning,leavePlanner,setPlanning,...view,latestMonth,personalRows,all,memberUnits,canPlan,period,periods,periodLabel,calendarMonth,monthLabel,switchQuarter,people,db,change,go,route:{page,team:unit},month,setMonth,actor,manager,team,tl,home,modal,open,openGoal,transfer,close:()=>setModal(modal?.back||null),notify,editable,reportable,phaseLabel,advance,
     drafts,setDrafts,submit,follow,priorIssues,chooseTeam,master,page,filter:filters[page]||baseFilter,setFilter,
     english,setEnglish,statsTeam,setStatsTeam,search,setSearch,tab,setTab,meeting,setMeeting,switchActor,temporary}
   baseContext.calendar=current().calendar

@@ -36,7 +36,7 @@ export default function Team({ ctx }) {
   const mark = teamMark(selectedTeam, ctx.period, team?.color);
   const editable = ctx.editable && team && team.id !== "eng" && (manager || tl);
   const unit = team?.id;
-  const publicCount = ctx.rows.filter(g => needsTeam(g) && !g.suggest && !ctx.candidates.some(c => c.match === g.id)).length;
+  const publicCount = ctx.rows.filter(g => needsTeam(g) && !g.terminated && !g.suggest && !ctx.candidates.some(c => c.match === g.id)).length;
   const expected = allRows.filter(required);
   const visible = personal ? scopeRows.filter(due) : scopeRows;
   const groups = clean(visible.map(g => g.group));
@@ -149,7 +149,7 @@ function ObjectiveBlock({ index, group, records, ctx }) {
         const pending = needsTeam(g);
         const candidate = queue && ctx.candidates.find(c => c.home === team?.id && c.match === g.id);
         const mayClaim = ctx.editable && queue && (manager || tl) && team && team.id !== "eng" && (candidate || pending && g.suggest === team.id);
-        const mayTransfer = ctx.reassignable && !pending && (manager || tl && g.team === team?.id && g.latestTeam===g.team && g.latestLead===actor);
+        const mayTransfer = ctx.reassignable && !pending && !g.terminated && (manager || tl && g.team === team?.id && g.latestTeam===g.team && g.latestLead===actor);
         const {result,status,score:pct} = progressSummary(g,ctx);
         const editable = !queue && ctx.mayFill(g);
         const editing = editable && ctx.editing===g.id;

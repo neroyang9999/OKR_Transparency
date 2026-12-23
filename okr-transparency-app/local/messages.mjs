@@ -19,8 +19,8 @@ const exact={
  '所选周期或月份不可写':'This quarter or month cannot be changed.',
  '该月份还没开始，请选择已开始的月份':'This month has not started yet. Choose an earlier one.',
  '只有当前主责团队的 TL 可修改团队计划':'Only the lead of the responsible team can change this plan.',
- '仅工程负责人或管理员可新增总表 KR':'Only the Engineering lead or an administrator can add master KRs.',
- '总表范围只能由工程负责人调整':'Only the Engineering lead can change what is on the master.',
+ '仅 CTO/VP 或管理员可新增总表 KR':'Only the CTO, a VP or an administrator can add master KRs.',
+ '总表范围只能由 CTO/VP 或管理员调整':'Only the CTO, a VP or an administrator can change what is on the master.',
  '工程总表不能向下对齐':'A master KR cannot be aligned to a team KR.',
  '目标范围不可改写':'A KR cannot move between team and personal OKRs.',
  '一条 KR 只能变更一次':'Each KR can only be changed once at a time.',
@@ -28,7 +28,7 @@ const exact={
  '已终止的 KR 请先恢复再修改':'This KR is stopped. Restore it before changing it.',
  '这条 KR 由团队制定，请改用「移出总表」':'This KR belongs to the team. Remove it from the master instead.',
  '只有当前主责团队的 TL 可以退回':'Only the current team lead can return this KR.',
- '这条 KR 已有进展，请由工程负责人或管理员退回':'This KR already has progress. Ask an Engineering lead or an administrator to return it.',
+ '这条 KR 已有进展，请由 CTO/VP 或管理员退回':'This KR already has progress. Ask the CTO, a VP or an administrator to return it.',
  '团队负责人已停用，请先交接':'The team lead’s account is disabled. Hand the team over first.',
  '请从主责团队选择负责人':'Choose an owner from the responsible team.',
  '请选择在职的月报协作人':'Choose contributors with an active account.',
@@ -97,7 +97,8 @@ const patterns=[
  [/^(.*)：(.*) 不是在职人员，新增人员请先在管理后台建档$/s,'$1: $2 has no active account. Add the person in the admin console first.'],
  [/^(.*)：请指定团队负责人$/s,'$1: choose a team lead.'],
  [/^(.*) 有目标（含已终止的）或后续组织变更，请先处理，或改用「合并团队」$/s,'$1 has goals, stopped ones included, or later team changes. Settle them first, or merge the team instead.'],
- [/^调整后出现无效引用或循环，请检查 (\d+) 月的关系$/s,'This would create a broken or circular alignment. Check the links in month $1.'],
+ [/^调整后出现无效引用，请检查 (\d+) 月的关系$/s,'This would create a broken alignment. Check the links in month $1.'],
+ [/^「(.*)」会形成互相对齐的循环，请换一个对齐项$/s,'“$1” would end up supporting itself through other KRs. Choose another alignment.'],
  [/^请先在组织与权限中为 (.*) 核对唯一的团队负责人$/s,'Set one team lead for $1 in the admin console first.']
 ]
 export function englishMessage(text){

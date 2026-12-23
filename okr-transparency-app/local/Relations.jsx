@@ -56,7 +56,7 @@ function Pick({ctx}){
   const unit=modal.unit||ctx.team?.id
   const [q,setQ]=useState('')
   if(!unit||unit==='eng'||!leads(ctx,unit))return <p>{t('请先选择负责承接的团队。','Choose the team that will claim the KR first.')}</p>
-  const list=rows.filter(g=>g.master&&matches(ctx,g,q)).sort((a,b)=>Number(b.suggest===unit&&needsTeam(b))-Number(a.suggest===unit&&needsTeam(a)))
+  const list=rows.filter(g=>g.master&&!g.terminated&&matches(ctx,g,q)).sort((a,b)=>Number(b.suggest===unit&&needsTeam(b))-Number(a.suggest===unit&&needsTeam(a)))
   return <div className="stack"><p>{ctx.english?<>Choose a master KR for <b>{teamName(ctx,unit)}</b>. {modal.stage?'It goes into your draft and applies when you publish the plan.':'The master updates as soon as you claim it.'} If another team already leads a KR, you can link a KR of your own that supports it.</>:
     <>为 <b>{name(ctx,unit)}</b> 选择总表 KR。{modal.stage?'加入草稿后，发布计划时统一生效。':'确认承接后立即更新总表。'}已有其他团队主责时，可关联独立支持项。</>}</p>
     <SearchBox ctx={ctx} q={q} setQ={setQ}/>
@@ -230,7 +230,7 @@ function Write({ctx,g}){
 
   function option(x){
     const canLink=support&&!x.master&&x.team===unit&&owns(ctx,x)&&x.id!==support.id&&!x.supports.includes(support.id)&&!duplicate(x,support)
-    const claim=!personal&&!master&&x.master&&needsTeam(x)&&!g
+    const claim=!personal&&!master&&x.master&&needsTeam(x)&&!x.terminated&&!g
     const label=personal?t('查看已有结果','View existing KR'):!canAlign?t('查看已有项','View existing KR'):x.candidate?t('核对草案','Review draft'):claim?t('承接','Claim'):canLink?t('确认关联','Link'):t('查看已有项','View existing KR')
     function reuse(){
       if(personal||!canAlign)return open('detail',x.id)

@@ -23,24 +23,37 @@ export function clashes(row,group,before,now){
     !equal(now,before,f)&&!equal(now,row,f))
 }
 const untouched=(before,now)=>before.group===now.group&&sameTarget(before.objectiveTarget,now.objectiveTarget)&&fields.every(f=>equal(before,now,f))
-const place=(groups,row,title,newKey)=>{
-  const dest=groups.find(o=>o.title.trim()===title)
-  if(dest)dest.rows.push(row)
-  else groups.push({key:newKey(),title,rows:[row]})
-}
-
 /** Brings a draft up to date with the published plan. `named` turns the title of a group into the objective it is saved under. */
 export function mergePlan(groups,base,published,newKey,named=title=>title.trim()){
   const known=new Map(base.map(b=>[b.id,b])), latest=new Map(published.map(g=>[g.id,g]))
+  const tracked=o=>o.rows.filter(r=>r.id&&!r.stage&&known.has(r.id)&&latest.has(r.id))
+  // The group that holds this published objective. One that only has the same title is a different objective.
+  const holding=(list,title)=>list.find(o=>{
+    if(named(o.title)!==title)return false
+    const live=o.rows.filter(r=>r.id&&!r.stage&&latest.has(r.id))
+    return !live.length||live.some(r=>latest.get(r.id).group===title)
+  })
+  const place=(list,row,g)=>{
+    const dest=holding(list,g.group)
+    if(dest)dest.rows.push(row)
+    else list.push({key:newKey(),title:g.group,...(g.objectiveTarget?{target:g.objectiveTarget}:{}),rows:[row]})
+  }
   let changed=false
   const next=[]
   for(const o of groups){
     const rows=[], moving=new Map()
-    let target=o.target
+    const siblings=tracked(o).filter(r=>!latest.get(r.id).terminated)
+    // One KR went to another objective while the rest stayed. That is no new name for the whole objective.
+    const alone=new Set(siblings.filter(r=>latest.get(r.id).group!==known.get(r.id).group&&
+      siblings.some(x=>x!==r&&known.get(x.id).group===known.get(r.id).group&&latest.get(x.id).group!==latest.get(r.id).group)))
+    let target=o.target, follow=o.target
     for(const r of o.rows){
       const before=r.id&&!r.stage&&known.get(r.id), now=before&&latest.get(r.id)
       if(!before||now&&untouched(before,now)){rows.push(r);continue}
-      const group=named(o.title), mine=ownEdits(r,group,before)
+      const group=named(o.title)
+      // Without a team nobody can be chosen as owner, and an objective somebody else moved this KR to is not up for a choice.
+      const given=f=>f==='owner'&&!!before.team&&!!now&&!now.team||f==='group'&&alone.has(r)
+      const mine=ownEdits(r,group,before).filter(f=>!given(f))
       // It left this plan. Without own edits there is nothing to keep here.
       if(!now){
         if(mine.length)rows.push(r)
@@ -48,35 +61,39 @@ export function mergePlan(groups,base,published,newKey,named=title=>title.trim()
         continue
       }
       changed=true
-      const clash=clashes(r,group,before,now), row={...r}, seen={...before,objectiveTarget:now.objectiveTarget}
+      const clash=clashes(r,group,before,now).filter(f=>!given(f)), row={...r}, seen={...before,objectiveTarget:now.objectiveTarget}
       for(const f of fields)if(!clash.includes(f)){
         seen[f]=now[f]
         if(!mine.includes(f))row[f]=now[f]
       }
       if(!clash.includes('group')){
         seen.group=now.group
-        if(!mine.includes('group')&&now.group!==before.group)moving.set(row,now.group)
+        if(!mine.includes('group')&&now.group!==before.group)moving.set(row,now)
       }
-      if(sameTarget(o.target,before.objectiveTarget))target=now.objectiveTarget??null
+      if(sameTarget(o.target,before.objectiveTarget)){
+        if(moving.has(row))follow=now.objectiveTarget??null
+        else target=now.objectiveTarget??null
+      }
       known.set(r.id,seen)
       rows.push(row)
     }
     if(!rows.length&&o.rows.length)continue
-    // A renamed objective keeps its place, together with rows that are not published yet.
-    const titles=new Set(rows.filter(r=>r.id&&!r.stage).map(r=>moving.get(r)))
+    // A renamed objective keeps its place, together with rows that are not published yet. A stopped KR keeps the old name and does not count.
+    const titles=new Set(rows.filter(r=>r.id&&!r.stage&&!latest.get(r.id)?.terminated).map(r=>moving.get(r)?.group))
     const renamed=titles.size===1&&[...titles][0]
-    const stays=renamed&&!groups.some(x=>x!==o&&x.title.trim()===renamed)
-    next.push({...o,...(target===o.target?{}:{target}),title:stays?renamed:o.title,rows:stays?rows:rows.filter(r=>!moving.has(r)),
+    const stays=!!renamed&&!holding(groups.filter(x=>x!==o),renamed)&&!holding(next,renamed)
+    const chosen=stays?follow:target
+    next.push({...o,...(chosen===o.target?{}:{target:chosen}),title:stays?renamed:o.title,rows:stays?rows:rows.filter(r=>!moving.has(r)),
       moving:stays?[]:[...moving]})
   }
   const result=next.map(({moving,...o})=>o)
-  for(const {moving} of next)for(const [row,title] of moving)place(result,row,title,newKey)
+  for(const {moving} of next)for(const [row,g] of moving)place(result,row,g)
   // KRs that joined this plan elsewhere.
   let added=false
   for(const g of published){
     if(known.has(g.id)||groups.some(o=>o.rows.some(r=>r.id===g.id)))continue
     known.set(g.id,g)
-    place(result,g,g.group,newKey)
+    place(result,g,g)
     added=changed=true
   }
   if(!changed)return {groups,base,changed,added}

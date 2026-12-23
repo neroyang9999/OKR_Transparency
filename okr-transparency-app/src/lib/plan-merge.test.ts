@@ -61,6 +61,55 @@ describe("editing a plan while others publish",()=>{
     expect(edited.base.map(b=>b.id)).toEqual(["a","b","c"])
     expect(titles(mergePlan(plan(row("a"),row("b",{group:"Growth"})),[row("a"),row("b",{group:"Growth"})],[row("b",{group:"Growth"})],key).groups)).toEqual([["Growth","Deliver b"]])
   })
+  it("keeps what an objective is aligned with when its KRs join, move or are renamed",()=>{
+    const t={kind:"kr",id:"t"}, u={kind:"kr",id:"u"}
+    const goal=(id:string,group:string,objectiveTarget:object|undefined,more:object={})=>({...row(id,{group,...more}),objectiveTarget})
+    const open=(...rows:ReturnType<typeof goal>[])=>plan(...rows).map(o=>({...o,target:(o.rows[0] as ReturnType<typeof goal>).objectiveTarget??null}))
+    const targets=(groups:object[])=>(groups as {title:string;target?:{id:string}|null}[]).map(o=>[o.title,o.target?.id??null])
+    // Handed over by an administrator while the new owner has the plan open.
+    expect(targets(mergePlan(open(goal("a","Mine",undefined)),[goal("a","Mine",undefined)],[goal("a","Mine",undefined),goal("p","Handed",t)],key).groups)).toEqual([["Mine",null],["Handed","t"]])
+    // Renamed around a stopped KR, with a row that is not published yet.
+    const before=[goal("a","Goal",t),goal("s","Goal",t)], renamed=[goal("a","New name",t),goal("s","Goal",t,{terminated:true})]
+    const edited=open(...before);edited[0].rows.push(goal("","Goal",undefined,{key:"draft",title:"Unpublished"}))
+    const merged=mergePlan(edited,before,renamed,key)
+    expect(targets(merged.groups)).toEqual([["New name","t"]])
+    expect(merged.groups[0].rows).toHaveLength(3)
+    // One KR moves to an objective with another alignment. The rows it leaves behind keep theirs.
+    const both=[goal("a","Goal",t),goal("b","Goal",t),goal("z","Other",u)]
+    const moved=mergePlan(open(...both),both,[goal("a","Other",u),goal("b","Goal",t),goal("z","Other",u)],key)
+    expect([targets(moved.groups),titles(moved.groups)]).toEqual([[["Goal","t"],["Other","u"]],[["Goal","Deliver b"],["Other","Deliver z","Deliver a"]]])
+  })
+  it("never puts two objectives into one group because their names match",()=>{
+    const old=[row("a"),row("c",{group:"Speed"})]
+    const mine=plan(...old).map(o=>o.title==="Quality"?{...o,title:"Reliability"}:o)
+    expect(titles(mergePlan(mine,old,[row("a"),row("c",{group:"Reliability"})],key).groups)).toEqual([["Reliability","Deliver a"],["Reliability","Deliver c"]])
+    // A colleague who joined them has one objective, so the draft has one as well.
+    const three=[row("a"),row("b"),row("c",{group:"Speed"})]
+    for(const start of [plan(...three),plan(...three).reverse()]){
+      const joined=mergePlan(start,three,["a","b","c"].map(id=>row(id,{group:"Reliability"})),key).groups
+      expect(joined.map(o=>[o.title,o.rows.length])).toEqual([["Reliability",3]])
+    }
+  })
+  it("moves one KR out of an objective that the author renamed, without asking",()=>{
+    const old=[row("a"),row("b"),row("g",{group:"Growth"})]
+    const mine=plan(...old).map(o=>o.title==="Quality"?{...o,title:"Quality 2027"}:o)
+    for(const group of ["Growth","Brand new"]){
+      const now=[row("a",{group}),row("b"),row("g",{group:"Growth"})]
+      const merged=mergePlan(mine,old,now,key)
+      const at=merged.groups.map(o=>[o.title,o.rows.map(r=>r.id).sort().join()])
+      expect(at).toContainEqual(["Quality 2027","b"])
+      expect(at).toContainEqual([group,group==="Growth"?"a,g":"a"])
+      expect(merged.groups.flatMap(o=>o.rows.flatMap(r=>clashes(r,o.title,merged.base.find(x=>x.id===r.id),now.find(x=>x.id===r.id))))).toEqual([])
+    }
+  })
+  it("gives up an owner chosen for a KR that lost its team",()=>{
+    const old=[row("a",{team:"t1",owner:"Ann"})]
+    for(const was of [old,[row("a",{team:"t1"})]]){
+      const merged=mergePlan(plan(row("a",{team:"t1",owner:"Bob"})),was,[row("a")],key)
+      expect(merged.groups[0].rows[0]).toMatchObject({team:"",owner:""})
+      expect(ownEdits(merged.groups[0].rows[0],"Quality",merged.base[0])).toEqual([])
+    }
+  })
   it("leaves claims waiting in the draft alone",()=>{
     const staged={...row("m",{team:"t1"}),stage:{id:"m"}}
     const edited=[...plan(row("a"),row("b")),{key:"s",title:"Shared",rows:[staged]}]

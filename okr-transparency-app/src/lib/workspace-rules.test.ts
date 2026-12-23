@@ -12,13 +12,14 @@ const person=(name:string,teams:string[]=[],role="user",leaderTeams:string[]=[])
   ({email:name.toLowerCase()+"@example.org",displayName:name,enabled:true,role,teams,ownerAliases:[name],leaderTeams})
 const mock=vi.hoisted(()=>({
   user:"",docs:new Map<string,{value:Record<string,unknown>,updateTime:string}>(),clock:0,reads:0,conflicts:0,
+  events:[] as {actor:string;message:string}[],
   cfg:{} as {revision:number;periods:{id:string;status:string;shortLabel:string}[];teams:object[];users:User[]}
 }))
 vi.mock("./admin/config",()=>({
   readAdminConfig:async()=>mock.cfg,
   prepareAdminConfigWrite:async(update:(c:typeof mock.cfg)=>typeof mock.cfg)=>({path:"okrAdmin/config",value:update(mock.cfg),currentDocument:{}}),
   writeAdminConfig:async(value:typeof mock.cfg)=>{mock.cfg=value},
-  appendAdminEvent:async()=>{},
+  appendAdminEvent:async(event:{actor:string;message:string})=>{mock.events.push(event)},
   AdminConfigConflictError:class extends Error{}
 }))
 vi.mock("./admin/permissions",()=>{
@@ -82,7 +83,7 @@ let a="",b=""
 beforeEach(async()=>{
   for(const [key,value] of Object.entries({OKR_INTEGRATION:"",K_SERVICE:"service",IAP_EXPECTED_AUDIENCE:"audience",OKR_STORAGE:"firestore",NODE_ENV:"production"}))vi.stubEnv(key,value)
   vi.useFakeTimers({toFake:["Date"],now:new Date("2027-04-20T04:00:00Z")})
-  mock.docs.clear();mock.conflicts=0
+  mock.docs.clear();mock.conflicts=0;mock.events=[]
   mock.cfg={revision:1,periods:[{id:"2026-q3",shortLabel:"2026 Q3",status:"active"}],
     teams:["A","B"].map(name=>({id:"team-"+name.toLowerCase(),name,enabled:true,owner:"Lead"+name,ownerEmail:"lead"+name.toLowerCase()+"@example.org",parentTeam:"",color:"blue"})),
     users:[person("Admin",[],"super_admin"),person("Chief"),person("LeadA",["A"],"team_leader",["A"]),person("LeadB",["B"],"team_leader",["B"]),
@@ -183,6 +184,32 @@ describe("CTO and VPs",()=>{
     await finish()
     for(const to of ["active","locked"])expect(await phase("Chief",to)).toBe(409)
   })
+  it("apply a list from the month it is entered for, with the same rights for drafts and publishing",async()=>{
+    mock.cfg.users.push(person("Vice"))
+    await chiefs("Chief");await withMaster()
+    expect((await reorganize(list=>list.map(t=>t.id==="eng"?{...t,lead:"Vice"}:t),{month:2})).status).toBe(200)
+    const can=async(name:string,id:string)=>[(await publish(name,kr(id,a,{home:"eng",master:true}))).status,
+      (await call(name,{type:"draft",scope:"team",unit:"eng",rev:(await load("Admin")).drafts["team:eng"]?.rev??0,body:{groups:[]}})).status]
+    expect([await can("Chief","c1"),await can("Vice","v1")]).toEqual([[200,200],[409,409]])
+    await start();vi.setSystemTime(new Date("2027-05-20T04:00:00Z"))
+    expect([await can("Chief","c2"),await can("Vice","v2")]).toEqual([[409,409],[200,200]])
+  })
+  it("decide about a new quarter by the latest list, and leave a trace of starting one",async()=>{
+    mock.cfg.users.push(person("Vice"))
+    await chiefs("Chief","Vice");await withMaster()
+    expect((await call("Vice",{type:"phase",to:"active",rev:(await live()).rev})).status).toBe(200)
+    expect(mock.events.map(e=>[e.actor,e.message])).toEqual([["Vice","2027 Q2 → 进行中"]])
+    expect((await call("Chief",{type:"create",id:"2027-q3"})).status).toBe(200)
+    const next=async()=>(await load()).catalog["2027-q3"]
+    const edit=async(lead:string,members:string[])=>{const db=await next();return (await call("Admin",{type:"change",period:"2027-q3",rev:db.rev,action:"org",label:"org",changes:[],
+      teams:project(db,1).teams.map((t:{id:string})=>t.id==="eng"?{...t,lead,members}:t)})).status}
+    expect(await edit("Chief",[])).toBe(200)
+    expect((await call("Vice",{type:"create",id:"2027-q4"})).status).toBe(409)
+    // A later quarter with its own list keeps everybody on it when the lead changes in an earlier one.
+    expect(await edit("Chief",["Admin"])).toBe(200)
+    expect((await reorganize(list=>list.map(t=>t.id==="eng"?{...t,lead:"Vice",members:["Chief"]}:t))).status).toBe(200)
+    expect(project(await next(),1).teams.find((t:{id:string})=>t.id==="eng")).toMatchObject({lead:"Chief",members:["Admin"]})
+  })
   it("maintain the master plan without administrator rights",async()=>{
     await withMaster()
     expect((await publish("Chief",kr("x",a,{home:"eng",master:true}))).status).toBe(409)
@@ -225,6 +252,10 @@ describe("aligning a personal OKR",()=>{
     expect((await save("A1",a,goal("mine","A1",a,{overrideTarget:colleague("theirs")}))).status).toBe(200)
     expect((await save("B1",b,goal("theirs","B1",b,{overrideTarget:colleague("mine")}))).status).toBe(409)
     expect((await save("B1",b,goal("second","B1",b,{overrideTarget:colleague("mine")}))).status).toBe(409)
+    // The same circle through an objective is refused with the name of the KR.
+    expect((await save("A1",a,goal("loose","A1",a,{group:"Goal mine",objectiveTarget:colleague("theirs"),overrideTarget:{kind:"none"}}))).status).toBe(200)
+    expect((await save("B1",b,{id:"theirs",overrideTarget:colleague("loose")})).status).toBe(200)
+    expect((await save("A1",a,{id:"loose",overrideTarget:null})).error).toMatch(/^「Deliver \w+」会形成互相对齐的循环/)
   })
   it("keeps a plan editable after the item it supports was stopped",async()=>{
     expect((await publish("LeadA",kr("t",a))).status).toBe(200)
@@ -233,6 +264,7 @@ describe("aligning a personal OKR",()=>{
     const same={home:a,team:a,personal:true,master:false,mode:"person",owner:"A1",supports:[]}
     expect((await save("A1",a,{...same,id:"p",title:"Still going",overrideTarget:null},{...same,id:"q",title:"This too",overrideTarget:link("t")})).status).toBe(200)
     expect((await save("A1",a,goal("more","A1",a,{group:"Goal p",objectiveTarget:link("t")}))).status).toBe(200)
+    expect((await save("A1",a,{id:"p",group:"Reworded goal"},{id:"more",group:"Reworded goal"},goal("third","A1",a,{group:"Reworded goal",objectiveTarget:link("t")}))).status).toBe(200)
     expect((await save("A1",a,{...same,id:"p",title:"Picks it again",overrideTarget:link("t")})).status).toBe(409)
   })
 })
@@ -260,6 +292,65 @@ describe("every step has a way back",()=>{
       }
     }
   })
+  it("leaves a KR to whoever has it now",async()=>{
+    const personal=(name:string,unit:string,...changes:object[])=>change(name,{action:"personal",unit,changes})
+    await withMaster()
+    expect((await publish("LeadA",kr("t",a))).status).toBe(200)
+    expect((await personal("A1",a,mine())).status).toBe(200)
+    await start()
+    expect((await call("A1",{type:"report",items:[report("p",await live(),{risk:"Late parts"})]})).result.ok).toEqual(["p"])
+    expect((await change("Admin",{month:2,changes:[{id:"t",team:b,mode:"lead",owner:"LeadB",editors:[]}]})).status).toBe(200)
+    expect((await change("Admin",{month:2,changes:[{id:"p",mode:"person",owner:"A2"}]})).status).toBe(200)
+    // Read as of April, both still belong to the people before.
+    expect((await stop("LeadA","t")).status).toBe(409)
+    expect((await stop("A1","p")).status).toBe(409)
+    expect((await personal("A1",a,{id:"p",title:"Taken back"})).status).toBe(409)
+    const issue=(await row("p")).issues[0].id
+    expect((await call("A1",{type:"follow",action:"resolve",id:"p",issueId:issue,rev:(await live()).rev})).status).toBe(409)
+    expect((await call("A1",{type:"follow",action:"accept",id:"p",acceptNote:"Fine",rev:(await live()).rev})).status).toBe(409)
+    vi.setSystemTime(new Date("2027-05-20T04:00:00Z"))
+    expect((await call("A2",{type:"report",month:2,items:[report("p",await live(),{},2)]})).result.ok).toEqual(["p"])
+  })
+  it("keeps an objective whole around stopped KRs",async()=>{
+    const personal=(...changes:object[])=>change("A1",{action:"personal",unit:a,changes})
+    expect((await publish("LeadA",kr("t",a),kr("u",a))).status).toBe(200)
+    expect((await personal(mine(),{...mine(),id:"q",title:"Second"})).status).toBe(200)
+    expect((await stop("A1","q")).status).toBe(200)
+    // The stopped KR follows a new name, so nothing is left under the old one and it returns to the right place.
+    expect((await personal({id:"p",group:"New name"})).status).toBe(200)
+    expect((await row("q")).group).toBe("New name")
+    expect((await restore("A1","q")).status).toBe(200)
+    expect((await personal({id:"p",objectiveTarget:{kind:"kr",id:"t"}})).status).toBe(200)
+    expect([(await row("p")).supports,(await row("q")).supports]).toEqual([["t"],["t"]])
+    // Handing a KR over and back next to a stopped one leaves the objective usable.
+    expect((await stop("A1","q")).status).toBe(200)
+    for(const owner of ["A2","A1"])expect((await change("Admin",{changes:[{id:"p",mode:"person",owner}]})).status).toBe(200)
+    expect((await personal({...mine(),id:"r",title:"Third",group:"New name"})).status).toBe(200)
+  })
+  it("keeps a handed over KR apart from the former objective in every month",async()=>{
+    expect((await publish("LeadA",kr("t",a),kr("u",a))).status).toBe(200)
+    expect((await change("A1",{action:"personal",unit:a,changes:[{...mine(),objectiveTarget:{kind:"kr",id:"t"}},{...mine(),id:"q",title:"Second",objectiveTarget:{kind:"kr",id:"t"}}]})).status).toBe(200)
+    expect((await change("Admin",{action:"edit",unit:a,month:3,changes:[{id:"p",title:"Corrected from June"}]})).status).toBe(200)
+    expect((await change("Admin",{changes:[{id:"p",mode:"person",owner:"A2"}]})).status).toBe(200)
+    expect((await change("A1",{action:"personal",unit:a,changes:[{id:"q",objectiveTarget:{kind:"kr",id:"u"}}]})).status).toBe(200)
+    for(const month of [1,2,3])expect([(await row("p",month)).supports,(await row("q",month)).supports]).toEqual([["t"],["u"]])
+  })
+  it("restores in an earlier month what a later one already restored, and keeps an owner when only contributors change",async()=>{
+    expect((await publish("LeadA",kr("t",a,{mode:"person",owner:"A1"}))).status).toBe(200)
+    expect((await stop("LeadA","t")).status).toBe(200)
+    expect((await change("LeadA",{action:"restore",month:2,changes:[{id:"t",terminated:false}]})).status).toBe(200)
+    expect((await restore("LeadA","t")).status).toBe(200)
+    expect((await reorganize(list=>list.map(t=>t.id===a?{...t,members:["A2"]}:t))).status).toBe(200)
+    expect((await change("LeadA",{changes:[{id:"t",team:a,editors:["A2"]}]})).status).toBe(200)
+    expect(await row("t")).toMatchObject({owner:"A1",editors:["A2"]})
+  })
+  it("refuses changes without content and fields that are worked out",async()=>{
+    for(const data of [{action:"note",changes:[]},{action:"note",changes:[],label:{x:1}},{changes:[{id:"x"}],people:{x:1}},{changes:{}}])expect((await change("A1",data)).status).toBe(409)
+    expect((await change("B1",{action:"personal",unit:b,changes:[kr("theirs",b,{personal:true,mode:"person",owner:"B1"})]})).status).toBe(200)
+    expect((await change("A1",{action:"personal",unit:a,changes:[{...mine(),directSupports:["theirs"]}]})).status).toBe(409)
+    as("Admin")
+    expect((await roster(new NextRequest("https://review.example.org/api/admin/organization?period="+period))).status).toBe(200)
+  })
   it("brings a KR back under an objective that was written again meanwhile",async()=>{
     expect((await publish("LeadA",kr("t",a,{group:"Shared goal"}))).status).toBe(200)
     expect((await stop("LeadA","t")).status).toBe(200)
@@ -276,7 +367,7 @@ describe("every step has a way back",()=>{
     expect((await change("LeadA",{action:"claim",unit:a,changes:[{id:"m",team:a,owner:"A1",mode:"person",suggest:a,awaiting:false}]})).status).toBe(200)
     await start()
     expect((await call("A1",{type:"report",items:[report("m",await live())]})).result.ok).toEqual(["m"])
-    expect((await back("LeadA","m")).error).toBe("这条 KR 已有进展，请由工程负责人或管理员退回")
+    expect((await back("LeadA","m")).error).toBe("这条 KR 已有进展，请由 CTO/VP 或管理员退回")
     expect((await back("Admin","m")).status).toBe(200)
     expect((await publish("LeadA",kr("t",a))).status).toBe(200)
     expect((await back("LeadA","t")).status).toBe(409)
@@ -293,6 +384,10 @@ describe("every step has a way back",()=>{
     // Only its own team can take it, and the rest of the objective stays with its author.
     const hand=(owner:string,unit=a)=>change("Admin",{changes:[{id:"p",team:unit,home:unit,mode:"person",owner,editors:[]}]})
     expect((await hand("B1")).status).toBe(409)
+    // A direct alignment that means nothing to the new owner is dropped, not left broken.
+    expect((await change("A1",{action:"personal",unit:a,changes:[{...mine(),id:"d",title:"Direct",group:"Direct goal",overrideTarget:{kind:"o",id:objective}}]})).status).toBe(200)
+    expect((await change("Admin",{changes:[{id:"d",team:b,home:b,mode:"person",owner:"B1"}]})).status).toBe(200)
+    expect(await row("d")).toMatchObject({alignedObjectiveId:null,supports:[],overrideTarget:{kind:"none"}})
     expect((await hand("A2")).status).toBe(200)
     const [moved,stayed]=[await row("p"),await row("q")]
     expect([moved.owner,stayed.owner,moved.objectiveId===stayed.objectiveId]).toEqual(["A2","A1",false])

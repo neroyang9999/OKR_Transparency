@@ -1,8 +1,8 @@
 import {localRuntime} from "@/lib/local-runtime"
 import {workspaceEnabled,isSameSitePost,registeredAccount,workspaceReader} from "@/lib/quarter-access"
-import {appendAdminEvent,readAdminConfig,writeAdminConfig} from "@/lib/admin/config"
+import {readAdminConfig,writeAdminConfig} from "@/lib/admin/config"
 import {canManageAdmin,resolveRequestAccess} from "@/lib/admin/permissions"
-import {allowedPeriodMoves,periodStageLabel} from "@/lib/period-stages"
+import {allowedPeriodMoves} from "@/lib/period-stages"
 export const runtime="nodejs"
 const refuse=(error,status)=>Response.json({error},{status})
 export async function GET(req){
@@ -34,7 +34,6 @@ export async function POST(req){
    const {execute}=await import("@lab/store.mjs")
    const action=importQ1===true?{type:"importQ1"}:to?{type:"phase",to,rev}:{type:"create",id}
    const result=await execute(local?req.cookies.get("okr-local")?.value||"":"",{period,month:1,adminCommand:true,actor:"管理视角",...action},account?.email)
-   if(!local&&to)await appendAdminEvent({type:"config.update",actor:account.displayName,status:"ok",message:period.toUpperCase().replace("-"," ")+" → "+periodStageLabel(to,"zh"),details:["periods"]}).catch(()=>{})
    return Response.json(result.state.calendar)
  }catch(e){return refuse(local||["WorkflowError","AdminConfigConflictError"].includes(e.name)?e.message:"保存失败，请重试",409)}
 }

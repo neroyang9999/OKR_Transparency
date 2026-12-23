@@ -45,7 +45,7 @@ function SearchBox({q,setQ,label:given}){
 }
 const labels={all:'全部',done:'已更新',due:'待更新',risk:'需关注',waiting:'待确认团队',shared:'总表共用',mine:'待我更新',claim:'待我确认',accepted:'已验收',exempt:'本月免更新',stopped:'已终止'}
 const labelsEn={all:'All',done:'Updated',due:'Pending',risk:'Needs attention',waiting:'Unassigned',shared:'Shared with master',mine:'My pending updates',claim:'To review',accepted:'Accepted',exempt:'No update due',stopped:'Stopped'}
-const tests={stopped:g=>g.terminated,all:()=>true,done:filed,due,risk:watch,waiting:needsTeam,shared:g=>g.master,accepted:g=>!!g.accepted,exempt:g=>g.exempt}
+const tests={stopped:g=>g.terminated,all:()=>true,done:filed,due,risk:watch,waiting:g=>needsTeam(g)&&!g.terminated,shared:g=>g.master,accepted:g=>!!g.accepted,exempt:g=>g.exempt}
 const total=(list,test=filed)=>list.filter(test).length
 const count=(list,english)=>total(list,required)?total(list)+' / '+total(list,required):english?'No updates due':'本月无更新任务'
 const unitLabel=(teams,id,english)=>id==='waiting'?(english?'Unassigned':'待确认团队'):id==='eng'?(english?'Engineering (direct)':'Engineering 直属'):tname(teams,id,english)
@@ -57,7 +57,7 @@ export function useScope(ctx){
   const allRows=rows.filter(g=>master?g.master:scopeTeam(g)===unit)
   const scoped=allRows.filter(g=>(!master||((!filter.org||scopeTeam(g)===filter.org)&&(!filter.owner||filter.owner===planOwner(g))&&(!filter.group||filter.group===(g.boardGroup||g.group))))&&matching(g,filter.q||'',tr))
   const assigned=allRows.filter(g=>canWrite(g,actor)&&due(g))
-  const backlog=clean([...rows.filter(g=>needsTeam(g)&&g.suggest===unit).map(g=>g.id),
+  const backlog=clean([...rows.filter(g=>needsTeam(g)&&!g.terminated&&g.suggest===unit).map(g=>g.id),
     ...candidates.filter(c=>c.home===unit).map(c=>c.match)])
     .map(id=>byId(rows,id)).filter(Boolean)
   const personal=!master&&filter.status==='mine', queue=!master&&filter.status==='claim'
@@ -100,7 +100,7 @@ function Overview(){
   </section>
 }
 function Detail({g}){
-  const {change,editable,reassignable,db,teams,rows,all,open,go,month,manager,actor,transfer,modal,home,meeting:ctxMeeting,monthLabel,canPlan,follow,power,mayFill}=useApp()
+  const {change,editable,reassignable,db,teams,rows,all,open,go,month,manager,actor,memberUnits,transfer,modal,home,meeting:ctxMeeting,monthLabel,canPlan,follow,power,mayFill}=useApp()
   const {english,text,say,original}=useWords()
   const history=db.reports.filter(r=>r.id===g.id).reverse().sort((a,b)=>b.month-a.month)
   const related=(g.personal?all.filter(r=>r.personal):rows).filter(r=>r.supports.includes(g.id))
@@ -109,9 +109,12 @@ function Detail({g}){
   const leading=leads(teams,actor,g.team)&&g.latestTeam===g.team&&g.latestLead===actor
   const canManage=manager||!g.personal&&(canPlan&&g.master||leading)
   // Whoever may change a KR may stop it and bring it back.
-  const canStop=g.personal?g.owner===actor||manager:g.master?canPlan:canManage
+  const own=g.personal&&g.owner===actor
+  const canStop=g.personal?manager||own&&g.latestOwner===actor:g.master?canPlan:canManage
   const canReturn=g.master&&g.home==='eng'&&!needsTeam(g)&&!g.terminated&&(canPlan||leading&&!history.length)
-  const canEdit=g.personal?g.owner===actor||manager:manager||canPlan&&g.home==='eng'||g.home===g.team&&leads(teams,actor,g.home)
+  // A person who changed teams cannot plan under the former one. An administrator hands the KR over to the new team.
+  const former=own&&!memberUnits.some(t=>t.id===g.team)
+  const canEdit=g.personal?own?!former&&g.latestOwner===actor:manager:manager||canPlan&&g.home==='eng'||g.home===g.team&&leads(teams,actor,g.home)
   const claimTeam=canPlan?g.suggest:home?.id
   const readonly=db.stage==='locked'||modal.back?.kind==='meeting'||ctxMeeting
   return <div className="stack">
@@ -156,10 +159,11 @@ function Detail({g}){
       </div>)}
     </section>}
     {!readonly&&<div className="row">
-      {editable&&needsTeam(g)&&(canPlan||home&&(!g.suggest||home.id===g.suggest))&&<button className="btn primary" onClick={()=>open('claim',g.id,{unit:claimTeam})}><Layers3/>{canPlan?text('分配团队','Assign team'):text('团队承接','Claim')}</button>}
+      {editable&&needsTeam(g)&&!g.terminated&&(canPlan||home&&(!g.suggest||home.id===g.suggest))&&<button className="btn primary" onClick={()=>open('claim',g.id,{unit:claimTeam})}><Layers3/>{canPlan?text('分配团队','Assign team'):text('团队承接','Claim')}</button>}
       {canUpdate&&<button className={'btn '+(needsTeam(g)?'':'primary')} onClick={()=>open('quick',g.id)}><PenLine/>{g.review?(english?'Review':'复核'):g.report?(english?'Edit':'修正'):canWrite(g,actor)?(english?'Update':'填写'):(english?'File':'代填')} {monthLabel(month)}<Copy en=" progress">进展</Copy></button>}
       {editable&&canPlan&&g.master&&!needsTeam(g)&&!g.terminated&&<button className="btn" onClick={()=>open('place',g.id)}>{g.home==='eng'?text('下放至团队','Move to team'):text('移出总表','Remove from master')}</button>}
     </div>}
+    {former&&!readonly&&editable&&!g.terminated&&<p className="hint">{text('你已不在这个团队，不能修改这条 KR。请联系管理员把它转到你现在的团队。','You are no longer in this team, so you cannot edit this KR. Ask an administrator to hand it over to your current team.')}</p>}
     {g.terminated?<div className="row"><p className="hint">{text('已终止','Stopped')} · {say(g.reason)}</p>{!readonly&&editable&&canStop&&<button className="link" onClick={()=>{
       if(window.confirm(text('从 '+monthLabel(month)+'起恢复这条 KR？之前的进展和记录都保留。','Restore this KR from '+monthLabel(month)+'? Earlier progress and records are kept.')))
         change({action:'restore',unit:g.team,label:g.title+' · 恢复',changes:[{id:g.id,terminated:false}]})
@@ -225,7 +229,7 @@ function Info(){
     const drafts=currentWorkspace().drafts['team:'+t.id]
     // A reminder only. Nobody has to write personal OKRs.
     const members=teamMembers({teams},t.id).filter(n=>n!==t.lead)
-    const missing=members.filter(n=>!allPersonal.some(g=>g.owner===n&&g.team===t.id&&!g.terminated))
+    const missing=members.filter(n=>!allPersonal.some(g=>g.owner===n&&!g.terminated))
     return <div className="option" key={t.id}><div><b>{t.name}</b><p>{t.lead} · {text(assigned.length+' KR',plural(assigned.length,'KR'))} · {assigned.filter(r=>r.master).length} <Copy en="shared">条共用</Copy></p>
       {members.length>0&&<p>{text('个人 OKR ','Personal OKRs ')}{members.length-missing.length}/{members.length}{text(' 人','')}
         {missing.length>0&&<>　<button className="link" title={missing.join(text('、',', '))} onClick={async()=>{

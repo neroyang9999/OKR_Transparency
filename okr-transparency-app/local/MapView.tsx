@@ -117,7 +117,7 @@ export default function MapView({ ctx }) {
   const teamId=selected||mine||choices[0]?.id
   const personalScope=ctx.filter.personalScope??(!ctx.canPlan&&!!mine)
   const teamRows=ctx.rows.filter(g=>g.team===teamId)
-  const individual=ctx.all.filter(g=>g.personal&&g.team===teamId)
+  const individual=ctx.all.filter(g=>g.personal&&!g.terminated&&g.team===teamId)
   const rows=personalScope?[...teamRows,...individual.map(g=>({...g,alignedObjectiveId:teamRows.some(t=>t.objectiveId===g.alignedObjectiveId)?g.alignedObjectiveId:null,supports:g.supports.filter(id=>teamRows.some(t=>t.id===id))}))]:engineeringRows
   // The canvas shows one team. What members align with elsewhere is listed above it.
   const outside=individual.filter(g=>g.supports.length>0&&!g.supports.some(id=>teamRows.some(t=>t.id===id)))

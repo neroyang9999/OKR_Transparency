@@ -8,8 +8,8 @@ import {buildCalendar} from './calendar.mjs'
 import {importQ1Master,q1Period} from './q1-master.mjs'
 import {documentIdFromParts} from '@/lib/storage/document-ids'
 import {readFirestoreDocument,readFirestoreDocumentWithMetadata,commitFirestoreDocuments,FirestorePreconditionError,queryFirestoreCollection} from "@/lib/storage/firestore"
-import {readAdminConfig,prepareAdminConfigWrite} from "@/lib/admin/config"
-import {landingPeriodId,settleEarlierPeriods} from "@/lib/period-stages"
+import {appendAdminEvent,readAdminConfig,prepareAdminConfigWrite} from "@/lib/admin/config"
+import {landingPeriodId,periodStageLabel,settleEarlierPeriods} from "@/lib/period-stages"
 import {localRuntime} from "@/lib/local-runtime"
 import {DatabaseSync} from 'node:sqlite'
 import {randomUUID,createHash} from 'node:crypto'
@@ -68,10 +68,11 @@ const administrator=actor=>simulated?actor===admin:users.get(actor)?.enabled===t
 const direct=(d,actor,unit,month=3)=>unit==='eng'?teamMembers(project(d,month),unit).includes(actor):byId(project(d,month).teams,unit)?.lead===actor
 // They maintain the master plan, create quarters and start them. Accounts, organization, closing
 // and archiving stay with administrators, other teams' plans with their leads.
-const director=(actor,d)=>direct(d,actor,'eng')
+// A list entered for a later month applies from that month, for publishing, drafts and starting a quarter alike.
+const director=(actor,d)=>direct(d,actor,'eng',d.stage==='setting'?1:currentMonth(d.period))
 const steward=(actor,d)=>administrator(actor)||simulated&&director(actor,d)
 const powers=(actor,d)=>({admin:administrator(actor),director:director(actor,d)})
-const hasTeam=(d,actor,unit)=>steward(actor,d)||direct(d,actor,unit)
+const hasTeam=(d,actor,unit)=>steward(actor,d)||(unit==='eng'?director(actor,d):direct(d,actor,unit))
 const currentLead=(d,actor,unit,m)=>direct(d,actor,unit,m)&&direct(d,actor,unit)
 const revision=(d,n)=>check(n===d.rev,'其他人已修改计划或组织，请重新核对。草稿仍保留。','stale')
 const active=d=>['active','closing'].includes(d.stage)
@@ -151,7 +152,7 @@ function draft(d,a,actor){
  const team=a.scope==='team'
  const unit=draftUnit(d,a,actor)
  if(a.scope==='personal'&&a.body!==null)check(teamMembers(project(d,a.month),a.unit).includes(actor)&&teamMembers(project(d,3),a.unit).includes(actor),'所属团队已变化，请核对后再保存')
- if(team)check(steward(actor,d)||currentLead(d,actor,unit,a.month),'请由当前 TL 管理团队草稿')
+ if(team)check(steward(actor,d)||(unit==='eng'?director(actor,d):currentLead(d,actor,unit,a.month)),'请由当前 TL 管理团队草稿')
  check(d.stage!=='locked'&&(a.scope==='progress'||d.stage!=='closing'))
  check(['team','personal','progress'].includes(a.scope))
  const r=storedDraft(d,a,actor)
@@ -250,6 +251,8 @@ function change(d,actor,m,a){
  const {teams,all:rows}=project(d,m)
  const chief=steward(actor,d), planner=chief||director(actor,d)
  check(['active','setting'].includes(d.stage)||d.stage==='closing'&&reassignment(a,rows),'季度已收尾，仅可调整负责人和协作人')
+ // An empty or malformed change would stay in the history for good.
+ check([a.teams,a.people,a.changes].every(list=>list===undefined||list===null||Array.isArray(list))&&(a.label===undefined||typeof a.label==='string'&&a.label.length<=5000)&&!!(a.teams||a.changes?.length))
  check(!a.teams||administrator(actor))
  check(!a.people?.length||administrator(actor))
  if(a.teams){
@@ -276,6 +279,11 @@ function change(d,actor,m,a){
   }
  }
  const diffs=(a.teams||[]).map(t=>Object.fromEntries(Object.entries(t).filter(([k,v])=>k==='id'||byId(teams,t.id)?.[k]!==v&&JSON.stringify(byId(teams,t.id)?.[k])!==JSON.stringify(v)))).filter(t=>Object.keys(t).length>1)
+ // The CTO/VP list is stored whole. A later quarter with its own list would otherwise lose whoever stopped being its lead.
+ for(const t of diffs)if(t.id==='eng'&&(t.lead||t.members)){
+   const {lead,members}=byId(a.teams,'eng')
+   Object.assign(t,{lead,members:members||[]})
+ }
  for(const t of diffs)if(t.retired&&!a[handoff]){
    check(t.id!=='eng'&&byId(teams,t.id)&&teams.length>2&&!t.mergedInto,'不能撤销 Engineering 或最后一个团队')
    for(const q of Object.values(all()).filter(x=>x.period>=d.period)){
@@ -302,7 +310,7 @@ function change(d,actor,m,a){
      check(!future||q.stage!=='locked','已有后续归档季度，请核对组织版本')
      const later=q.events.filter(e=>future||e.month>m)
      check(!later.some(e=>e.teams?.some(t=>involved.has(t.id)||byId(diffs,t.id))||e.changes?.some(g=>
-       (future||diffs.length)&&[g.home,g.team,g.suggest].includes(source)||!future&&affected.has(g.id))),
+       (future||diffs.length)&&[g.home,g.team,g.suggest].includes(source)||!future&&(affected.has(g.id)||Object.hasOwn(g,'owner')&&byId(personal,g.id)))),
        q.period+' 存在后续组织或 KR 调整，请先核对')
      checkTeamDrafts(q,involved,'交接')
    }
@@ -322,20 +330,25 @@ function change(d,actor,m,a){
  // A later month already decides this field, so an earlier edit would look saved and change nothing.
  if(!a[handoff]){
    const fields=(item)=>Object.keys(item).filter(k=>!['id','ownerId','objectiveId','criteriaRevision','restated'].includes(k))
+   // Stopping or restoring is also possible when the later month already is in that state.
+   const settled=(month,item)=>!!byId(project(d,month).all,item.id)?.terminated===!!item.terminated
    for(const [kind,list] of [['teams',diffs],['changes',changes]])for(const item of list){
      const current=byId(kind==='teams'?teams:rows,item.id)
-     const later=d.events.find(e=>e.month>m&&e[kind]?.some(x=>x.id===item.id&&fields(item).some(k=>Object.hasOwn(x,k)&&!same(current?.[k],item[k]))))
+     const later=d.events.find(e=>e.month>m&&e[kind]?.some(x=>x.id===item.id&&fields(item).some(k=>Object.hasOwn(x,k)&&!same(current?.[k],item[k])&&!(k==='terminated'&&settled(e.month,item)))))
      check(!later,later&&(current?.name||current?.title||'该项')+'：'+(3*(Number(d.period.at(-1))-1)+later.month)+' 月起已有同一项调整，请切换到该月修改')
    }
  }
  if(a.action==='terminate')check(changes.every(x=>x.terminated&&x.reason?.trim()))
  if(a.action==='restore')check(changes.every(x=>x.terminated===false))
  check(changes.every(c=>!Object.hasOwn(c,'accepted')&&!Object.hasOwn(c,'exempt')&&!Object.hasOwn(c,'report')),'进展需通过月报提交')
- if(a.action==='personal')check(changes.every(c=>c.personal))
+ // Worked out from the fields that are sent, never sent themselves.
+ check(changes.every(c=>!['directSupports','inherited','alignedObjectiveId'].some(k=>Object.hasOwn(c,k))))
+ if(a.action==='personal')check(changes.every(c=>c.personal||byId(rows,c.id)?.personal))
  check(new Set(changes.map(c=>c.id)).size===changes.length,'一条 KR 只能变更一次')
  // Whoever maintains the master decides on its KRs, not on a team's own.
  const bossOf=(prev,g)=>chief||planner&&!g.personal&&!!(prev?prev.master:g.master)
- const keys=new Map(rows.map(g=>[objectiveKey({...g,...byId(changes,g.id)}),g.objectiveId]))
+ // Objectives under the names they have after this change. A running KR decides, a stopped one only fills in.
+ const keys=new Map([...rows].sort((x,y)=>!!y.terminated-!!x.terminated).map(g=>[objectiveKey({...g,...byId(changes,g.id)}),g.objectiveId]))
  const defaults=new Map()
  const handed=new Map()
  const personalRows=rows.filter(x=>x.personal)
@@ -343,12 +356,11 @@ function change(d,actor,m,a){
  function checkAlignment(prev,g,c){
    const targets=alignmentTargets(rows,personalRows,g.team,g.owner)
    const direct=c.supports??prev?.directSupports??[]
-   const stale='对齐项已失效，请重新选择'
-   const objective=prev??personalRows.find(x=>objectiveKey(x)===objectiveKey(g))
-   if(Object.hasOwn(c,'objectiveTarget')&&!sameTarget(c.objectiveTarget,objective?.objectiveTarget))check(validTarget(c.objectiveTarget,targets),stale)
-   if(!sameTarget(g.overrideTarget,prev?.overrideTarget))check(validTarget(g.overrideTarget,targets,true),stale)
+   const known=keys.get(objectiveKey(g)), objective=prev??(known&&personalRows.find(x=>x.objectiveId===known))
+   if(Object.hasOwn(c,'objectiveTarget')&&!sameTarget(c.objectiveTarget,objective?.objectiveTarget))check(validTarget(c.objectiveTarget,targets),'对齐项已失效，请重新选择')
+   if(!sameTarget(g.overrideTarget,prev?.overrideTarget))check(validTarget(g.overrideTarget,targets,true),'对齐项已失效，请重新选择')
    check(!g.overrideTarget||!direct.length,'单独设置时请选择一个对齐项')
-   check(direct.every(id=>prev?.directSupports?.includes(id)||validTarget({kind:'kr',id},targets)),stale)
+   check(direct.every(id=>prev?.directSupports?.includes(id)||validTarget({kind:'kr',id},targets)),'对齐项已失效，请重新选择')
  }
  // Someone else's KR keeps its own objective. It joins one of the same name if the new owner has it, and keeps what it supported.
  function handOver(prev,g,patch){
@@ -356,8 +368,15 @@ function change(d,actor,m,a){
    const joined=rows.find(x=>x.personal&&!x.terminated&&!byId(changes,x.id)&&objectiveKey(x)===key)
    if(!joined&&!handed.has(key))handed.set(key,randomUUID())
    patch.objectiveId=joined?.objectiveId??handed.get(key)
-   if(!prev.inherited)return
-   const kept=prev.objectiveTarget&&validTarget(prev.objectiveTarget,alignmentTargets(rows,personalRows,g.team,g.owner))?prev.objectiveTarget:null
+   // Later months may repeat the objective it had before.
+   for(const e of d.events)if(e.month>m)for(const x of e.changes||[])if(x.id===prev.id)delete x.objectiveId
+   const targets=alignmentTargets(rows,personalRows,g.team,g.owner)
+   if(!prev.inherited){
+     // An objective of the former team, or a KR of the new owner, means nothing here.
+     if(prev.overrideTarget&&!validTarget(prev.overrideTarget,targets,true))patch.overrideTarget={kind:'none'}
+     return
+   }
+   const kept=prev.objectiveTarget&&validTarget(prev.objectiveTarget,targets)?prev.objectiveTarget:null
    if(joined){if(!sameTarget(kept,joined.objectiveTarget))patch.overrideTarget=kept??{kind:'none'}}
    else if(kept)defaults.set(patch.objectiveId,{kind:kept.kind,id:kept.id})
  }
@@ -375,20 +394,20 @@ function change(d,actor,m,a){
    if(stopping){
       check(Object.keys(c).every(k=>['id','terminated','reason'].includes(k)))
       check(c.terminated?c.reason?.trim()&&!prev.terminated:c.terminated===false&&prev.terminated,'请核对终止权限和原因')
-      check(administrator(actor)||(prev.personal?prev.owner===actor:prev.master?boss:currentLead(d,actor,prev.team,m)),'请核对终止权限和原因')
+      check(administrator(actor)||(prev.personal?prev.owner===actor&&prev.latestOwner===actor:prev.master?boss:currentLead(d,actor,prev.team,m)&&prev.latestTeam===prev.team),'请核对终止权限和原因')
    }else if(g.personal&&prev&&a.action!=='personal'){
       check(administrator(actor)&&!g.master&&g.mode==='person'&&unit!=='eng'&&g.home===unit)
       check(Object.keys(c).every(k=>['id','title','criterion','group','weight','supports','overrideTarget','restated','team','home','mode','owner','editors'].includes(k))&&!c.editors?.length)
       checkAlignment(prev,g,c)
    }else if(g.personal){
       check(a.action==='personal')
-      check(teamMembers(project(d,3),unit).includes(actor)&&g.personal&&!g.master&&g.owner===actor&&(!prev||prev.owner===actor)&&g.home===unit&&teamMembers({teams},unit).includes(actor))
+      check(teamMembers(project(d,3),unit).includes(actor)&&g.personal&&!g.master&&g.owner===actor&&(!prev||prev.owner===actor&&prev.latestOwner===actor)&&g.home===unit&&teamMembers({teams},unit).includes(actor))
       checkAlignment(prev,g,c)
       check(!a.unit||unit===a.unit,'个人目标必须属于所选团队')
    }else if(returning){
       check(prev.home==='eng'&&g.mode==='lead','这条 KR 由团队制定，请改用「移出总表」')
       check(boss||currentLead(d,actor,prev.team,m)&&prev.latestTeam===prev.team,'只有当前主责团队的 TL 可以退回')
-      check(boss||!d.reports.some(r=>r.id===c.id),'这条 KR 已有进展，请由工程负责人或管理员退回')
+      check(boss||!d.reports.some(r=>r.id===c.id),'这条 KR 已有进展，请由 CTO/VP 或管理员退回')
       check(boss||Object.keys(c).every(k=>['id','team','owner','mode','editors','suggest','awaiting'].includes(k)))
    }else if(!boss){
       check(currentLead(d,actor,unit,m),'只有当前主责团队的 TL 可修改团队计划')
@@ -398,14 +417,15 @@ function change(d,actor,m,a){
       }else check((!prev||prev.team===unit&&prev.latestTeam===unit)&&g.home===unit&&!g.master)
    }
    if(g.mode==='lead'&&!needsTeam(g)&&(!prev||prev.team!==unit||c.mode))check(enabled(byId(updated,unit)?.lead),'团队负责人已停用，请先交接')
-   check(boss||!g.master||prev,'仅工程负责人或管理员可新增总表 KR')
+   check(boss||!g.master||prev,'仅 CTO/VP 或管理员可新增总表 KR')
    if(!g.personal&&c.editors?.length)check(c.editors.every(x=>prev?.editors.includes(x)||uid(x)&&enabled(x)),'请选择在职的月报协作人')
-   check(!prev||!prev.master||g.master||boss,'总表范围只能由工程负责人调整')
+   check(!prev||!prev.master||g.master||boss,'总表范围只能由 CTO/VP 或管理员调整')
    check(!g.master||!g.supports?.length,'工程总表不能向下对齐')
    check(g.personal||!g.supports?.some(id=>personalRows.some(x=>x.id===id)))
    check(stopping||!prev?.terminated,'已终止的 KR 请先恢复再修改')
    if(prev&&prev.team!==unit&&!needsTeam(prev))check(administrator(actor)||returning||boss&&prev.master)
-   if(g.mode==='person'&&(!prev||c.owner!==undefined||c.team!==undefined)){
+   // Changing only the contributors keeps an owner who has left the team meanwhile.
+   if(g.mode==='person'&&(!prev||g.owner!==prev.owner||unit!==prev.team||g.mode!==prev.mode)){
      check(enabled(g.owner)&&!g.awaiting&&teamMembers({teams:updated},unit).includes(g.owner),'请从主责团队选择负责人')
    }
    if(c.weight!=null)check(Number.isFinite(c.weight)&&c.weight>=0&&c.weight<=100,'权重必须在 0 到 100 之间')
@@ -415,10 +435,11 @@ function change(d,actor,m,a){
    if(!prev||c.owner!==undefined||c.mode||c.team){
       check(g.mode==='lead'||g.mode==='person'&&uid(g.owner),'未匹配有效负责人')
    }
-   const patch={...c,objectiveId:prev?.objectiveId||keys.get(key)}
+   // The objective is stored once. Repeating it would bring it back in a month where the KR has moved on.
+   const patch={...c,...(prev?.objectiveId?{}:{objectiveId:keys.get(key)})}
    if(!g.personal)check(!Object.hasOwn(c,'overrideTarget')&&!Object.hasOwn(c,'objectiveTarget'))
    if(g.personal && Object.hasOwn(c,'objectiveTarget')){
-     const id=patch.objectiveId, target=c.objectiveTarget
+     const id=prev?.objectiveId??patch.objectiveId, target=c.objectiveTarget
      const previous=defaults.get(id)
      check(!defaults.has(id)||(previous?.kind===target?.kind&&previous?.id===target?.id),'同一个目标只能有一个默认对齐项')
      defaults.set(id,target?{kind:target.kind,id:target.id}:null)
@@ -426,6 +447,11 @@ function change(d,actor,m,a){
    }
    if(g.personal&&prev&&(g.owner!==prev.owner||unit!==prev.team))handOver(prev,g,patch)
    if(!prev||c.mode||c.owner)patch.ownerId=g.mode==='person'?uid(g.owner):null
+   if(stopping&&!c.terminated&&!prev.boardGroup){
+     // The objective may have been renamed while the KR was stopped.
+     const running=rows.filter(x=>x.id!==prev.id&&!x.terminated&&x.objectiveId===prev.objectiveId&&x.home===prev.home&&(!prev.personal||x.owner===prev.owner))
+     if(running.length&&!running.some(x=>objectiveKey(x)===key))patch.group=running[0].group
+   }
    delete patch.restated
    if(prev&&['title','criterion'].some(k=>c[k]!==undefined&&c[k]!==prev[k])&&d.reports.some(r=>r.id===c.id)){
      // Rewording keeps existing reports valid. Different figures are taken as a new target unless the editor says otherwise.
@@ -434,6 +460,11 @@ function change(d,actor,m,a){
    }
    return patch
  })
+ // A stopped KR goes along when its objective gets a new name. Otherwise the old name would stay behind with it.
+ for(const x of rows)if(x.terminated&&!x.boardGroup&&!byId(patches,x.id)){
+   const names=rows.filter(y=>!y.terminated&&y.objectiveId===x.objectiveId&&objectiveKey(y)===objectiveKey(x)).map(y=>byId(patches,y.id)?.group)
+   if(names.length&&names.every(n=>n&&normalize(n)===normalize(names[0]))&&normalize(names[0])!==normalize(x.group))patches.push({id:x.id,group:names[0]})
+ }
  const event={month:m,at:Date.now(),by:actor,byId:uid(actor),changes:patches,teams:diffs,people:a.people||[],label:a.label,
   affected:rows.filter(r=>r.mode==='lead'&&!needsTeam(r)&&diffs.some(t=>t.id===r.team&&t.lead)).map(r=>r.id),personal:changes.length?changes.every(c=>(byId(rows,c.id)??c).personal):a.action==='personal'}
  if(defaults.size)event.objectiveLinks=Array.from(defaults,([objectiveId,target])=>({objectiveId,target}))
@@ -480,10 +511,12 @@ function act(a,actor,config,bindings){
    return
  }
  check(d&&[1,2,3].includes(m),'所选周期或月份不可写')
- const stages=steward(actor,d), opens=stages||director(actor,d)
+ const stages=steward(actor,d)
  if(a.type==='create'){
-   check(opens&&/^20\d{2}-q[1-4]$/.test(a.id)&&a.id>Object.keys(live).sort()[0]&&!live[a.id]&&!snapshots[a.id],'季度无效或已存在')
+   check(/^20\d{2}-q[1-4]$/.test(a.id)&&a.id>Object.keys(live).sort()[0]&&!live[a.id]&&!snapshots[a.id],'季度无效或已存在')
    const prev=Object.keys(live).filter(q=>q<a.id).sort().at(-1)
+   // Whoever is on the list in the quarter it continues, not in the one on screen.
+   check(stages||director(actor,live[prev]))
    const next=newQuarter(a.id,live[prev],actor)
    sql('INSERT INTO quarters VALUES(?,?,?)').run(next.period,0,JSON.stringify(next))
    return
@@ -493,7 +526,7 @@ function act(a,actor,config,bindings){
  if(a.type!=='report')revision(d,a.rev)
  if(a.type==='phase'){
    const transitions={setting:['active'],active:['closing'],closing:['locked','active'],locked:['closing']}
-   check((stages||opens&&d.stage==='setting')&&transitions[d.stage].includes(a.to))
+   check((stages||d.stage==='setting'&&director(actor,d))&&transitions[d.stage].includes(a.to))
    if(a.to==='active'){
      check(project(d,3).rows.some(r=>r.master&&!r.terminated),'请先发布工程总表')
      for(const prev of Object.values(live))if(prev.period!==d.period&&prev.stage==='active'){
@@ -674,7 +707,7 @@ export async function workspaceRoster(period,config,month=1){
  })
  const teams=current.filter(t=>t.id!=='eng').map(listed)
  const chiefs=listed(byId(current,'eng'))
- const history=db.events.filter(e=>e.teams?.length||e.label?.startsWith('继承 ')||e.label?.startsWith('批量交接')).map(e=>({
+ const history=db.events.filter(e=>e.teams?.length||typeof e.label==='string'&&/^(继承 |批量交接)/.test(e.label)).map(e=>({
    period,actor:e.by,at:new Date(e.at).toISOString(),summary:e.label
  }))
  return {teams,chiefs,history,current,people,rev:db.rev,stage:db.stage,view,emails,month}
@@ -785,6 +818,9 @@ async function operate(token,input,account,viewer){
     try{
       const times=await commitFirestoreDocuments(writes)
       response.saved=true
+      // Whoever moved the quarter, and from whichever page, administrators find it in their log.
+      if(!simulated&&input.type==='phase')await appendAdminEvent({type:'config.update',actor:users.get(bindings[personKey(account)])?.displayName||account,status:'ok',
+        message:input.period.toUpperCase().replace('-',' ')+' → '+periodStageLabel(input.to,'zh'),details:['periods']}).catch(()=>{})
       if(settled)cfg=settled.value
       for(const {path,value} of writes)if(path.startsWith('quarterRevisions/'))revisions.set(path,value)
       // Superseded revisions would otherwise pile up for as long as this instance lives.
