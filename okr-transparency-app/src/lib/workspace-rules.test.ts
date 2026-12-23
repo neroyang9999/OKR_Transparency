@@ -358,6 +358,41 @@ describe("every step has a way back",()=>{
     expect((await personal({id:"p",group:"Apart"},{...mine(),id:"r",title:"Third",group:"Apart"},{id:"q",objectiveTarget:to("u")})).status).toBe(200)
     expect([(await row("p")).supports,(await row("r")).supports,(await row("q")).supports]).toEqual([["t"],["t"],["u"]])
     expect((await row("r")).objectiveId).toBe((await row("p")).objectiveId)
+    // The same with an alignment that has gone stale since, next to a KR that is about to leave.
+    expect((await change("Admin",{month:2,changes:[{id:"p",mode:"person",owner:"A2"}]})).status).toBe(200)
+    expect((await stop("LeadA","t")).status).toBe(200)
+    expect((await personal({id:"r",group:"Once more"},{...mine(),id:"s",title:"Fourth",group:"Once more",objectiveTarget:to("t")})).status).toBe(200)
+    expect((await row("s")).supports).toEqual(["t"])
+  })
+  it("does not hand the alignment of stopped KRs to an objective that is written again",async()=>{
+    const personal=(...changes:object[])=>change("A1",{action:"personal",unit:a,changes})
+    const to=(id:string)=>({kind:"kr",id})
+    expect((await publish("LeadA",kr("t",a),kr("u",a))).status).toBe(200)
+    expect((await personal({...mine(),objectiveTarget:to("t")},{...mine(),id:"q",title:"Second",objectiveTarget:to("t")})).status).toBe(200)
+    expect((await stop("A1","p")).status).toBe(200)
+    // Renamed, and the old name used again for something else in the same step.
+    expect((await personal({id:"q",group:"Renamed"},{...mine(),id:"n",title:"New one",objectiveTarget:to("u")})).status).toBe(200)
+    expect([(await row("q")).supports,(await row("n")).supports]).toEqual([["t"],["u"]])
+    for(const id of ["q","n"])expect((await stop("A1",id)).status).toBe(200)
+    expect((await personal({...mine(),id:"o",title:"Without alignment"})).status).toBe(200)
+    expect((await row("o")).supports).toEqual([])
+    // Going on under the old card keeps its alignment, even when that item is stopped.
+    expect((await stop("LeadA","u")).status).toBe(200)
+    expect((await stop("A1","o")).status).toBe(200)
+    expect((await personal({...mine(),id:"l",title:"Goes on",objectiveTarget:to("u")})).status).toBe(200)
+    expect((await restore("A1","n")).status).toBe(200)
+    expect((await row("n")).objectiveId).toBe((await row("l")).objectiveId)
+  })
+  it("keeps a team objective for those aligned with it when all its KRs are replaced",async()=>{
+    expect((await publish("LeadA",kr("t",a,{group:"Speed"}))).status).toBe(200)
+    const objective=(await row("t")).objectiveId
+    expect((await change("A1",{action:"personal",unit:a,changes:[{...mine(),objectiveTarget:{kind:"o",id:objective}}]})).status).toBe(200)
+    expect((await stop("LeadA","t")).status).toBe(200)
+    expect((await publish("LeadA",kr("t2",a,{group:"Speed"}))).status).toBe(200)
+    expect((await row("t2")).objectiveId).toBe(objective)
+    // Renamed and written again in one step, the two are different objectives.
+    expect((await publish("LeadA",{id:"t2",group:"Speed of delivery"},kr("t3",a,{group:"Speed"}))).status).toBe(200)
+    expect((await row("t3")).objectiveId).not.toBe((await row("t2")).objectiveId)
   })
   it("keeps a handed over KR apart from the former objective in every month",async()=>{
     expect((await publish("LeadA",kr("t",a),kr("u",a))).status).toBe(200)

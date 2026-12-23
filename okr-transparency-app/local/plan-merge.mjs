@@ -35,7 +35,12 @@ export function mergePlan(groups,base,published,newKey,named=title=>title.trim()
   })
   const place=(list,row,g)=>{
     const dest=holding(list,g.group)
-    if(dest)dest.rows.push(row)
+    if(dest){
+      // A card that only had stopped KRs shows what the running one is aligned with.
+      const old=dest.rows.filter(r=>r.id&&!r.stage&&latest.has(r.id)).map(r=>latest.get(r.id))
+      if(!g.terminated&&old.length&&old.every(x=>x.terminated)&&old.some(x=>sameTarget(x.objectiveTarget,dest.target)))dest.target=g.objectiveTarget??null
+      dest.rows.push(row)
+    }
     else list.push({key:newKey(),title:g.group,...(g.objectiveTarget?{target:g.objectiveTarget}:{}),rows:[row]})
   }
   let changed=false

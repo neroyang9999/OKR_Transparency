@@ -347,8 +347,10 @@ function change(d,actor,m,a){
  check(new Set(changes.map(c=>c.id)).size===changes.length,'一条 KR 只能变更一次')
  // Whoever maintains the master decides on its KRs, not on a team's own.
  const bossOf=(prev,g)=>chief||planner&&!g.personal&&!!(prev?prev.master:g.master)
- // Objectives under the names they have after this change. A running KR decides, a stopped one only fills in.
- const keys=new Map([...rows].sort((x,y)=>!!y.terminated-!!x.terminated).map(g=>[objectiveKey({...g,...byId(changes,g.id)}),g.objectiveId]))
+ // Objectives under the names they have after this change. Running KRs decide. A team objective whose KRs were all
+ // replaced stays the same one for those aligned with it. A personal one that is written again starts afresh.
+ const holds=g=>!g.terminated||!g.personal&&!rows.some(x=>!x.terminated&&x.objectiveId===g.objectiveId)
+ const keys=new Map(rows.filter(holds).sort((x,y)=>!!y.terminated-!!x.terminated).map(g=>[objectiveKey({...g,...byId(changes,g.id)}),g.objectiveId]))
  const defaults=new Map()
  const handed=new Map()
  const personalRows=rows.filter(x=>x.personal)
@@ -369,8 +371,10 @@ function change(d,actor,m,a){
  function checkAlignment(prev,g,c){
    const targets=alignmentTargets(rows,personalRows,g.team,g.owner)
    const direct=c.supports??prev?.directSupports??[]
-   const known=keys.get(objectiveKey(g)), objective=prev??(known&&personalRows.find(x=>x.objectiveId===known))
-   if(Object.hasOwn(c,'objectiveTarget')&&!sameTarget(c.objectiveTarget,objective?.objectiveTarget))check(validTarget(c.objectiveTarget,targets),'对齐项已失效，请重新选择')
+   // A new KR may keep what its objective is aligned with already, also when only stopped KRs are left of it.
+   const known=keys.get(objectiveKey(g)), had=prev?[prev.objectiveTarget]:[personalRows.find(x=>known&&x.objectiveId===known)?.objectiveTarget,
+     defaults.get(known),...personalRows.filter(x=>x.terminated&&objectiveKey(x)===objectiveKey(g)).map(x=>x.objectiveTarget)]
+   if(Object.hasOwn(c,'objectiveTarget')&&!had.some(t=>sameTarget(c.objectiveTarget,t)))check(validTarget(c.objectiveTarget,targets),'对齐项已失效，请重新选择')
    if(!sameTarget(g.overrideTarget,prev?.overrideTarget))check(validTarget(g.overrideTarget,targets,true),'对齐项已失效，请重新选择')
    check(!g.overrideTarget||!direct.length,'单独设置时请选择一个对齐项')
    check(direct.every(id=>prev?.directSupports?.includes(id)||validTarget({kind:'kr',id},targets)),'对齐项已失效，请重新选择')

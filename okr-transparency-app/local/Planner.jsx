@@ -69,7 +69,7 @@ export default function Planner({ctx}){
   const readOnly=r=>stopped(r)||leaving(r)||shared(r)
   const publishedGroups=()=>{
     const names=clean(source.map(g=>groupName(g,master)))
-    return names.length?names.map(title=>({title,key:uid(),target:personal?source.find(g=>g.group===title)?.objectiveTarget:null,rows:source.filter(g=>groupName(g,master)===title).map(g=>published(g,master))})):[freshGroup()]
+    return names.length?names.map(title=>({title,key:uid(),target:personal?(source.find(g=>g.group===title&&!g.terminated)??source.find(g=>g.group===title))?.objectiveTarget:null,rows:source.filter(g=>groupName(g,master)===title).map(g=>published(g,master))})):[freshGroup()]
   }
   const scopeKey=personal?'personal':'team'
   const key=draftKey(scopeKey,unit)
@@ -226,13 +226,14 @@ export default function Planner({ctx}){
     const group=objectiveName(o.title)
     const named=normalize(ctx.source(group))
     // A card with only stopped KRs is history. It takes up no name.
-    const idle=o.rows.length>0&&o.rows.every(stopped)
+    const idle=o.rows.length>0&&o.rows.every(r=>!r.stage&&stopped(r))
     if(idle)continue
     if(seenObjectives.has(named))check(o,null,lang('同一计划中目标名称重复。请区分名称或合并后再发布。','Two objectives in this plan share a name. Rename or merge them before publishing.'))
     seenObjectives.add(named)
     if(!group)check(o,null,lang('请填写目标 O','Enter the objective'))
     // What was aligned before stays valid for this plan, even when that item has been stopped or moved since.
-    const aligned=o.rows.map(r=>r.id&&byId(base,r.id)).find(Boolean)?.objectiveTarget
+    // A running KR says what that is. A stopped one with the same name may belong to an earlier objective.
+    const aligned=[...o.rows].sort((x,y)=>stopped(x)-stopped(y)).map(r=>r.id&&byId(base,r.id)).find(Boolean)?.objectiveTarget
     if(personal&&!sameTarget(o.target,aligned)&&!validTarget(o.target,options))check(o,null,lang('对齐项已失效，请重新选择目标或 KR','The aligned item is no longer available. Choose an objective or KR again.'))
     const weighted=o.rows.filter(r=>!readOnly(r)&&!byId(ctx.all,r.id)?.terminated)
     // Weights that nobody touched here are left alone, for example after one of the KRs was stopped.

@@ -74,6 +74,9 @@ describe("editing a plan while others publish",()=>{
     const merged=mergePlan(edited,before,renamed,key)
     expect(targets(merged.groups)).toEqual([["New name","t"]])
     expect(merged.groups[0].rows).toHaveLength(3)
+    // A running KR joins a card that only had a stopped one.
+    const history=[goal("s","Goal",t,{terminated:true}),goal("b","Other",u)]
+    expect(targets(mergePlan(open(...history),history,[history[0],goal("b","Goal",u)],key).groups)).toEqual([["Goal","u"]])
     // One KR moves to an objective with another alignment. The rows it leaves behind keep theirs.
     const both=[goal("a","Goal",t),goal("b","Goal",t),goal("z","Other",u)]
     const moved=mergePlan(open(...both),both,[goal("a","Other",u),goal("b","Goal",t),goal("z","Other",u)],key)
