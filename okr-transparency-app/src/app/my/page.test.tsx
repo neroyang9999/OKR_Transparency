@@ -16,6 +16,11 @@ vi.mock("@/lib/quarter-workspace", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/quarter-workspace")>(), opensWorkspace: async () => false, getCalendar: calendar
 }));
 vi.mock("@lab/Workspace", () => ({ default: () => null }));
+const browser = vi.hoisted(() => ({ language: undefined as string | undefined }));
+vi.mock("next/headers", () => ({
+  cookies: async () => ({ get: (name: string) => name === "okr-lang" && browser.language ? { value: browser.language } : undefined }),
+  headers: async () => new Headers({ "accept-language": "zh-CN,zh;q=0.9" })
+}));
 vi.mock("@/components/app-shell", () => ({ AppShell: ({ children }) => children }));
 const q4 = vi.hoisted(() => ({ plan: null as Q4Plan | null }));
 vi.mock("@/lib/engineering/preview", async importOriginal => ({
@@ -94,13 +99,25 @@ it("shows an empty archive without reading records from another quarter", async 
   expect(readRecords.mock.calls.map(([id]) => id)).toEqual(["2025-q4"]);
 });
 
+it("opens in the language someone chose before, whatever a link says", async () => {
+  calendar.mockReturnValue({ periods: [{ id: "2025-q4", shortLabel: "2025 Q4", source: "engineering" }] });
+  const show = async (query: object) => renderToStaticMarkup(await MyActionsPage({ searchParams: Promise.resolve({ period: "2025-q4", ...query }) }));
+  try {
+    expect(await show({})).not.toContain("No KR history for this quarter.");
+    browser.language = "en";
+    expect(await show({})).toContain("No KR history for this quarter.");
+    browser.language = "zh";
+    expect(await show({ lang: "en" })).not.toContain("No KR history for this quarter.");
+  } finally { browser.language = undefined; }
+});
+
 it("keeps a locked workspace read-only even with a previous draft tab selected", () => {
   const ctx = {
     actor: "Member", db: { stage: "locked" }, filter: { actionTab: "draftPlans" },
     teams: [{ id: "qa", name: "QA", lead: "Member" }], personalRows: [], publishedPersonal: [], candidates: [],
     rows: [{ id: "KR1", title: "Historical result", owner: "Member", team: "qa", stage: "locked",
       issues: [{ kind: "risk", text: "Past issue" }], supports: [], risk: true }],
-    month: 3, monthLabel: String, english: true, reportable: false, editable: false
+    month: 3, monthLabel: String, english: true, reportable: false, editable: false, tr: (text: string) => text
   };
   const html = renderToStaticMarkup(<WorkspaceActions ctx={ctx}/>);
   expect(html).toContain("Historical result");
@@ -148,7 +165,7 @@ it("lists only the owner's unfiled December KRs in Q4 and keeps team KRs under M
   expect(owned).toContain("2026-q4 task 1");
   expect(owned).not.toContain("书目");
   expect(html).not.toMatch(/书架|已移交|他人|另有/);
-  expect(await page({ lang: "en" })).toContain(`href="${monthly}&amp;edit=1-1&amp;lang=en"`);
+  expect(await page({ lang: "en" })).toContain(`href="${monthly}&amp;edit=1-1"`);
   expect(await page({ filter: "review" })).not.toContain("书目");
   expect(await page({ period: "2026-q3" })).not.toContain("书目");
 });

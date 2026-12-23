@@ -13,6 +13,7 @@ const memberHref=r=>r.owner
 const waitingName=english=>english?'Unassigned':'待确认团队'
 function asRecords(ctx,month){
   // Personal OKRs count towards their team here, as they do in earlier quarters.
+  const {tr}=ctx
   const {rows,personalRows,teams}=project(ctx.db,month)
   const records=[...rows,...personalRows].map(g=>{
     const teamId=scopeTeam(g)
@@ -20,16 +21,18 @@ function asRecords(ctx,month){
     const r=filed(g)?g.report:null
     const group=g.group||g.boardGroup||g.title
     const origin=byId(teams,g.home)
-    const notes=(kind,label)=>g.issues.filter(i=>i.kind===kind).map(i=>ctx.monthLabel(i.month)+label+' · '+i.text).join(' / ')
-    return {type:g.type||'unset',confidence:g.confidence||'unset',alternate:ctx.db.names?.[g.owner]||'',okr_id:g.id,parent_id:g.objectiveId||JSON.stringify([g.home,group]),objective:group,sourceTeam:origin?.name,sourceOwner:origin?.lead,
-      baseline:g.baseline||"",target:g.criterion||"",source_doc_url:"",team,teamId,kr:g.title,level:g.master?'Engineering':'Team',owner:g.owner,boardGroup:g.boardGroup,criterion:g.criterion,
+    const notes=(kind,label)=>g.issues.filter(i=>i.kind===kind).map(i=>ctx.monthLabel(i.month)+label+' · '+tr(i.text)).join(' / ')
+    return {type:g.type||'unset',confidence:g.confidence||'unset',alternate:ctx.db.names?.[g.owner]||'',okr_id:g.id,parent_id:g.objectiveId||JSON.stringify([g.home,group]),objective:tr(group),sourceTeam:origin?.name,sourceOwner:origin?.lead,
+      baseline:g.baseline||"",target:tr(g.criterion)||"",source_doc_url:"",team,teamId,kr:tr(g.title),level:g.master?'Engineering':'Team',owner:g.owner,boardGroup:tr(g.boardGroup),criterion:tr(g.criterion),
+      // People may remember a goal in the language it was written in.
+      originals:[g.title,group,g.boardGroup,g.criterion,r?.actual,g.accepted?.actual,...g.issues.map(i=>i.text)].filter(Boolean).join('\n'),
       eligible:required(g),terminated:g.terminated,stage:g.stage,reported:!!r,exempt:g.exempt,pending:due(g),review:g.review,watch:watch(g),
       riskCount:g.issues.filter(i=>i.kind==='risk').length,decisionCount:g.issues.filter(i=>i.kind==='decision').length,
       acceptedLabel:g.accepted && ctx.monthLabel(g.accepted.month)+(ctx.english?' accepted':'已验收'),
       risks:notes('risk',ctx.english?' risk':'风险'),decisions_needed:notes('decision',ctx.english?' decision':'待决策'),
-      dependencies:g.dependencies||'',actual:r?.actual||g.accepted?.actual||'',score:r?.pct!=null?r.pct/100:null,
+      dependencies:tr(g.dependencies)||'',actual:tr(r?.actual||g.accepted?.actual)||'',score:r?.pct!=null?r.pct/100:null,
       last_update:r?stamp(ctx,month):g.accepted?stamp(ctx,g.accepted.month):'',
-      localized:{risks:undefined,decisionsNeeded:undefined,kr:{zh:g.title,en:g.localized?.kr?.en||g.title}}}
+      localized:{risks:undefined,decisionsNeeded:undefined,kr:{zh:tr(g.title),en:tr(g.title)}}}
   })
   const options=teams.filter(t=>!ctx.db.orgRevision||t.id!=='eng'||records.some(r=>r.teamId==='eng')).map(({id,name})=>({id,name}))
   if(records.some(r=>r.teamId==='waiting') || (ctx.page==='stats'?ctx.statsTeam:ctx.search.team)==='waiting')options.push({id:'waiting',name:waitingName(ctx.english)})
@@ -76,7 +79,7 @@ export function Statistics({ctx}){
         </h1>
         <p className="mt-2 max-w-3xl text-sm leading-6 text-muted-foreground">
           {lang === "en"
-            ? "Objectives are counted once at their source. Each KR is counted once against its delivery team. Accepted deliverables are exempt from the following month."
+            ? "Objectives are counted once at their source. Each KR is counted once against its delivery team. Accepted deliverables need no update from the following month."
             : "目标按来源去重，KR 按主责团队统计。确认验收后次月起免更新，未解决事项继续跟进。"}
         </p>
       </div>
@@ -99,7 +102,7 @@ export function Statistics({ctx}){
         <SummaryTile
           label={lang === "en" ? "Updated this month" : "本月已更新"}
           value={coverage(currentRecords)}
-          detail={ctx.english?"Updated / required · "+current.exempt+" exempt":"已更新 / 应更新 · "+current.exempt+" 条免更新"}
+          detail={ctx.english?"Updated / required · "+current.exempt+" with no update due":"已更新 / 应更新 · "+current.exempt+" 条免更新"}
         />
         <SummaryTile label={lang === "en" ? "KRs needing attention" : "需关注 KR"} value={attentionRecords.length}
           detail={ctx.english?current.risks+" risks · "+current.decisions+" decisions · "+current.reviews+" reviews":
@@ -241,7 +244,7 @@ function PeriodTrendCard({ row, lang }: { row: PeriodRow; lang: Lang }) {
       <div className="mt-4 grid grid-cols-3 gap-2 text-xs">
         <MiniMetric label={lang==="en"?"Updated":"已更新"} value={row.summary.updated} />
         <MiniMetric label={lang==="en"?"Pending":"待更新"} value={row.summary.pending} />
-        <MiniMetric label={lang==="en"?"Exempt":"免更新"} value={row.summary.exempt} />
+        <MiniMetric label={lang==="en"?"No update due":"免更新"} value={row.summary.exempt} />
       </div>
     </div>
   );
@@ -249,8 +252,8 @@ function PeriodTrendCard({ row, lang }: { row: PeriodRow; lang: Lang }) {
 
 function Status({ record, lang }) {
   return <>
-    {record.terminated?<Badge tone="gray">已终止</Badge>:record.teamId==='waiting'?<Badge tone="gray">待分配</Badge>:record.stage==='setting'?<Badge tone="gray">制定中</Badge>:null}
-    {record.acceptedLabel && <Badge tone="blue">{record.acceptedLabel}{record.exempt && (lang==="zh"?" · 免更新":" · Exempt")}</Badge>}
+    {record.terminated?<Badge tone="gray">{lang==='zh'?'已终止':'Stopped'}</Badge>:record.teamId==='waiting'?<Badge tone="gray">{lang==='zh'?'待分配':'Unassigned'}</Badge>:record.stage==='setting'?<Badge tone="gray">{lang==='zh'?'制定中':'Planning'}</Badge>:null}
+    {record.acceptedLabel && <Badge tone="blue">{record.acceptedLabel}{record.exempt && (lang==="zh"?" · 免更新":" · No update due")}</Badge>}
     {record.review ? <Badge tone="yellow">{lang==='zh'?'待复核':'Review'}</Badge> :
       record.pending ? <Badge tone="gray">{lang==='zh'?'待更新':'Pending'}</Badge> :
       record.reported && <Badge tone="green">{lang==="zh"?"已更新":"Updated"}</Badge>}
@@ -420,7 +423,7 @@ export function SearchPage({ctx}){
     ["due","待更新","Pending update",r=>r.pending],
     ["review","待复核","Review required",r=>r.review],
     ["accepted","已验收","Accepted",r=>r.acceptedLabel],
-    ["exempt","本月免更新","Exempt this month",r=>r.exempt],
+    ["exempt","本月免更新","No update due",r=>r.exempt],
     ["watch","需关注","Needs attention",r=>r.watch],
     ["risk","未结风险","Open risks",r=>r.riskCount],
     ["decision","待决策","Open decisions",r=>r.decisionCount]
@@ -432,7 +435,7 @@ export function SearchPage({ctx}){
     if(team&&team!==r.teamId || matchStatus&&!matchStatus(r))return false
     if(params.kind&&r.type!==params.kind||params.health&&r.confidence!==params.health)return false
     if(matches.has(r.okr_id))return true
-    return [r.dependencies,r.actual,r.criterion,r.boardGroup,r.acceptedLabel,r.alternate,
+    return [r.originals,r.dependencies,r.actual,r.criterion,r.boardGroup,r.acceptedLabel,r.alternate,
       ...statuses.filter(([, , ,test])=>test(r)).flatMap(([,zh,en])=>[zh,en])]
       .some(field=>field&&field.toLowerCase().includes(needle))
   })
@@ -469,8 +472,8 @@ export function SearchPage({ctx}){
         </button>
         <details className="col-span-full text-sm text-slate-600" open={!!params.kind||!!params.health}>
           <summary className="cursor-pointer">{ctx.english?'Type and confidence':'类型与信心状态'}</summary>
-          <select aria-label="类型" value={params.kind||''} onChange={e=>filter("kind",e.target.value)}><option value="">全部类型</option>{['Committed','Aspirational','Learning','unset'].map(k=><option key={k} value={k}>{k==="unset"?(ctx.english?"Not set":"未设置"):k}</option>)}</select>
-          <select aria-label="信心状态" value={params.health||''} onChange={e=>filter("health",e.target.value)}><option value="">全部信心状态</option>{['Green','Yellow','Red','unset'].map(k=><option key={k} value={k}>{k==="unset"?(ctx.english?"Not set":"未设置"):k}</option>)}</select>
+          <select aria-label={ctx.english?"Type":"类型"} value={params.kind||''} onChange={e=>filter("kind",e.target.value)}><option value="">{ctx.english?"All types":"全部类型"}</option>{['Committed','Aspirational','Learning','unset'].map(k=><option key={k} value={k}>{k==="unset"?(ctx.english?"Not set":"未设置"):k}</option>)}</select>
+          <select aria-label={ctx.english?"Confidence":"信心状态"} value={params.health||''} onChange={e=>filter("health",e.target.value)}><option value="">{ctx.english?"All confidence levels":"全部信心状态"}</option>{['Green','Yellow','Red','unset'].map(k=><option key={k} value={k}>{k==="unset"?(ctx.english?"Not set":"未设置"):k}</option>)}</select>
         </details>
       </form>
 

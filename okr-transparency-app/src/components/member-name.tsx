@@ -4,6 +4,7 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { MemberDrawer } from "../app/my/member-roster";
 import type { MemberPreview } from "../lib/okr/member-preview";
+import { useLanguage } from "./language";
 import { Badge } from "./ui/badge";
 
 type Selection = {
@@ -59,7 +60,7 @@ function Preview({ id, active, select, dismiss }: {
   const href = active.links[active.index];
   const [result, setResult] = useState<{href: string; data?: MemberPreview} | null>(null);
   const query = new URL(href, location.origin).searchParams;
-  const english = query.get("lang") === "en";
+  const english = useLanguage().lang === "en";
 
   useEffect(() => {
     const request = new AbortController();

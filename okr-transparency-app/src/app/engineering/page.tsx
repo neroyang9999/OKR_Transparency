@@ -14,7 +14,7 @@ import { previewSession } from "@/lib/engineering/session";
 import { memberLinks } from "@/lib/okr/member-links";
 import { organizationForQuarter } from "@/lib/team-organization";
 import { periodsForViewer } from "@/lib/period-stages";
-import { normalizeLang } from "@/lib/i18n";
+import { requestLanguage } from "@/lib/request-language";
 import { EngineeringBoard } from "./board";
 import { Q4Board } from "./q4-board";
 import { HistoryBrowser } from "./history-browser";
@@ -43,7 +43,7 @@ export default async function EngineeringPage({ searchParams }: Props) {
   if (!access) notFound();
 
   const archive = await readArchive();
-  const lang = normalizeLang(q.lang);
+  const lang = await requestLanguage(q.lang, adminConfig.settings.defaultLanguage);
   const english = lang === "en";
   const selected = q.period || activePeriod;
   const boards = quarterChoices(archive, english, selected === period || selected === activePeriod ? undefined : q.group ?? q.scope)
@@ -54,7 +54,7 @@ export default async function EngineeringPage({ searchParams }: Props) {
   const choices: QuarterChoice[] = calendar ? calendar.periods
     .filter(row => row.source !== "team" || teamPeriods.some(p => p.id === row.id))
     .map(row => ({
-      id: row.id, href: boards.find(board => board.id === row.id)?.href ?? quarterHref(row.id, english),
+      id: row.id, href: boards.find(board => board.id === row.id)?.href ?? quarterHref(row.id),
       stage: row.source === "workspace" ? row.status : undefined, phase: actionQuarterStage(row), caption: actionQuarterCaption(row, english)
     })) : boards;
   if (!choices.some(option => option.id === selected)) notFound();
@@ -89,7 +89,6 @@ export default async function EngineeringPage({ searchParams }: Props) {
       if (previewEnabled() && q.tab !== "monthly" && q.group && q.group !== "Engineering" &&
           snapshot.teams.some(team => team.name === q.group)) {
         const query = new URLSearchParams({master: selected, refTeam: q.group});
-        if (english) query.set("lang","en");
         redirect("/?" + query);
       }
       const reports = localQ4Plan();

@@ -11,7 +11,8 @@ export const knownCollections = [
   "okrFeedback",
   "engineeringMonths",
   "quarterWorkspace",
-  "quarterRevisions"
+  "quarterRevisions",
+  "quarterTranslations"
 ];
 
 /** Throws before anything is read or written if the database holds data these scripts were not written for. */

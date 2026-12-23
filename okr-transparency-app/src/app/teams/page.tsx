@@ -15,7 +15,8 @@ import { directEngineering, isSoftware } from "@lab/team-structure.mjs";
 import { visibleQuarterRecords } from "@/lib/team-organization";
 import { teamMark } from "@/lib/team-colors";
 import { loadPersonNames } from "@/lib/admin/person-names";
-import { hrefWithLang, normalizeLang, t, translateText, type Lang } from "@/lib/i18n";
+import { hrefWithLang, t, translateText, type Lang } from "@/lib/i18n";
+import { requestLanguage } from "@/lib/request-language";
 import { readPeriodRecords, readPeriodSnapshot } from "@/lib/okr/drafts";
 import { toOkrTreeResponse } from "@/lib/okr/store";
 import type { OkrRecord } from "@/lib/okr/types";
@@ -53,7 +54,7 @@ export default async function TeamsPage({
   const data = toOkrTreeResponse(engineering && team !== "Engineering"
     ? { ...snapshot, records: snapshot.records.filter(r => r.level !== "Engineering") }
     : snapshot);
-  const lang = normalizeLang(rawLang);
+  const lang = await requestLanguage(rawLang, pageAccess.adminConfig.settings.defaultLanguage);
   const allLabel = t(lang, "all");
   const selectedTeam = team ?? allLabel;
   const currentRecords = team ? data.records.filter((record) => record.team === team) : data.records;

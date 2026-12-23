@@ -3,7 +3,7 @@ import NativeLink from "next/link"
 import {MemberName as NativeName} from "@/components/member-name"
 import React,{createContext,useContext} from 'react'
 type QuarterContext = {
- period:string; actor:string; english:boolean; manager:boolean; editable:boolean
+ period:string; actor:string; tr:(text:string)=>string; source:(text:string)=>string; english:boolean; manager:boolean; editable:boolean
  route:{page:keyof typeof routeMap}; team?:{id:string;name:string}; tab:string;month:number
  calendarMonth:(n:number)=>number; open:(kind:string,id?:string,options?:object)=>void
  filter:{archiveGroup?:string;archiveDetail?:string}; db:{archive?:unknown;names?:Record<string,string>}
@@ -15,7 +15,6 @@ const paramsFor=ctx=>{
   const params=new URLSearchParams({period:ctx.period})
   if(ctx.filter.archiveGroup)params.set("group",ctx.filter.archiveGroup)
   if(ctx.filter.archiveDetail)params.set("detail",ctx.filter.archiveDetail)
-  if(ctx.english)params.set('lang','en')
   if(ctx.team&&ctx.route.page!=='master')params.set('team',ctx.team.name)
   return params
 }
@@ -41,15 +40,13 @@ function follow(ctx,href){
 }
 export default function Link({href,prefetch,onNavigate,replace,scroll,children,onClick,...props}:React.ComponentProps<typeof NativeLink> & {href:string}){
   const ctx=useContext(Local)
-  if(!ctx||href?.startsWith("/admin")||/^\/engineering(?:\?lang=en)?$/.test(href))return <NativeLink href={href} {...props} prefetch={prefetch} replace={replace} scroll={scroll} onClick={onClick} onNavigate={onNavigate}>{children}</NativeLink>
+  if(!ctx||href?.startsWith("/admin")||href==="/engineering")return <NativeLink href={href} {...props} prefetch={prefetch} replace={replace} scroll={scroll} onClick={onClick} onNavigate={onNavigate}>{children}</NativeLink>
 
   function navigate(e){
     if(onClick)onClick(e)
     if(e.defaultPrevented||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey||e.button!==0)return
     e.preventDefault()
-    if(['zh','en'].includes(e.currentTarget.dataset.locale)){
-      ctx?.setEnglish(e.currentTarget.dataset.locale==='en')
-    }else follow(ctx,href)
+    follow(ctx,href)
     e.currentTarget.closest('details')?.removeAttribute('open')
   }
   return <a {...props} href={href} onClick={navigate}>{children}</a>

@@ -28,16 +28,16 @@ export function progressSummary(g,ctx){
   const {monthLabel,month,english}=ctx
   const last=g.last
   const t=(zh,en)=>english?en:zh
-  if(g.terminated)return {status:t('已终止','Stopped'),result:g.reason,score:null}
+  if(g.terminated)return {status:t('已终止','Stopped'),result:g.reason&&ctx.tr(g.reason),score:null}
   if(needsTeam(g))return {status:t('待分配','Unassigned'),result:'',score:null}
-  if(g.stage==='setting')return {status:t('制定中','Setting'),result:'',score:null}
-  const state=g.exempt?t('免更新',' exempt'):g.review?t('待复核',' needs review'):g.stage==='locked'&&!filed(g)?t('未更新',' missing'):
+  if(g.stage==='setting')return {status:t('制定中','Planning'),result:'',score:null}
+  const state=g.exempt?t('免更新',' · no update due'):g.review?t('待复核',' needs review'):g.stage==='locked'&&!filed(g)?t('未更新',' missing'):
     filed(g)?t('已更新',' updated'):t('待更新',' pending')
   const status=monthLabel(month)+state
   if(!last)return {status,result:'',score:null}
   const obsolete=last.criteriaKey!==g.criteriaKey
   const result=[(!ctx.master||last.month!==month)&&monthLabel(last.month),obsolete&&t('原标准','prior criteria'),g.accepted&&t('已验收','accepted'),
-    !ctx.master && g.finalScore!=null && g.finalScore+'%',last.actual].filter(Boolean).join(' · ')
+    !ctx.master && g.finalScore!=null && g.finalScore+'%',last.actual&&ctx.tr(last.actual)].filter(Boolean).join(' · ')
   return {status,result,score:g.finalScore}
 }
 
@@ -53,7 +53,7 @@ export function ResultLine({g,ctx,result}){
       <span className="inline-flex shrink-0 items-center text-xs text-blue-700">{ctx.english?'History':'历史进展'}<ChevronDown size={13}/></span>
     </summary>
     {earlier.map(r=><div key={r.month} className="mt-1 border-l-2 border-slate-200 pl-2 text-slate-500">
-      {[ctx.monthLabel(r.month),r.criteriaKey!==g.criteriaKey&&(ctx.english?'Prior criteria':'原标准'),r.pct!=null&&r.pct+'%',r.actual].filter(Boolean).join(' · ')}
+      {[ctx.monthLabel(r.month),r.criteriaKey!==g.criteriaKey&&(ctx.english?'Prior criteria':'原标准'),r.pct!=null&&r.pct+'%',r.actual&&ctx.tr(r.actual)].filter(Boolean).join(' · ')}
     </div>)}
   </details>
 }

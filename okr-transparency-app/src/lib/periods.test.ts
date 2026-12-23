@@ -8,7 +8,7 @@ describe("period links", () => {
   });
 
   it("carries the period into OKR detail links", () => {
-    expect(okrDetailHref("SW O1", "2026-q3", "en")).toBe("/okr/SW%20O1?period=2026-q3&lang=en");
+    expect(okrDetailHref("SW O1", "2026-q3", "en")).toBe("/okr/SW%20O1?period=2026-q3");
   });
 });
 

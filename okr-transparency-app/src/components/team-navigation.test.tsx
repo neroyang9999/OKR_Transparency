@@ -16,8 +16,9 @@ vi.mock("next/link", () => ({
   }
 }));
 vi.mock("next/navigation", () => ({
-  usePathname: () => route.path, useSearchParams: () => route.params
+  usePathname: () => route.path, useSearchParams: () => route.params, useRouter: () => ({})
 }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }), headers: async () => new Headers() }));
 vi.mock("next-auth/react", () => ({ useSession: () => ({}) }));
 const useAppIdentity = vi.hoisted(() => vi.fn((): {preview: boolean; engineering: boolean; mode: string; email: string; localWorkspace?: boolean} =>
   ({ preview: true, engineering: false, mode: "iap", email: "test@example.org" })));
@@ -46,7 +47,7 @@ vi.mock("@/lib/engineering/preview", () => ({ previewEnabled: () => true }));
 vi.mock("@/lib/admin/page-access", () => ({
   getPageAccess: async (period: string) => {
     const id = period === "2027-q1" ? period : "2026-q3";
-    return { access: { role: "user", teams: [] }, adminConfig: { defaultPeriodId: id, periods: [{ id }], teams: [], users: [] } };
+    return { access: { role: "user", teams: [] }, adminConfig: { defaultPeriodId: id, periods: [{ id }], teams: [], users: [], settings: { defaultLanguage: "zh" } } };
   }
 }));
 vi.mock("@/lib/okr/drafts", () => ({
@@ -90,23 +91,23 @@ describe("team navigation", () => {
     visit("/", "team=QA&period=2027-q1&lang=en&mode=edit");
     const html = renderToStaticMarkup(<AppShell active="overview">Test</AppShell>);
     for (const path of ["/", "/teams", "/map", "/search"]) {
-      expect(html).toContain(`href="${path}?team=QA&amp;period=2027-q1&amp;lang=en"`);
+      expect(html).toContain(`href="${path}?team=QA&amp;period=2027-q1"`);
     }
   });
 
   it.each(["2026-q4", "2027-q1", "2026-q2"])("isolates the %s engineering master from team data", period => {
     visit("/engineering", "period=" + period + "&team=QA&lang=en");
     const html = renderToStaticMarkup(<AppShell active="engineering">Test</AppShell>);
-    expect(html).toContain('href="/?view=team&amp;lang=en"');
-    expect(html).toContain('href="/engineering?lang=en"');
+    expect(html).toContain('href="/?view=team"');
+    expect(html).toContain('href="/engineering"');
     expect(html).not.toContain("Monthly progress");
-    for (const path of ["/map", "/search"]) expect(html).toContain(`href="${path}?lang=en"`);
+    for (const path of ["/map", "/search"]) expect(html).toContain(`href="${path}"`);
   });
 
   it("carries a confirmed shared quarter from engineering without copying the master team", () => {
     visit("/engineering", "period=2026-q3&team=QA&lang=en");
     const html = renderToStaticMarkup(<AppShell active="engineering" teamScope={{period:"2026-q3"}}>Test</AppShell>);
-    for (const path of ["/", "/map", "/search"]) expect(html).toContain(`href="${path}?period=2026-q3&amp;lang=en"`);
+    for (const path of ["/", "/map", "/search"]) expect(html).toContain(`href="${path}?period=2026-q3"`);
   });
 
   it.each(["/engineering", "/my", "/", "/map"])("keeps the selected quarter across all four links from %s", path => {
@@ -115,7 +116,7 @@ describe("team navigation", () => {
     const html = renderToStaticMarkup(<AppShell active="overview" teamScope={{period:"2026-q4"}}>Test</AppShell>);
     const nav = html.split("<nav")[1].split("</nav>")[0];
     for (const target of ["/engineering", "/my", "/", "/map"]) {
-      expect(nav).toContain(`href="${target}?period=2026-q4&amp;lang=en"`);
+      expect(nav).toContain(`href="${target}?period=2026-q4"`);
     }
     expect(nav).not.toMatch(/2026 Q|mode=edit|2026-q3/);
   });
@@ -127,7 +128,7 @@ describe("team navigation", () => {
     expect(html).not.toContain("master=");
   });
 
-  it.each(["/search", "/engineering?period=2026-q4&edit=KR1&lang=en"])("guards %s only for changed forms", href => {
+  it.each(["/search", "/map"])("guards %s only for changed forms", href => {
     visit("/engineering", "period=2026-q4&edit=KR1");
     renderToStaticMarkup(<AppShell active="engineering">Test</AppShell>);
     const querySelector = vi.fn().mockReturnValueOnce(null).mockReturnValue({});
@@ -160,7 +161,7 @@ describe("team navigation", () => {
     vi.stubGlobal("window", { confirm });
     const paths = [
       "/my", "/engineering", "/teams?team=QA&period=2026-q3",
-      "/?team=QA&period=2026-q3&mode=edit&lang=en", "/?team=AI&period=2026-q3",
+      "/?team=AI&period=2026-q3",
       "/?team=QA&period=2026-q2&mode=edit"
     ];
     for (const path of paths) {
@@ -173,7 +174,7 @@ describe("team navigation", () => {
 
   it.each([["2027-q1", "2027-q1"], ["unknown", "2026-q3"]])("links search results to the resolved period for %s", async (period, resolved) => {
     const html = renderToStaticMarkup(await SearchPage(visit("/search", `team=QA&period=${period}&lang=en`)));
-    expect(html).toContain(`href="/okr/KR%200?period=${resolved}&amp;lang=en"`);
+    expect(html).toContain(`href="/okr/KR%200?period=${resolved}"`);
     expect(html).toContain('title="测试">Test</div>');
   });
 

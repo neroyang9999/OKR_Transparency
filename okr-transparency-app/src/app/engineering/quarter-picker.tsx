@@ -37,7 +37,7 @@ export function QuarterPicker({ current, choices, english, revision, onSwitch, c
   const trigger = useRef<HTMLButtonElement>(null);
   const {calendar}=useCalendar(open&&!onSwitch)
   if(calendar&&!onSwitch)choices=[...calendar.periods.filter(p=>p.source==="workspace").map(p=>({
-    id:p.id,stage:p.status,phase:actionQuarterStage(p),caption:actionQuarterCaption(p,english),href:quarterHref(p.id,english)
+    id:p.id,stage:p.status,phase:actionQuarterStage(p),caption:actionQuarterCaption(p,english),href:quarterHref(p.id)
   })),...choices.filter(p=>!p.stage&&!calendar.periods.some(row=>row.id===p.id&&row.source==="workspace"))]
   const label = english ? "Select quarter" : "选择季度";
   const selected = choices.find(choice => choice.id === current) ?? { id: current, href: "" };

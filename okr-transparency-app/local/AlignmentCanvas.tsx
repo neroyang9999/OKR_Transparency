@@ -30,7 +30,7 @@ type AlignmentBand = Pick<AlignmentGroup, "nodeId" | "team" | "owner" | "ownerHr
 
 const statusFilters: StatusFilter[] = ["all", "Red", "Yellow", "Green", "exempt"];
 const statusLabels = {
-  en:{Green:"Updated",Yellow:"Pending update",Red:"Needs attention",exempt:"Exempt"},
+  en:{Green:"Updated",Yellow:"Pending update",Red:"Needs attention",exempt:"No update due"},
   zh:{Green:"已更新",Yellow:"待更新",Red:"需关注",exempt:"本月免更新"}
 };
 const dimmed = "opacity-[.14]";
@@ -119,7 +119,7 @@ export function AlignmentCanvas({
       const needle = query.trim().toLowerCase();
       if (!needle) return true;
       if (objective.ownerNames && matchesPersonName(objective.ownerNames, needle)) return true;
-      return [objective.okrId, objective.owner, objective.team, translate(objective)].some((value) =>
+      return [objective.okrId, objective.owner, objective.team, objective.title, translate(objective)].some((value) =>
         value.toLowerCase().includes(needle)
       );
     },
@@ -610,7 +610,7 @@ export function AlignmentCanvas({
                   band={band}
                   column={1}
                   stats={`${band.objectives.length} KR` + ((band.statusCounts.exempt??0)>0
-                    ? " · "+((band.statusCounts.exempt??0))+(lang==="en"?" exempt":" 免更新") : "")}
+                    ? " · "+((band.statusCounts.exempt??0))+(lang==="en"?" with no update due":" 免更新") : "")}
                   collapsedLabel={lang === "en"
                     ? `${band.objectives.length} KRs collapsed`
                     : `${band.objectives.length} 条 KR 已折叠`}
@@ -1048,7 +1048,7 @@ function MemberGroupCard({
           <span className="flex-1" />
           <span className="text-[10.5px] font-medium text-slate-600">
             {requiredCount ? (lang==="en"?"Team updated ":"团队本月已更新 ")+group.statusCounts.Green+"/"+requiredCount : (lang==="en"?"No reports due":"暂无应更新项")}
-            {requiredCount>0 && (group.statusCounts.exempt??0)>0 && " · "+((group.statusCounts.exempt??0))+(lang==="en"?" exempt":" 免更新")}
+            {requiredCount>0 && (group.statusCounts.exempt??0)>0 && " · "+((group.statusCounts.exempt??0))+(lang==="en"?" with no update due":" 免更新")}
           </span>
         </div>
       </div>

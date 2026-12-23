@@ -2,6 +2,7 @@ import {afterEach,beforeEach,describe,expect,it,vi} from "vitest"
 import {NextRequest} from "next/server"
 import {POST as post} from "../app/api/workspace/route"
 import {GET as calendar,POST as periods} from "../app/api/periods/route"
+import {GET as translations} from "../app/api/workspace/translations/route"
 import {GET as roster,POST as organize} from "../app/api/admin/organization/route"
 import {project} from "../../local/model.mjs"
 import {settleEarlierPeriods} from "./period-stages"
@@ -44,6 +45,9 @@ vi.mock("./storage/firestore",()=>{
     FirestorePreconditionError,
     readFirestoreDocument:async(key:string)=>{mock.reads++;return mock.docs.get(key)?.value},
     queryFirestoreCollection:async()=>[],
+    mergeFirestoreFields:async(key:string,fields:Record<string,unknown>)=>{
+      mock.docs.set(key,{value:{...mock.docs.get(key)?.value,...fields},updateTime:String(++mock.clock)})
+    },
     readFirestoreDocumentWithMetadata:async(key:string)=>mock.docs.get(key)??null,
     commitFirestoreDocuments:async(updates:{path:string,value:Record<string,unknown>}[])=>{
       if(mock.conflicts-->0)throw new FirestorePreconditionError()
@@ -55,6 +59,7 @@ vi.mock("./storage/firestore",()=>{
     }
   }
 })
+vi.mock("./okr/translation",()=>({createGoogleCloudTranslator:()=>({warnings:[],translate:async(text:string,lang:string)=>lang+": "+text})}))
 
 const period="2027-q2"
 const as=(name:string)=>{mock.user=name.includes("@")?name:name.toLowerCase()+"@example.org"}
@@ -437,4 +442,26 @@ it("lists what is still missing for administrators, across the turn of a quarter
   const turn=await workspacePending()
   expect(turn).toMatchObject({period:"2027-q3",items:[],closing:[{period,calendarMonth:6}]})
   expect(turn!.closing[0].items.map((g:{id:string})=>g.id).sort()).toEqual(["m","n"])
+})
+
+describe("content in the reader's language",()=>{
+  const read=async(name:string,query:string)=>{as(name);const r=await translations(new NextRequest("https://review.example.org/api/workspace/translations?"+query));return {status:r.status,body:r.ok?await r.json():null}}
+  it("translates what is published, also for people who can only read",async()=>{
+    expect((await publish("Admin",kr("m",a,{home:"eng",master:true,title:"降低误检率"}))).status).toBe(200)
+    expect((await call("LeadA",{type:"draft",scope:"team",unit:a,month:1,rev:0,body:{note:"还没想好"}})).status).toBe(200)
+    const {status,body}=await read("reader@company.example","period="+period+"&lang=en")
+    expect(status).toBe(200)
+    expect(body.texts["降低误检率"]).toBe("en: 降低误检率")
+    expect(JSON.stringify(body)).not.toContain("还没想好")
+    expect(Object.values(mock.docs.get("quarterTranslations/"+period)!.value)).toContain("en: 降低误检率")
+    // Saving goes on from the original.
+    expect((await publish("Admin",{id:"m",title:"降低误检率到 1%"})).status).toBe(200)
+    expect((await read("LeadA","period="+period+"&lang=en")).body.texts).toHaveProperty("降低误检率到 1%")
+  })
+  it("takes a quarter and a language, never a text",async()=>{
+    expect((await read("Admin","period="+period+"&lang=fr")).status).toBe(400)
+    expect((await read("Admin","period=../okrAdmin&lang=en")).status).toBe(400)
+    expect((await read("Admin","period=2031-q1&lang=en")).status).toBe(404)
+    expect((await read("someone@elsewhere.example","period="+period+"&lang=en")).status).toBe(403)
+  })
 })

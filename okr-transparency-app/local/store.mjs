@@ -595,6 +595,19 @@ export async function readCalendar(){
  return catalogFor(cfg,entries)
 }
 
+const parsed=new Map()
+/** One quarter as published. Revisions never change, so the last one read of each quarter is kept. */
+export async function readQuarter(period){
+ const head=await readFirestoreDocument(indexKey)
+ const pointer=head?.pointers['quarter-'+period]
+ if(pointer&&parsed.get(period)?.pointer===pointer)return parsed.get(period).db
+ const quarter=pointer?(await readFirestoreDocument(pointer))?.quarter:seed.find(q=>q.id===period)
+ check(quarter,'未找到季度，请刷新')
+ const db=JSON.parse(quarter.body)
+ if(pointer)parsed.set(period,{pointer,db})
+ return db
+}
+
 // Admin read model. Do not open a simulated session or write a workspace on GET.
 export async function workspaceRoster(period,config,month=1){
  const head=await readFirestoreDocument(indexKey)

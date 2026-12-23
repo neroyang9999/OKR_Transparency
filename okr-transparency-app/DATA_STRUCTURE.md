@@ -385,7 +385,8 @@ type UserFeedback = {
 | `/api/admin/organization` | GET/POST | 季度组织 | 按季度查看和调整团队、负责人和成员 |
 | `/api/admin/pending` | GET | 工作台待更新名单 | 仅系统管理员；工作台未启用时返回 404 |
 | `/api/periods` | GET/POST | 季度目录 | 列出全部季度；创建、启动、收尾和锁定 |
-| `/api/workspace` | POST | 季度工作台 | 2027 Q1 起的全部读写 |
+| `/api/workspace` | POST | 季度工作台 | 2027 Q1 起的全部读写，译文除外 |
+| `/api/workspace/translations` | GET | 季度内容的译文 | 传季度和语言，返回已发布内容的译文，没有的当场翻译并存下。能看工作台的人都能读，不能提交文本 |
 | `/api/engineering/month` | GET/PUT | 工程月报 | 只接受 2026 年 12 月 |
 
 ## 12. 对接建议
@@ -425,6 +426,7 @@ type UserFeedback = {
 | --- | --- | --- | --- |
 | `quarterWorkspace/index` | 季度工作台 `local/store.mjs`，每次保存都更新 | 2027 Q1 起 | 不能 |
 | `quarterRevisions/{id}` | 季度工作台，每次保存新增一份，不覆盖旧的 | 2027 Q1 起 | 不能。索引指向这些文档，少一份当前版本工作台就打不开 |
+| `quarterTranslations/{period}` | 有人用另一种语言打开季度工作台时补上译文，字段名是目标语言加原文的哈希 | 2027 Q1 起 | 不能。删掉也不丢内容，下次打开会重新翻译 |
 | `engineeringMonths/2026-q4` | 工程月报的 12 月填报 `src/lib/engineering/live-months.ts` | 仅 2026 年 12 月 | 不能。10 月和 11 月在镜像的私有快照里 |
 | `okrAdmin/config` | 管理后台、AP 名册同步；启动工作台季度时同步旧季度的阶段 | 账号和设置不分季度；季度阶段和团队只管 2026 Q4 及以前 | 不能 |
 | `okrAdmin/apRoster` | AP 名册同步 | 不分季度 | 不能 |
@@ -472,7 +474,7 @@ gcloud firestore databases restore --project="$PROJECT" \
 
 `--destination-database` 必须是没用过的库名。新库和原库在同一区域。核对时在隔离环境把 `FIRESTORE_DATABASE_ID` 设为新库名，不要改生产服务的环境变量。
 
-写回生产没有现成脚本。`gcloud firestore export` 和 `gcloud firestore import` 可以按集合搬运，但导入会覆盖同名文档，且不会删除多出来的文档。`quarterWorkspace` 和 `quarterRevisions` 必须来自同一时间点，一起搬。
+写回生产没有现成脚本。`gcloud firestore export` 和 `gcloud firestore import` 可以按集合搬运，但导入会覆盖同名文档，且不会删除多出来的文档。`quarterWorkspace` 和 `quarterRevisions` 必须来自同一时间点，一起搬。`quarterTranslations` 只是译文缓存，不必搬。
 
 官方说明：[时间点恢复](https://docs.cloud.google.com/firestore/native/docs/use-pitr)、[备份与恢复](https://docs.cloud.google.com/firestore/native/docs/backups)、[导出与导入](https://docs.cloud.google.com/firestore/native/docs/manage-data/export-import)。
 

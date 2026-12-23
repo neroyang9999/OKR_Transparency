@@ -13,7 +13,7 @@ function render(stage: string, rows: object[]) {
     rows, scopeRows: rows, teams: [{ id: "a", name: "Team A" }], month: 1, english: false, tab: "plan", meeting: false,
     setMeeting() {}, filter: { status: "all" }, setFilter() {}, open() {}, canPlan: false, actor: "Reader", mayFill:()=>false, master: true,
     db: { stage, reports: [], events: [] }, period: "2027-q1", periodLabel: "2027 Q1", phaseLabel: "", drafts: {},
-    monthLabel: (month: number) => month + " 月", calendarMonth: (month: number) => month, openGoal() {}
+    monthLabel: (month: number) => month + " 月", calendarMonth: (month: number) => month, openGoal() {}, tr: (text: string) => text
   };
   return renderToStaticMarkup(<Engineering ctx={ctx}/>);
 }

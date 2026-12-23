@@ -14,7 +14,8 @@ import { Badge } from "@/components/ui/badge";
 import { getTeamPageAccess } from "@/lib/team-quarters";
 import { visibleQuarterRecords } from "@/lib/team-organization";
 import { loadPersonNames } from "@/lib/admin/person-names";
-import { hrefWithLang, normalizeLang, t, translateText, type Lang } from "@/lib/i18n";
+import { hrefWithLang, t, translateText, type Lang } from "@/lib/i18n";
+import { requestLanguage } from "@/lib/request-language";
 import { getPopulatedOkrDetailFields } from "@/lib/okr/detail-fields";
 import { readPeriodRecords } from "@/lib/okr/drafts";
 import { readProgressNotesForObjective, type ProgressNote } from "@/lib/okr/progress-notes";
@@ -32,7 +33,7 @@ export default async function OkrDetailPage({
   const [{ id }, query] = await Promise.all([params, searchParams]);
   if(query.period && await opensWorkspace(query)) redirect("/?"+new URLSearchParams({period:query.period,detail:id,...(query.lang?{lang:query.lang}:{})}))
   const pageAccess = await getTeamPageAccess(query.period);
-  const lang = normalizeLang(query.lang);
+  const lang = await requestLanguage(query.lang, pageAccess.adminConfig.settings.defaultLanguage);
   if (!pageAccess.access) {
     return (
       <AppShell active="teams" hideNavigation>
@@ -46,7 +47,7 @@ export default async function OkrDetailPage({
   const viewerPeriods = periodsForViewer(adminConfig, pageAccess.access.role);
   const period = resolveViewerPeriod(query.period, adminConfig, pageAccess.access.role);
   if (okrId.startsWith(`ENG-${period}-`) && (await engineeringTargets(period, false)).some(row => row.okr_id === okrId)) {
-    redirect(quarterHref(period, lang === "en"));
+    redirect(quarterHref(period));
   }
   const records = visibleQuarterRecords(period, await readPeriodRecords(period) ?? []);
   const record = records.find((item) => item.okr_id === okrId);

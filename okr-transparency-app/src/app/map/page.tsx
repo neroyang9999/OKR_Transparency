@@ -10,7 +10,8 @@ import { resolveTeamOwner, teamOwnerDisplayNames } from "@/lib/admin/team-owners
 import { getTeamPageAccess } from "@/lib/team-quarters";
 import { engineeringTargets, referencesMaster } from "@/lib/engineering/team-targets";
 import { readPeriodRecords } from "@/lib/okr/drafts";
-import { hrefWithLang, normalizeLang, t, type Lang } from "@/lib/i18n";
+import { hrefWithLang, t, type Lang } from "@/lib/i18n";
+import { requestLanguage } from "@/lib/request-language";
 import { periodLabel } from "@/lib/periods";
 import { periodsForViewer, resolveViewerPeriod } from "@/lib/period-stages";
 import { PeriodStageTag } from "@/components/period-switcher";
@@ -35,7 +36,7 @@ export default async function MapPage({
     );
   }
 
-  const lang = normalizeLang(params.lang);
+  const lang = await requestLanguage(params.lang, pageAccess.adminConfig.settings.defaultLanguage);
   const configuredPeriods = periodsForViewer(pageAccess.adminConfig, pageAccess.access.role);
   const selectedPeriod = resolveViewerPeriod(params.period, pageAccess.adminConfig, pageAccess.access.role);
   const { teams, users } = pageAccess.adminConfig;

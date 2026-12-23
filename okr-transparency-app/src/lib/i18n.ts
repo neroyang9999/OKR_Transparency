@@ -6,11 +6,15 @@ export function normalizeLang(lang?: string): Lang {
   return lang === "en" ? "en" : "zh";
 }
 
+/**
+ * Links carry no language. It follows the person who opens them, see language.ts.
+ * `lang` is what the linking page is shown in and stays out of the address.
+ */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function hrefWithLang(href: string, lang: Lang) {
   const [path, query = ""] = href.split("?");
   const params = new URLSearchParams(query);
-  if (lang === "en") params.set("lang", "en");
-  else params.delete("lang");
+  params.delete("lang");
   const nextQuery = params.toString();
   return nextQuery ? `${path}?${nextQuery}` : path;
 }
