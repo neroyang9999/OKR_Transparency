@@ -4,6 +4,11 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
+- Let members align a personal OKR with the Engineering master, other teams' KRs and colleagues' personal KRs, with their own team listed first. An item that is stopped later no longer blocks saving the plan.
+- Give every step a way back. Whoever may change a KR can stop and restore it, personal KRs included. A team lead can return a master KR claimed by mistake until it has progress. Administrators can correct, stop, restore and hand over anyone's personal KR.
+- Treat the lead and members of Engineering as the CTO and VPs, kept in the admin console under organization. They publish the master, create and start quarters, and can lead master KRs themselves. Closing and archiving stay with administrators. A master KR handed to Engineering no longer falls back to unassigned.
+- Publish a plan while others claim or hand over its KRs. Only fields changed on both sides ask which version to keep.
+- Point team leads to their team plan first, tell members what to write while a quarter is being planned, and list who has no personal OKR yet as an optional reminder.
 - Remember each person's language. Links no longer carry one, so opening a colleague's link does not switch it, and the pages someone moves to stay in the language they chose. Browsers without any Chinese start in English.
 - Show 2027 Q1 goals, criteria, progress and open issues in the reader's language, Chinese or English, with the original at hand. Claiming, handing over, planning, reporting and details are now fully in English too, including the reasons why something could not be saved. A KR typed again in its translated form is recognised as the same one.
 

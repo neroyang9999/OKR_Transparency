@@ -47,6 +47,8 @@ Every user-facing change must first be added under `Unreleased` in `CHANGELOG.md
 
 ## Authentication and Permissions
 
+In the quarter workspace, the lead and the members of Engineering itself are the CTO and the VPs. They publish the master plan, create and start quarters, and can own master KRs. Team leads run their team's plan, members their personal OKRs, and administrators can do all of it.
+
 All OKRs, personal ones included, are visible to everyone with access to the app. JSON APIs, feedback submission, editing, publishing, rollback, and admin configuration require authentication.
 
 Google OAuth is the normal identity source. Configure:

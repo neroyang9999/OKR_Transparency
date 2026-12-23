@@ -1,5 +1,6 @@
 import PersonalAlignment from './PersonalAlignment'
-import {resolveAlignment,teamTargets,validTarget} from './alignment.mjs'
+import {alignmentTargets,resolveAlignment,sameTarget,validTarget} from './alignment.mjs'
+import {clashes,mergePlan,ownEdits,settleRow} from './plan-merge.mjs'
 import {current as workspace,saveDraft,discardDraft,publishDraft,settleDraft,draftConflict,draftReplaced,useDraftStatus,draftKey} from './client'
 import React,{useState} from 'react'
 import {ArrowLeft,Check,ChevronDown,Link2,Plus,Upload,X} from 'lucide-react'
@@ -14,7 +15,6 @@ const action="inline-flex items-center gap-1 text-sm font-medium text-blue-700 h
 const primary="inline-flex h-9 items-center justify-center gap-1.5 rounded-md bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
 const same=(a,b)=>normalize(a)===normalize(b)
 const groupName=(g,master)=>master?g.boardGroup||g.group:g.group
-const visibleFields=(r)=>[r.title.trim(),r.criterion.trim(),r.team,r.owner.trim(),r.weight??'',r.objectiveTarget??null,r.overrideTarget??null,...r.supports]
 function published(g,master){
   return {id:g.id,key:g.id,title:g.title,criterion:g.criterion||'',team:needsTeam(g)?'':g.team,
     ...(g.personal&&g.objectiveTarget?{objectiveTarget:g.objectiveTarget}:{}),
@@ -34,6 +34,19 @@ function AfterReload({run}){
     return ()=>clearTimeout(timer)
   },[run])
   return null
+}
+
+/** What the other person published, next to the choice between the two versions. */
+function Clash({ctx,clash,latest,settle}){
+  const lang=(zh,en)=>ctx.english?en:zh
+  const names={title:['标题','Title'],criterion:['验收标准','Criteria'],group:['目标','Objective'],owner:['负责人','Owner'],weight:['权重','Weight'],supports:['对齐','Alignment'],overrideTarget:['对齐','Alignment']}
+  const shown=f=>f==='supports'||f==='overrideTarget'?'':f==='owner'?latest.owner||lang('跟随 TL','follows the team lead'):
+    f==='weight'?latest.weight===''?lang('等权','equal'):latest.weight+'%':latest[f]?ctx.tr(String(latest[f])):lang('空','empty')
+  return <div className={styles.hint}>
+    <span>{lang('最新内容','Latest')} · {clash.map(f=>[lang(...names[f]||[f,f]),shown(f)].filter(Boolean).join(lang('：',': '))).join(lang('；','; '))}</span>
+    <button className={action} onClick={()=>settle(true)}>{lang('用最新内容','Use the latest')}</button>
+    <button className={action} onClick={()=>settle(false)}>{lang('保留我的修改','Keep mine')}</button>
+  </div>
 }
 
 export default function Planner({ctx}){
@@ -103,22 +116,20 @@ export default function Planner({ctx}){
     setGroups(next);setDirty(true);setWarning('');confirm(false)
     saveDraft(scopeKey,unit,month,{month,groups:next,base:baseline})
   }
-  // Another window may have assigned additional KRs since the last edit.
+  const objectiveName=title=>title.trim()||(!master&&!personal?'团队其他成果':'')
+  // Colleagues claim, hand over and publish while this plan is open. Their changes join it without undoing anything typed here.
   React.useEffect(()=>{
     if(month!==starts||superseded)return
-    const added=source.filter(g=>!byId(base,g.id)&&!groups.some(o=>byId(o.rows,g.id))).map(g=>published(g,master))
-    if(!added.length)return
-    const next=groups.map(o=>({...o,rows:[...o.rows]}))
-    for(const r of added){
-      const dest=next.find(o=>o.title===r.group)
-      if(dest)dest.rows.push(r)
-      else next.push({key:uid(),title:r.group,rows:[r]})
-    }
-    const combined=[...base,...added]
+    const merged=mergePlan(groups,base,source.map(g=>published(g,master)),uid,objectiveName)
+    if(!merged.changed)return
     let mounted=true
-    queueMicrotask(()=>{if(mounted){setBase(combined);if(dirty)persist(next,combined);else setGroups(next)}})
+    queueMicrotask(()=>{if(mounted){setBase(merged.base);if(dirty&&merged.added)persist(merged.groups,merged.base);else setGroups(merged.groups)}})
     return ()=>{mounted=false}
   },[db.rev,month])
+  function settle(row,theirs){
+    const {groups:next,base:known}=settleRow(groups,base,row.key,published(byId(source,row.id),master),theirs,uid,objectiveName)
+    setBase(known);persist(next,known)
+  }
   function modify(index,patch){
     persist(groups.map((o,i)=>i===index?{...o,...patch}:o))
   }
@@ -197,20 +208,22 @@ export default function Planner({ctx}){
     leavePlanner()
   }
   const targetList=master?[]:personal?rows.filter(g=>scopeTeam(g)===unit):rows
-  const options=personal?teamTargets(rows,unit):[]
+  const options=personal?alignmentTargets(rows,ctx.allPersonal,unit,actor):[]
   const potential=master?source:personal?[...targetList,...personalRows]:[...rows,...ctx.candidates]
   const changes=[],issues=[],hints=new Map()
   let created=0,edited=0,changedStandards=0,staged=0
-  const check=(o,r,reason)=>issues.push({group:o.key,row:r?.key,reason})
+  const check=(o,r,reason,more)=>issues.push({group:o.key,row:r?.key,reason,...more})
   const seen=[],seenObjectives=new Set()
   const reported=new Set(db.reports.map(r=>r.id))
   for(const o of groups){
-    const group=o.title.trim()||(!master&&!personal?'团队其他成果':'')
+    const group=objectiveName(o.title)
     const named=normalize(ctx.source(group))
     if(seenObjectives.has(named))check(o,null,lang('同一计划中目标名称重复。请区分名称或合并后再发布。','Two objectives in this plan share a name. Rename or merge them before publishing.'))
     seenObjectives.add(named)
     if(!group)check(o,null,lang('请填写目标 O','Enter the objective'))
-    if(personal&&!validTarget(o.target,options))check(o,null,lang('对齐项已变更，请重新选择团队目标或 KR','The aligned item has changed. Choose a team objective or KR again.'))
+    // What was aligned before stays valid for this plan, even when that item has been stopped or moved since.
+    const aligned=o.rows.map(r=>r.id&&byId(base,r.id)).find(Boolean)?.objectiveTarget
+    if(personal&&!sameTarget(o.target,aligned)&&!validTarget(o.target,options))check(o,null,lang('对齐项已失效，请重新选择目标或 KR','The aligned item is no longer available. Choose an objective or KR again.'))
     const weighted=o.rows.filter(r=>!readOnly(r)&&!byId(ctx.all,r.id)?.terminated)
     if(weighted.some(r=>r.weight!==''&&r.weight!=null)&&(weighted.some(r=>r.weight==null||r.weight===''||Number(r.weight)<0)||Math.abs(weighted.reduce((n,r)=>n+Number(r.weight||0),0)-100)>0.001))check(o,null,lang('请补齐本目标权重，合计 100%，或全部留空等权','Weights under this objective must add up to 100%. Leave them all blank for equal weights.'))
     if(!o.rows.length)check(o,null,lang('每个目标至少需要一条 KR','Each objective needs at least one KR'))
@@ -226,12 +239,12 @@ export default function Planner({ctx}){
       }
       const before=r.id?byId(base,r.id):null
       if(personal&&readOnly(r)&&r.id)continue
-      const fields=visibleFields(personal?{...r,objectiveTarget:o.target}:r)
-      if(before&&before.group===group&&JSON.stringify(visibleFields(before))===JSON.stringify(fields))continue
+      const edits=before?ownEdits(r,group,before):[]
+      if(before&&!edits.length&&(!personal||sameTarget(o.target,before.objectiveTarget)))continue
       const current=byId(source,r.id)
-      if(before&&(!current||JSON.stringify(published(current,master))!==JSON.stringify(before))){
-        check(o,r,lang('原结果已变更，请核对当前版本后重新编辑','The published KR has changed. Check the current version, then edit it again.'));continue
-      }
+      if(before&&!current){check(o,r,lang('这条 KR 已不在本计划中，请移除此行','This KR is no longer part of this plan. Remove the row.'),{gone:true});continue}
+      const clash=before?clashes(r,group,before,published(current,master)):[]
+      if(clash.length){check(o,r,lang('其他人也改了这条 KR，请选择保留哪一版。','Someone else changed this KR too. Choose which version to keep.'),{clash});continue}
       if(!title){check(o,r,lang('请补充关键结果，或移除空行','Enter the key result or remove the empty row'));continue}
       if(readOnly(r)){
         if(canAssign(r)&&before&&r.owner!==before.owner&&(!r.owner||teamMembers(ctx,unit).includes(r.owner))){
@@ -250,15 +263,20 @@ export default function Planner({ctx}){
       }
       const owner=personal?actor:r.owner
       if(!personal&&owner&&owner!==before?.owner&&!teamMembers(ctx,r.team).includes(owner))check(o,r,lang('请重新选择主责团队内的负责人','Choose an owner from the lead team'))
-      if(personal&&!validTarget(r.overrideTarget,options,true))check(o,r,lang('对齐项已变更，请重新选择','The aligned item has changed. Choose it again.'))
+      if(personal&&!sameTarget(r.overrideTarget,before?.overrideTarget)&&!validTarget(r.overrideTarget,options,true))check(o,r,lang('对齐项已失效，请重新选择','The aligned item is no longer available. Choose it again.'))
       const alignment=personal?{overrideTarget:r.overrideTarget??null}:{}
       if(personal&&JSON.stringify(before?.objectiveTarget??null)!==JSON.stringify(o.target??null)){
         alignment.objectiveTarget=o.target??null
       }
-      if(!master&&r.supports.some(id=>!byId(targetList,id)))check(o,r,lang('对齐目标已变更，请重新选择','The aligned KR has changed. Choose it again.'))
+      if(!master&&r.supports.some(id=>!byId(targetList,id)&&!before?.supports.includes(id)))check(o,r,lang('对齐目标已变更，请重新选择','The aligned KR has changed. Choose it again.'))
       if(r.id){
-        const patch={id:r.id,group,title,criterion,weight:r.weight==null||r.weight===''?null:Number(r.weight)}
-        if(!master)patch.supports=r.supports
+        // Only what was edited here. Anything else may have been changed by a colleague in the meantime.
+        const patch={id:r.id}
+        if(edits.includes('group'))patch.group=group
+        if(edits.includes('title'))patch.title=title
+        if(edits.includes('criterion'))patch.criterion=criterion
+        if(edits.includes('weight'))patch.weight=r.weight==null||r.weight===''?null:Number(r.weight)
+        if(!master&&(personal||edits.includes('supports')))patch.supports=r.supports
         if(!personal&&owner!==before.owner)Object.assign(patch,{mode:owner?'person':'lead',owner})
         if(personal)Object.assign(patch,{...alignment,home:unit,team:unit,personal:true,master:false,mode:'person',owner:actor})
         if(reported.has(r.id)&&rewords(before,{title,criterion})){
@@ -303,7 +321,7 @@ export default function Planner({ctx}){
     publish(again.attempt)
   }
   const conflict=status==='conflict'&&draftConflict(key)
-  function settle(keepMine){
+  function keepDraft(keepMine){
     if(keepMine)saveDraft(scopeKey,unit,month,{month,groups,base})
     settleDraft(key,keepMine)
     if(!keepMine)ctx.setPlanning({...planning,reset:(planning.reset||0)+1})
@@ -335,7 +353,7 @@ export default function Planner({ctx}){
       </div>
     </header>
     <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-slate-600">
-      <span>{ctx.english?(personal?'Align each objective to a team objective or KR. Its KRs follow by default unless overridden.':master?'Select the lead team and optionally a member. Teams align after publication.':'Use the shared result for the same delivery, or link an independent result.'):personal?'每个目标可对齐本组的 O 或 KR。下方 KR 默认跟随，单独设置后不受目标调整影响。':
+      <span>{ctx.english?(personal?'Align each objective with your team first. The master, other teams and colleagues are available too. Its KRs follow by default unless overridden.':master?'Select the lead team and optionally a member. Teams align after publication.':'Use the shared result for the same delivery, or link an independent result.'):personal?'优先对齐本组的 O 或 KR，也可以对齐工程总表、其他团队或同事的 KR。下方 KR 默认跟随目标，也可以单独设置。':
         master?'选择主责团队后默认由该组 TL 负责，可改选组员。发布后，团队在「团队 OKR」中承接或对齐。':'可独立制定，也可关联已有结果。同一项交付直接从总表承接，不用重填。'}</span>
       {personal&&enrolled.length>1&&<label>{lang('所属团队','Team')} <select aria-label={lang('所属团队','Team')} className={btn} value={unit} onChange={e=>ctx.setPlanning({...planning,unit:e.target.value})}>
         <option value="" disabled>{lang('选择团队','Choose team')}</option>{enrolled.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>}
@@ -347,8 +365,8 @@ export default function Planner({ctx}){
     {conflict&&<div role="alert" className={styles.review}>
       <div><h2>{conflict.author&&conflict.author!==actor?lang(conflict.author+' 更新了这份草稿',conflict.author+' changed this draft'):lang('这份草稿在另一个窗口里改过','This draft was changed in another window')}</h2>
         <p>{lang('两边内容不同，请选择保留哪一份。另一份将被替换。','The two versions differ. Choose the one to keep. The other will be replaced.')}</p></div>
-      <div className="flex flex-wrap gap-2"><button className={btn} onClick={()=>settle(false)}>{lang('改用最新草稿','Use their version')}</button>
-        <button className={primary} onClick={()=>settle(true)}>{lang('保留本页内容','Keep this page')}</button></div>
+      <div className="flex flex-wrap gap-2"><button className={btn} onClick={()=>keepDraft(false)}>{lang('改用最新草稿','Use their version')}</button>
+        <button className={primary} onClick={()=>keepDraft(true)}>{lang('保留本页内容','Keep this page')}</button></div>
     </div>}
     {status==='signin'&&<p role="alert" className="text-sm text-red-700">{lang('登录已过期。请在新标签页打开本站登录，再回到这里，草稿会自动保存。','Your sign-in expired. Sign in on a new tab of this site, then return here. The draft saves itself.')}</p>}
     {!canAdd?<p className="rounded-lg border border-border bg-white p-6">{unit?lang('当前没有编辑此计划的权限，请返回查看。','You cannot edit this plan. Go back to view it.'):lang('请先选择目标所属团队。','Choose a team first.')}</p>:
@@ -381,7 +399,7 @@ export default function Planner({ctx}){
             <button className="text-slate-500" aria-label={folded?lang('展开','Expand'):lang('收起','Collapse')} aria-expanded={!folded} onClick={()=>toggle(o.key)}><ChevronDown className={folded?'rotate-180':''} size={17}/></button>
           </div>
           {!folded&&<>
-            {personal&&<PersonalAlignment team={team} groups={options} english={ctx.english} tr={ctx.tr} parent={o.target}
+            {personal&&<PersonalAlignment team={team} teams={teams} groups={options} english={ctx.english} tr={ctx.tr} parent={o.target}
               expanded={lookup===o.key} toggle={show=>setLookup(show?o.key:'')}
               choose={target=>modify(i,{target})}/>}
             {!!o.rows.length&&<div className={styles.labels} data-master={master} data-personal={personal}>
@@ -428,7 +446,7 @@ export default function Planner({ctx}){
                       {r.owner===lead&&<option value={lead} disabled>{lead}{lang('（已指定）',' (assigned)')}</option>}
                     </select>)}
                   <div className="flex items-center justify-between gap-2 py-2">
-                    {personal&&!locked?<PersonalAlignment team={team} groups={options} english={ctx.english} tr={ctx.tr} parent={o.target} row={r}
+                    {personal&&!locked?<PersonalAlignment team={team} teams={teams} groups={options} english={ctx.english} tr={ctx.tr} parent={o.target} row={r}
                       expanded={lookup===r.key} toggle={show=>setLookup(show?r.key:'')}
                       choose={overrideTarget=>change({overrideTarget,supports:[]})}/>:!master&&(!locked?<button className={action} onClick={()=>{setLookup(lookup===r.key?'':r.key);search('')}}><Link2 size={14}/>{lang('对齐','Align')}{r.supports.length||''}</button>:<span className="text-slate-500">{r.stage?lang('待发布','Draft'):lang('已共用','Shared')}</span>)}
                     {(!r.id||r.stage)&&<button aria-label={lang('移除 KR '+(j+1),'Remove KR '+(j+1))} className="text-slate-500" onClick={()=>{
@@ -442,6 +460,11 @@ export default function Planner({ctx}){
                   <input type="checkbox" checked={r.restated??retargets(byId(base,r.id),r)} onChange={e=>change({restated:e.target.checked})}/>
                   {lang('验收标准有实质变化，已填进展需要复核','The target itself changed. Submitted progress needs a review')}</label>}
                 {dirty&&issue&&!hint&&<p className="mt-1 text-xs text-amber-800">{issue.reason}</p>}
+                {dirty&&issue?.clash&&<Clash ctx={ctx} clash={issue.clash} latest={published(byId(source,r.id),master)} settle={theirs=>settle(r,theirs)}/>}
+                {dirty&&issue?.gone&&<button className={action+' mt-1'} onClick={()=>{
+                  const nextRows=o.rows.filter(k=>k!==r), known=base.filter(b=>b.id!==r.id)
+                  setBase(known);persist(nextRows.length||groups.length===1?groups.map(x=>x===o?{...o,rows:nextRows.length?nextRows:[fresh()]}:x):groups.filter(x=>x!==o),known)
+                }}>{lang('移除此行','Remove this row')}</button>}
                 {!master&&!personal&&r.supports.map(id=><span className="mr-3 inline-flex items-center gap-1 text-xs text-blue-700" key={id}>{lang('支持','Supports')} · {ctx.tr(byId(targetList,id)?.title||'')||lang('目标已变更','KR changed')}
                   {!locked&&<button aria-label={lang('取消对齐','Remove alignment')} onClick={()=>change({supports:r.supports.filter(x=>x!==id)})}><X size={13}/></button>}</span>)}
                 {ownTarget&&!r.id&&<div className={styles.hint}><span>{lang('你已负责此团队 KR。若是同一项交付，直接更新原项即可。','You own this KR. Update it directly for the same deliverable.')}</span>

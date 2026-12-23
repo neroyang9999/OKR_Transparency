@@ -2,7 +2,7 @@ import Copy from './Copy'
 import {current as currentWorkspace,discardDraft} from './client'
 import React,{createContext,useContext,useEffect,useState} from 'react'
 import {Target,CheckCheck,Clock3,Flag,GitPullRequest,ArrowRight,ChevronDown,ChevronRight,Search,Link2,ArrowRightLeft,Plus,Pencil,UsersRound,FileText,RotateCcw,Inbox,CheckCircle2,ClipboardCheck,TriangleAlert,ArrowDownToLine,CornerDownRight,X,PenLine,Layers3,ArrowUpRight} from 'lucide-react'
-import {required,due,canConfirm,acceptanceConflict,kindLabel,periodName,byId,clean,months,canWrite,attention,watch,needsTeam,project,leads,filed,scopeTeam,planOwner} from './model.mjs'
+import {teamMembers,required,due,canConfirm,acceptanceConflict,kindLabel,periodName,byId,clean,months,canWrite,attention,watch,needsTeam,project,leads,filed,scopeTeam,planOwner} from './model.mjs'
 
 import Transfer from './Transfer.jsx'
 import Org from './Org.jsx'
@@ -100,14 +100,18 @@ function Overview(){
   </section>
 }
 function Detail({g}){
-  const {change,editable,reassignable,db,teams,rows,open,go,month,manager,actor,transfer,modal,home,meeting:ctxMeeting,monthLabel,canPlan,follow,power,mayFill}=useApp()
+  const {change,editable,reassignable,db,teams,rows,all,open,go,month,manager,actor,transfer,modal,home,meeting:ctxMeeting,monthLabel,canPlan,follow,power,mayFill}=useApp()
   const {english,text,say,original}=useWords()
   const history=db.reports.filter(r=>r.id===g.id).reverse().sort((a,b)=>b.month-a.month)
-  const related=rows.filter(r=>r.supports.includes(g.id))
+  const related=(g.personal?all.filter(r=>r.personal):rows).filter(r=>r.supports.includes(g.id))
   const events=db.events.filter(e=>e.affected.includes(g.id)||e.changes.some(c=>c.id===g.id))
   const canUpdate=mayFill(g)
-  const canManage=!g.personal&&(manager||canPlan&&g.master||leads(teams,actor,g.team)&&g.latestTeam===g.team&&g.latestLead===actor)
-  const canEdit=g.personal?g.owner===actor:manager||canPlan&&g.home==='eng'||g.home===g.team&&leads(teams,actor,g.home)
+  const leading=leads(teams,actor,g.team)&&g.latestTeam===g.team&&g.latestLead===actor
+  const canManage=manager||!g.personal&&(canPlan&&g.master||leading)
+  // Whoever may change a KR may stop it and bring it back.
+  const canStop=g.personal?g.owner===actor||manager:g.master?canPlan:canManage
+  const canReturn=g.master&&g.home==='eng'&&!needsTeam(g)&&!g.terminated&&(canPlan||leading&&!history.length)
+  const canEdit=g.personal?g.owner===actor||manager:manager||canPlan&&g.home==='eng'||g.home===g.team&&leads(teams,actor,g.home)
   const claimTeam=canPlan?g.suggest:home?.id
   const readonly=db.stage==='locked'||modal.back?.kind==='meeting'||ctxMeeting
   return <div className="stack">
@@ -121,6 +125,10 @@ function Detail({g}){
       {g.editors.length>0&&<div><Copy en="Contributors">月报协作人</Copy>　{g.editors.join(text('、',', '))}</div>}
       <div className="row">
         {!readonly&&reassignable&&canManage&&!needsTeam(g)&&!g.terminated&&<button className="link" onClick={()=>transfer(g.id)}><ArrowRightLeft size={14}/><Copy en="Hand over">交接负责人</Copy></button>}
+        {canReturn&&!readonly&&editable&&<button className="link" onClick={()=>{
+          if(window.confirm(text('退回后这条 KR 重新待分配，'+tname(teams,g.team)+' 不再负责，其他团队可以承接。确认退回？','This KR becomes unassigned and '+tname(teams,g.team,english)+' no longer leads it. Another team can claim it. Return it?')))
+            change({action:'return',unit:g.team,label:g.title+' · '+tname(teams,g.team)+' 退回，待重新分配',changes:[{id:g.id,team:'eng',awaiting:true,suggest:'',mode:'lead',owner:'',editors:[]}]})
+        }}><RotateCcw size={13}/><Copy en="Return to unassigned">退回待承接</Copy></button>}
         {!readonly&&g.team!=='eng'&&<button className="link" onClick={()=>go('team',{team:g.team})}><Copy en="Team page">查看团队</Copy> <ArrowUpRight size={15}/></button>}
         {!readonly&&editable&&canEdit&&!g.terminated&&<button className="link" onClick={()=>open('edit',g.id)}><Pencil size={13}/>{g.master?text('编辑目标','Edit OKR'):text('编辑目标与关联','Edit OKR and links')}</button>}
       </div>
@@ -152,8 +160,11 @@ function Detail({g}){
       {canUpdate&&<button className={'btn '+(needsTeam(g)?'':'primary')} onClick={()=>open('quick',g.id)}><PenLine/>{g.review?(english?'Review':'复核'):g.report?(english?'Edit':'修正'):canWrite(g,actor)?(english?'Update':'填写'):(english?'File':'代填')} {monthLabel(month)}<Copy en=" progress">进展</Copy></button>}
       {editable&&canPlan&&g.master&&!needsTeam(g)&&!g.terminated&&<button className="btn" onClick={()=>open('place',g.id)}>{g.home==='eng'?text('下放至团队','Move to team'):text('移出总表','Remove from master')}</button>}
     </div>}
-    {g.terminated?<p className="hint">{text('已终止','Stopped')} · {say(g.reason)}</p>:!readonly&&editable&&!g.personal&&(g.master?canPlan:canManage)&&<button className="link" onClick={()=>{
-      const reason=window.prompt(text('从 '+monthLabel(month)+'起停止计入应更新，保留此前进展和未解决事项。请填写终止原因。','No update will be due from '+monthLabel(month)+'. Earlier progress and open issues are kept. Enter the reason for stopping this KR.'))?.trim()
+    {g.terminated?<div className="row"><p className="hint">{text('已终止','Stopped')} · {say(g.reason)}</p>{!readonly&&editable&&canStop&&<button className="link" onClick={()=>{
+      if(window.confirm(text('从 '+monthLabel(month)+'起恢复这条 KR？之前的进展和记录都保留。','Restore this KR from '+monthLabel(month)+'? Earlier progress and records are kept.')))
+        change({action:'restore',unit:g.team,label:g.title+' · 恢复',changes:[{id:g.id,terminated:false}]})
+    }}><RotateCcw size={13}/><Copy en="Restore KR">恢复 KR</Copy></button>}</div>:!readonly&&editable&&canStop&&<button className="link" onClick={()=>{
+      const reason=window.prompt(text('从 '+monthLabel(month)+'起停止计入应更新，保留此前进展和未解决事项，之后可以恢复。请填写终止原因。','No update will be due from '+monthLabel(month)+'. Earlier progress and open issues are kept, and you can restore it later. Enter the reason for stopping this KR.'))?.trim()
       if(reason)change({action:'terminate',unit:g.team,label:g.title+' · 终止 · '+reason,changes:[{id:g.id,terminated:true,reason}]})
     }}><Copy en="Stop KR">终止 KR</Copy></button>}
     {g.sourceOwner&&<div className="box stack tight">
@@ -164,8 +175,8 @@ function Detail({g}){
     {raw(g).length>0&&<details><summary>{text('查看 Q1 英文原文','View the Q1 source text')}</summary>{raw(g).map((v,i)=><p className="whitespace-pre-line" key={i}>{v}</p>)}</details>}
     {g.personal&&g.alignedObjectiveId&&<section><h3><Copy en="Team objective">对齐的团队目标</Copy></h3>
       <p>{say(rows.find(r=>r.team===g.team&&r.objectiveId===g.alignedObjectiveId)?.group)||<Copy en="Target changed">原目标已变更</Copy>}</p></section>}
-    {g.supports.length>0&&<section><h3>{g.personal?text('对齐的团队结果','Aligned team results'):text('支持的目标','Supports')}</h3>{g.supports.map(id=><Relation key={id} x={byId(rows,id)}/>)}</section>}
-    {related.length>0&&<section><h3>{text('团队支持 · 独立验收','Supporting KRs · Accepted separately')}</h3>{related.map(x=><Relation key={x.id} x={x}/>)}</section>}
+    {g.supports.length>0&&<section><h3>{g.personal?text('对齐','Aligned with'):text('支持的目标','Supports')}</h3>{g.supports.map(id=>byId(all,id)).filter(Boolean).map(x=><Relation key={x.id} x={x}/>)}</section>}
+    {related.length>0&&<section><h3>{g.personal?text('与这条对齐的个人 KR','Personal KRs aligned with this one'):text('团队支持 · 独立验收','Supporting KRs · Accepted separately')}</h3>{related.map(x=><Relation key={x.id} x={x}/>)}</section>}
     <section><h3>{text('季度进展','Quarterly progress')}</h3>
       {months.map(m=>{
         const r=history.find(h=>h.month===m)
@@ -192,10 +203,11 @@ function Person({name}){
 function Relation({x}){
   const {teams,openGoal}=useApp()
   const words=useWords(), {english,text,say}=words
-  return <button className="option" onClick={()=>openGoal(x.id)}><div><b>{say(x.title)}</b><p>{tname(teams,x.team,english)} · {x.exempt?text('已验收','Accepted'):say(x.report?.actual)||text('本月待更新','Pending this month')}{watch(x)&&<span className="warning-line"> · {x.review?text('待复核','Needs review'):openText(x,x.decision?'decision':'risk',words)}</span>}</p></div><ChevronRight size={15}/></button>
+  return <button className="option" onClick={()=>openGoal(x.id)}><div><b>{say(x.title)}</b><p>{[x.personal&&x.owner,!needsTeam(x)&&tname(teams,x.team,english),
+    needsTeam(x)?text('待分配','Unassigned'):x.exempt?text('已验收','Accepted'):x.terminated?text('已终止','Stopped'):say(x.report?.actual)||(x.stage==='setting'?text('制定中','Planning'):text('本月待更新','Pending this month'))].filter(Boolean).join(' · ')}{watch(x)&&<span className="warning-line"> · {x.review?text('待复核','Needs review'):openText(x,x.decision?'decision':'risk',words)}</span>}</p></div><ChevronRight size={15}/></button>
 }
 function Info(){
-  const {modal,open,go,db,all,rows,teams,actor,period,canPlan,monthLabel,english,notify,close}=useApp()
+  const {modal,open,go,db,all,rows,allPersonal,teams,actor,period,canPlan,monthLabel,english,notify,close}=useApp()
   const {text,say}=useWords()
   const [q,setQ]=useState('')
   if(modal.kind==='source')return <div className="stack">
@@ -211,7 +223,15 @@ function Info(){
   if(modal.kind==='teamReview')return <div className="stack">{teams.filter(t=>t.id!=='eng'&&(canPlan||t.lead===actor||teams.find(s=>s.id===t.parent)?.lead===actor)).map(t=>{
     const assigned=rows.filter(r=>r.team===t.id&&!r.terminated)
     const drafts=currentWorkspace().drafts['team:'+t.id]
-    return <div className="option" key={t.id}><div><b>{t.name}</b><p>{t.lead} · {text(assigned.length+' KR',plural(assigned.length,'KR'))} · {assigned.filter(r=>r.master).length} <Copy en="shared">条共用</Copy></p></div>
+    // A reminder only. Nobody has to write personal OKRs.
+    const members=teamMembers({teams},t.id).filter(n=>n!==t.lead)
+    const missing=members.filter(n=>!allPersonal.some(g=>g.owner===n&&g.team===t.id&&!g.terminated))
+    return <div className="option" key={t.id}><div><b>{t.name}</b><p>{t.lead} · {text(assigned.length+' KR',plural(assigned.length,'KR'))} · {assigned.filter(r=>r.master).length} <Copy en="shared">条共用</Copy></p>
+      {members.length>0&&<p>{text('个人 OKR ','Personal OKRs ')}{members.length-missing.length}/{members.length}{text(' 人','')}
+        {missing.length>0&&<>　<button className="link" title={missing.join(text('、',', '))} onClick={async()=>{
+          try{await navigator.clipboard.writeText(missing.join(text('、',', ')));notify(text('已复制 '+missing.length+' 位还没写的成员','Copied '+plural(missing.length,'name')))}
+          catch{notify(missing.join(text('、',', ')))}
+        }}>{text('复制还没写的名单','Copy who has not written yet')}</button></>}</p>}</div>
      <span>{drafts?.body?(assigned.some(r=>!r.master)?<Copy en="Published · pending edits">已发布，有未发布修改</Copy>:<Copy en="Draft">草稿中</Copy>):assigned.some(r=>!r.master)?<Copy en="Published">已发布</Copy>:assigned.length?<Copy en="Assigned">已承接</Copy>:<Copy en="No plan">未制定</Copy>}</span>
      <button className="link" onClick={()=>go('team',{team:t.id})}><Copy en="View">查看</Copy></button></div>
   })}</div>
@@ -241,8 +261,8 @@ function Info(){
   return <div className="stack">
     <h3><Copy en="Where to start">本季度从哪里开始？</Copy></h3>
     <div className="box stack tight">
-      <b>{text('工程负责人 · 工程总表','Engineering lead · Engineering master')}</b>
-      <p>{text('管理员新建季度后，进入「制定 OKR」。可以直接分组填写多个目标，也可以批量导入，核对草稿后一次发布。指定主责团队后自动进入团队页，未分配的由 TL 承接。','After an admin creates the quarter, open "Plan OKRs". Enter several objectives at once or import them in bulk, check the draft, then publish everything together. A KR with a lead team appears on that team\'s page. Team leads claim the unassigned ones.')}</p>
+      <b>{text('CTO/VP · 工程总表','CTO/VP · Engineering master')}</b>
+      <p>{text('新建季度后，进入「制定 OKR」。可以直接分组填写多个目标，也可以批量导入，核对草稿后一次发布。指定主责团队后自动进入团队页，未分配的由 TL 承接。','After creating the quarter, open "Plan OKRs". Enter several objectives at once or import them in bulk, check the draft, then publish everything together. A KR with a lead team appears on that team\'s page. Team leads claim the unassigned ones.')}</p>
       <button className="link" onClick={()=>open('period')}><Copy en="Switch quarter">切换季度</Copy> <ArrowRight size={14}/></button>
     </div>
     <div className="box stack tight">
@@ -252,12 +272,12 @@ function Info(){
     </div>
     <div className="box stack tight">
       <b>{text('成员 · 我的行动','Member · My actions')}</b>
-      <p>{text('团队已分给你的 KR 直接更新。自己的成果点「新增个人 OKR」，可以直接写或批量导入，按需选择支持的团队 KR。个人进展单独记录，不影响团队完成度。','Update the KRs your team has assigned to you. For your own results, select "New personal OKR", then write them or import them in bulk. You can choose the team KRs they support. Personal progress is recorded separately and does not affect team completion.')}</p>
+      <p>{text('团队已分给你的 KR 直接更新。自己的成果点「新增个人 OKR」，可以直接写或批量导入，优先对齐本组目标，也可以对齐总表、其他团队或同事的 KR。个人进展单独记录，不影响团队完成度。','Update the KRs your team has assigned to you. For your own results, select "New personal OKR", then write them or import them in bulk. Align them with your team first. The master, other teams and colleagues are available too. Personal progress is recorded separately and does not affect team completion.')}</p>
       <button className="link" onClick={()=>go('my')}><Copy en="My actions">查看我的行动</Copy> <ArrowRight size={14}/></button>
     </div>
     <p>{text('所有 KR 按月更新。交付验收后，在 KR 详情点击「确认验收完成」，次月起免更新。仅填写 100% 不会停止月更。未解决的风险和待决策事项会持续保留。','Every KR is updated monthly. Once a delivery is accepted, select "Accept delivery" in the KR details and no update is due from the next month. Entering 100% does not stop monthly updates. Open risks and decisions stay until they are resolved.')}</p>
     <p>{text('按月份填写实际结果，单条或批量提交均可。草稿不计入更新数，确认无变化或填入 0% 都算已更新。完成度另看验收标准。','Enter the actual result for each month, one KR at a time or in bulk. Drafts do not count as updated. Confirming no change or entering 0% does. Completion is judged against the acceptance criteria.')}</p>
-    <p className="hint">{text('新季度计划发布后，由管理员在季度管理中选择「开始执行」。','After the plan for a new quarter is published, an administrator opens "Quarters" in the account menu and selects "Start quarter".')}</p>
+    <p className="hint">{text('新季度计划发布后，由 CTO/VP 或管理员在工程总表点击「开始执行」。','After the plan for a new quarter is published, the CTO, a VP or an administrator selects "Start quarter" on the Engineering page.')}</p>
     <div className="row"><button hidden={!currentWorkspace().simulated} className="btn" onClick={()=>open('identity')}><Copy en="Switch role">切换模拟身份</Copy></button>
     {period==='2027-q1'&&<button className="btn" onClick={()=>open('source')}><FileText/>{text('查看 Q1 原文','View Q1 source')}</button>}</div>
   </div>

@@ -140,7 +140,7 @@ export function project(db,month,privateOwner){
   const {teams,plans,changes}=current
   const latest=month===3?current:planAt(db,3)
   const latestPlans=new Map(latest.plans.map(g=>[g.id,g]))
-  const latestDirector=byId(latest.teams,'eng')?.lead
+  const latestDirectors=teamMembers(latest,'eng')
   const rows=plans.map(g=>{
     const last=latestPlans.get(g.id)
     const latestLead=byId(latest.teams,last.team)?.lead
@@ -154,7 +154,7 @@ export function project(db,month,privateOwner){
     const result=state.accepted||report||previous
     const finalScore=result?.criteriaKey===criteriaKey?result.pct:null
     return {...g,...state,stage:db.stage,archived:!!db.archive,last:result,finalScore,owner:g.mode==='lead'?(needsTeam(g)?'':byId(teams,g.team)?.lead||''):g.owner,report,previous,criteriaKey,review,canReuse,
-      latestOwner,latestLead,latestTeam:last.team,latestDirector}
+      latestOwner,latestLead,latestTeam:last.team,latestDirectors}
   })
   const active=rows.filter(g=>!g.candidate&&g.team!=='pending')
   const people=clean([...(db.people||[]),...teams.map(t=>t.lead),...rows.flatMap(g=>[g.owner,...g.editors]),...changes.flatMap(e=>e.people||[])])
@@ -213,8 +213,8 @@ export function canConfirm(g,teams,actor,power={}){
   if(g.personal)return g.owner===actor
   if(actor===admin)return true
   // Editing the historical facts does not grant authority over a successor's tasks.
-  const then=g.owner===actor||leads(teams,actor,g.team)||byId(teams,'eng')?.lead===actor
-  return then&&[g.latestOwner,g.latestLead,g.latestDirector].includes(actor)
+  const then=g.owner===actor||leads(teams,actor,g.team)||teamMembers({teams},'eng').includes(actor)
+  return then&&[g.latestOwner,g.latestLead,...g.latestDirectors].includes(actor)
 }
 export const kindLabel=kind=>kind==='risk'?'风险':'待决策'
 function recordFollow(db,g,month,by,follow,label){
@@ -296,7 +296,7 @@ export function validate(db){
     const {rows:shared,personalRows,teams}=project(db,m)
     const rows=[...shared,...personalRows]
     for(const g of personalRows){
-      if(g.master||g.mode!=='person'||g.editors.length||g.supports.some(id=>!byId(shared,id)))fail('个人 KR 只能支持同季度的公开团队结果')
+      if(g.master||g.mode!=='person'||g.editors.length||g.supports.some(id=>!byId(rows,id)))fail('对齐的 KR 不在本季度，请重新选择')
     }
     for(const items of [teams,rows]){
       const seen=new Set()

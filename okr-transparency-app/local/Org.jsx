@@ -189,14 +189,15 @@ function OrgChange({ flat, action, team, teams, assigned, picked, pending, peopl
         </label>
         <datalist id="org-people">{people.map(person => <option key={person} value={person} />)}</datalist>
         {cleanLead && !people.includes(cleanLead) && <span className="org-caption muted">{text('请先在管理后台创建并启用账号', 'Create and enable this account in the admin console first')}</span>}
-        {team.id!=='eng'&&<details className="org-field">
-          <summary><Copy en="Team members ·">团队成员 ·</Copy> {members.filter(n=>n!==cleanLead).length}</summary>
+        <details className="org-field" open={!create&&team.id==='eng'||undefined}>
+          <summary>{!create&&team.id==='eng'?text('其他 CTO/VP ·','Other CTO/VP ·'):<Copy en="Team members ·">团队成员 ·</Copy>} {members.filter(n=>n!==cleanLead).length}</summary>
           <div className="grid max-h-52 grid-cols-2 gap-1 overflow-auto">
           {people.filter(n=>n!==cleanLead).map(n=><label key={n} className="org-option">
             <input type="checkbox" checked={members.includes(n)} onChange={()=>setMembers(toggle(members,n))}/>{n}
           </label>)}</div>
-          <small>{text('仅调整团队归属。已指定的 KR 沿用原负责人，如需变更请先交接。', 'This only changes who belongs to the team. Assigned KRs keep their owner. To change an owner, hand over the KR first.')}</small>
-        </details>}
+          <small>{!create&&team.id==='eng'?text('负责人和名单上的人权限相同：发布工程总表、新建和启动季度，也可以直接负责总表 KR。','The lead and everyone listed here act alike: they publish the master, create and start quarters, and can lead master KRs themselves.'):
+            text('仅调整团队归属。已指定的 KR 沿用原负责人，如需变更请先交接。', 'This only changes who belongs to the team. Assigned KRs keep their owner. To change an owner, hand over the KR first.')}</small>
+        </details>
         {changingLead && <div className="org-impact">
           <b>{text(following.length + ' 条随岗 KR 自动交给 ' + cleanLead, krs(following.length) + ' that ' + (following.length === 1 ? 'follows' : 'follow') + ' the team lead will move to ' + cleanLead)}</b>
           <p>{text(assigned.length - following.length + ' 条指定人员的 KR 默认不变。', krs(assigned.length - following.length) + ' with an assigned owner will not change by default.')}</p>

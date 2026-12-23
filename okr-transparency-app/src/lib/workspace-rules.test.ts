@@ -4,7 +4,7 @@ import {POST as post} from "../app/api/workspace/route"
 import {GET as calendar,POST as periods} from "../app/api/periods/route"
 import {GET as translations} from "../app/api/workspace/translations/route"
 import {GET as roster,POST as organize} from "../app/api/admin/organization/route"
-import {project} from "../../local/model.mjs"
+import {needsTeam,project} from "../../local/model.mjs"
 import {settleEarlierPeriods} from "./period-stages"
 
 type User={email:string;displayName:string;enabled:boolean;role:string;teams:string[];ownerAliases:string[];leaderTeams:string[]}
@@ -130,8 +130,60 @@ describe("filing on someone's behalf",()=>{
   })
 })
 
-describe("Engineering lead",()=>{
-  it("maintains the master plan without administrator rights",async()=>{
+describe("CTO and VPs",()=>{
+  const chiefs=async(lead:string,...members:string[])=>{
+    as("Admin")
+    const url="https://review.example.org/api/admin/organization?period="+period
+    const {chiefs:before,revision,workspaceRevision}=await (await roster(new NextRequest(url))).json()
+    const email=(name:string)=>name.toLowerCase()+"@example.org"
+    const saved=await organize(send({team:{...before,lead:email(lead),members:members.map(email)},retire:false,revision,workspaceRevision},url))
+    return {before,status:saved.status,...await saved.json()}
+  }
+  it("are the lead and the members of Engineering, and all act alike",async()=>{
+    await withMaster()
+    mock.cfg.users.push(person("Vice"))
+    expect((await publish("Vice",kr("x",a,{home:"eng",master:true}))).status).toBe(409)
+    expect(await chiefs("Chief","Vice")).toMatchObject({status:200,before:{lead:"admin@example.org",members:[]},summary:"CTO/VP 名单 · Chief、Vice"})
+    expect((await chiefs("Chief","Vice")).status).toBe(422)
+    for(const name of ["Chief","Vice"]){
+      expect((await load(name)).catalog[period].supervisor).toBe(true)
+      expect((await publish(name,kr("x"+name,a,{home:"eng",master:true}))).status).toBe(200)
+      expect((await call(name,{type:"draft",scope:"team",unit:"eng",rev:name==="Chief"?0:1,body:{groups:[]}})).status).toBe(200)
+      expect((await publish(name,{id:"m",title:"Reworded by "+name})).status).toBe(200)
+      expect((await change(name,{action:"org",changes:[],teams:await teams()})).status).toBe(409)
+      expect((await publish(name,kr("own"+name,a))).status).toBe(409)
+    }
+    expect((await call("A1",{type:"draft",scope:"team",unit:"eng",rev:2,body:null})).status).toBe(409)
+    expect((await chiefs("Chief")).status).toBe(200)
+    expect((await publish("Vice",{id:"m",title:"No longer"})).status).toBe(409)
+  })
+  it("own master KRs themselves, without any team",async()=>{
+    mock.cfg.users.push(person("Vice"))
+    await chiefs("Chief","Vice")
+    expect((await publish("Chief",kr("free","eng",{master:true,awaiting:true}),kr("m",a,{home:"eng",master:true,suggest:a}))).status).toBe(200)
+    const row=async(id:string)=>project(await live(),1).rows.find((g:{id:string})=>g.id===id)
+    expect((await change("Chief",{action:"claim",changes:[{id:"free",team:"eng",mode:"person",owner:"Vice",suggest:"eng",awaiting:false}]})).status).toBe(200)
+    expect(needsTeam(await row("free"))).toBe(false)
+    // Handed over from a team that had claimed it, the KR stays with Engineering instead of waiting for a team again.
+    expect((await change("Admin",{changes:[{id:"m",team:"eng",mode:"lead",owner:"Chief",editors:[]}]})).status).toBe(200)
+    expect([needsTeam(await row("m")),(await row("m")).owner]).toEqual([false,"Chief"])
+    await start()
+    expect((await call("Vice",{type:"report",items:[report("free",await live())]})).result.ok).toEqual(["free"])
+    const accept=await call("Vice",{type:"follow",action:"accept",id:"free",acceptNote:"Good enough",rev:(await live()).rev})
+    expect(accept.status).toBe(200)
+  })
+  it("create a quarter and start it, while closing and archiving stay with administrators",async()=>{
+    await chiefs("Chief");await withMaster()
+    const phase=async(name:string,to:string)=>(await call(name,{type:"phase",to,rev:(await live()).rev})).status
+    expect(await phase("LeadA","active")).toBe(409)
+    expect(await phase("Chief","active")).toBe(200)
+    for(const to of ["closing","setting"])expect(await phase("Chief",to)).toBe(409)
+    expect((await call("LeadA",{type:"create",id:"2027-q3"})).status).toBe(409)
+    expect((await call("Chief",{type:"create",id:"2027-q3"})).status).toBe(200)
+    await finish()
+    for(const to of ["active","locked"])expect(await phase("Chief",to)).toBe(409)
+  })
+  it("maintain the master plan without administrator rights",async()=>{
     await withMaster()
     expect((await publish("Chief",kr("x",a,{home:"eng",master:true}))).status).toBe(409)
     expect((await reorganize(list=>list.map(t=>t.id==="eng"?{...t,lead:"Chief"}:t))).status).toBe(200)
@@ -140,8 +192,111 @@ describe("Engineering lead",()=>{
     expect((await publish("Chief",{id:"m",title:"Deliver m, reworded"})).status).toBe(200)
     expect((await publish("LeadA",kr("own",a))).status).toBe(200)
     expect((await publish("Chief",{id:"own",title:"Not yours"})).status).toBe(409)
-    expect((await call("Chief",{type:"phase",to:"active",rev:(await live()).rev})).status).toBe(409)
     expect((await change("Chief",{action:"org",changes:[],teams:await teams()})).status).toBe(409)
+  })
+})
+
+describe("aligning a personal OKR",()=>{
+  const goal=(id:string,owner:string,unit:string,more:object={})=>kr(id,unit,{personal:true,mode:"person",owner,...more})
+  const save=(name:string,unit:string,...changes:object[])=>change(name,{action:"personal",unit,changes})
+  const link=(id:string)=>({kind:"kr",id})
+  const mine=async(id:string)=>project(await live(),1).personalRows.find((g:{id:string})=>g.id===id)
+  it("reaches the master, other teams and colleagues, one KR at a time",async()=>{
+    await withMaster()
+    expect((await publish("Admin",kr("free","eng",{master:true,awaiting:true}))).status).toBe(200)
+    expect((await publish("LeadB",kr("other",b))).status).toBe(200)
+    expect((await save("B1",b,goal("theirs","B1",b))).status).toBe(200)
+    for(const [i,id] of ["m","free","n","other","theirs"].entries()){
+      expect((await save("A1",a,goal("p"+i,"A1",a,{objectiveTarget:link(id)}))).status).toBe(200)
+      expect((await mine("p"+i)).supports).toEqual([id])
+    }
+    const objective=async(id:string)=>project(await live(),1).rows.find((g:{id:string})=>g.id===id).objectiveId
+    expect((await save("A1",a,goal("own","A1",a,{objectiveTarget:{kind:"o",id:await objective("m")}}))).status).toBe(200)
+    expect((await save("A1",a,goal("far","A1",a,{objectiveTarget:{kind:"o",id:await objective("other")}}))).status).toBe(409)
+    expect((await save("A1",a,goal("none","A1",a,{objectiveTarget:link("gone")}))).error).toBe("对齐项已失效，请重新选择")
+  })
+  it("does not let two people align with each other in a circle",async()=>{
+    expect((await save("B1",b,goal("theirs","B1",b))).status).toBe(200)
+    expect((await save("A1",a,goal("mine","A1",a,{overrideTarget:link("theirs")}))).status).toBe(200)
+    expect((await save("B1",b,goal("theirs","B1",b,{overrideTarget:link("mine")}))).status).toBe(409)
+    expect((await save("B1",b,goal("second","B1",b,{overrideTarget:link("mine")}))).status).toBe(409)
+  })
+  it("keeps a plan editable after the item it supports was stopped",async()=>{
+    expect((await publish("LeadA",kr("t",a))).status).toBe(200)
+    expect((await save("A1",a,goal("p","A1",a,{objectiveTarget:link("t")}),goal("q","A1",a,{overrideTarget:link("t")}))).status).toBe(200)
+    expect((await change("LeadA",{action:"terminate",changes:[{id:"t",terminated:true,reason:"Dropped"}]})).status).toBe(200)
+    const same={home:a,team:a,personal:true,master:false,mode:"person",owner:"A1",supports:[]}
+    expect((await save("A1",a,{...same,id:"p",title:"Still going",overrideTarget:null},{...same,id:"q",title:"This too",overrideTarget:link("t")})).status).toBe(200)
+    expect((await save("A1",a,goal("more","A1",a,{group:"Goal p",objectiveTarget:link("t")}))).status).toBe(200)
+    expect((await save("A1",a,{...same,id:"p",title:"Picks it again",overrideTarget:link("t")})).status).toBe(409)
+  })
+})
+
+describe("every step has a way back",()=>{
+  const row=async(id:string,month=1)=>project(await live(),month).all.find((g:{id:string})=>g.id===id)
+  const stop=(name:string,id:string)=>change(name,{action:"terminate",changes:[{id,terminated:true,reason:"By mistake"}]})
+  const restore=(name:string,id:string)=>change(name,{action:"restore",changes:[{id,terminated:false}]})
+  const mine=()=>kr("p",a,{personal:true,mode:"person",owner:"A1"})
+  it("lets whoever may stop a KR restore it",async()=>{
+    await withMaster()
+    expect((await publish("LeadA",kr("t",a))).status).toBe(200)
+    expect((await change("A1",{action:"personal",unit:a,changes:[mine()]})).status).toBe(200)
+    for(const [id,allowed,refused] of [["m",["Admin"],["LeadA","A1"]],["t",["LeadA","Admin"],["LeadB","A1"]],["p",["A1","Admin"],["LeadA","A2"]]] as const){
+      for(const name of refused)expect((await stop(name,id)).status).toBe(409)
+      for(const name of allowed){
+        expect((await stop(name,id)).status).toBe(200)
+        expect((await row(id)).terminated).toBe(true)
+        expect((await publish("Admin",{id,title:"Edited while stopped"})).status).toBe(409)
+        for(const other of refused)expect((await restore(other,id)).status).toBe(409)
+        expect((await change(name,{action:"restore",changes:[{id,terminated:false,title:"Changed as well"}]})).status).toBe(409)
+        expect((await restore(name,id)).status).toBe(200)
+        expect(!!(await row(id)).terminated).toBe(false)
+        expect((await restore(name,id)).status).toBe(409)
+      }
+    }
+  })
+  it("brings a KR back under an objective that was written again meanwhile",async()=>{
+    expect((await publish("LeadA",kr("t",a,{group:"Shared goal"}))).status).toBe(200)
+    expect((await stop("LeadA","t")).status).toBe(200)
+    expect((await publish("LeadA",kr("u",a,{group:"Shared goal"}))).status).toBe(200)
+    expect((await restore("LeadA","t")).status).toBe(200)
+    expect((await row("t")).objectiveId).toBe((await row("u")).objectiveId)
+  })
+  it("lets a lead give back a master KR until there is progress, and the CTO or an administrator at any time",async()=>{
+    await withMaster()
+    const back=(name:string,id:string)=>change(name,{action:"return",changes:[{id,team:"eng",awaiting:true,suggest:"",mode:"lead",owner:"",editors:[]}]})
+    expect((await back("LeadB","m")).status).toBe(409)
+    expect((await back("LeadA","m")).status).toBe(200)
+    expect([needsTeam(await row("m")),(await row("m")).owner]).toEqual([true,""])
+    expect((await change("LeadA",{action:"claim",unit:a,changes:[{id:"m",team:a,owner:"A1",mode:"person",suggest:a,awaiting:false}]})).status).toBe(200)
+    await start()
+    expect((await call("A1",{type:"report",items:[report("m",await live())]})).result.ok).toEqual(["m"])
+    expect((await back("LeadA","m")).error).toBe("这条 KR 已有进展，请由工程负责人或管理员退回")
+    expect((await back("Admin","m")).status).toBe(200)
+    expect((await publish("LeadA",kr("t",a))).status).toBe(200)
+    expect((await back("LeadA","t")).status).toBe(409)
+  })
+  it("gives administrators full control over a member's personal OKR, and nobody else",async()=>{
+    expect((await publish("LeadA",kr("t",a))).status).toBe(200)
+    const objective=(await row("t")).objectiveId
+    expect((await change("A1",{action:"personal",unit:a,changes:[{...mine(),objectiveTarget:{kind:"o",id:objective}},{...mine(),id:"q",title:"Second",objectiveTarget:{kind:"o",id:objective}}]})).status).toBe(200)
+    const edit=(name:string,patch:object)=>change(name,{action:"edit",unit:a,changes:[{id:"p",...patch}]})
+    for(const name of ["LeadA","A2"])expect((await edit(name,{title:"Not yours"})).status).toBe(409)
+    expect((await edit("Admin",{title:"Corrected",overrideTarget:{kind:"kr",id:"t"}})).status).toBe(200)
+    expect(await row("p")).toMatchObject({title:"Corrected",owner:"A1",supports:["t"]})
+    expect((await edit("Admin",{overrideTarget:null})).status).toBe(200)
+    // Only its own team can take it, and the rest of the objective stays with its author.
+    const hand=(owner:string,unit=a)=>change("Admin",{changes:[{id:"p",team:unit,home:unit,mode:"person",owner,editors:[]}]})
+    expect((await hand("B1")).status).toBe(409)
+    expect((await hand("A2")).status).toBe(200)
+    const [moved,stayed]=[await row("p"),await row("q")]
+    expect([moved.owner,stayed.owner,moved.objectiveId===stayed.objectiveId]).toEqual(["A2","A1",false])
+    expect([moved.alignedObjectiveId,stayed.alignedObjectiveId]).toEqual([objective,objective])
+    // B1 plans an objective of the same name from the second month on. The KR joins it instead of being refused.
+    expect((await change("B1",{action:"personal",unit:b,month:2,changes:[kr("z",b,{personal:true,mode:"person",owner:"B1",group:"Goal p"})]})).status).toBe(200)
+    expect((await hand("B1",b)).status).toBe(200)
+    expect((await row("p",2)).objectiveId).toBe((await row("z",2)).objectiveId)
+    expect(await row("p")).toMatchObject({owner:"B1",team:b,home:b,alignedObjectiveId:null,supports:[]})
   })
 })
 

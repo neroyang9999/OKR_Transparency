@@ -4,6 +4,33 @@ import {ArrowRight,X} from 'lucide-react'
 import {needsTeam,teamMembers} from './model.mjs'
 
 export default function Transfer({ctx,g}){
+  return g.personal?<PersonalTransfer ctx={ctx} g={g}/>:<ResultTransfer ctx={ctx} g={g}/>
+}
+/** A personal KR belongs to one person. Only an administrator can give it to someone else. */
+function PersonalTransfer({ctx,g}){
+  const t=(zh,en)=>ctx.english?en:zh
+  const [unit,setUnit]=useState(g.team)
+  const [owner,setOwner]=useState('')
+  if(!ctx.manager)return <p>{t('个人 KR 只能由管理员转交。','Only an administrator can hand over a personal KR.')}</p>
+  const teams=ctx.teams.filter(team=>team.id!=='eng'&&(ctx.editable||team.id===g.team))
+  const members=teamMembers(ctx,unit).filter(name=>unit!==g.team||name!==g.owner)
+  function confirm(){
+    ctx.change({label:g.title+' · 个人 KR 由 '+g.owner+' 转给 '+owner,
+      changes:[{id:g.id,mode:'person',owner,...(unit===g.team?{}:{team:unit,home:unit})}]})
+  }
+  return <div className="stack">
+    <div><b>{ctx.tr(g.title)}</b></div>
+    <div>{t('当前负责人　','Current owner: ')}<b>{g.owner}</b>　<span className="muted">{ctx.teams.find(team=>team.id===g.team)?.name}</span></div>
+    <label className="field"><Copy en="Team">所属团队</Copy><select aria-label={t('所属团队','Team')} value={unit} onChange={e=>{setUnit(e.target.value);setOwner('')}}>
+      {teams.map(team=><option key={team.id} value={team.id}>{team.name}</option>)}</select></label>
+    <label className="field">{t('新负责人','New owner')}<select aria-label={t('新负责人','New owner')} value={owner} onChange={e=>setOwner(e.target.value)}>
+      <option value="">{t('选择成员','Choose a member')}</option>{members.map(name=><option key={name} value={name}>{name}</option>)}</select></label>
+    <p className="muted">{t('从 '+ctx.monthLabel(ctx.month)+'起由新负责人更新。之前的进展保留，同一目标下的其他 KR 不变。','The new owner files updates from '+ctx.monthLabel(ctx.month)+'. Earlier progress is kept, and other KRs under the same objective stay.')}</p>
+    <div className="footer"><button type="button" className="btn" onClick={ctx.close}><Copy en="Cancel">取消</Copy></button>
+      <button type="button" className="btn primary" disabled={!owner} onClick={confirm}>{t('确认转交','Hand over')}</button></div>
+  </div>
+}
+function ResultTransfer({ctx,g}){
   const {teams,people,month,manager,actor}=ctx
   const t=(zh,en)=>ctx.english?en:zh
   const [target,setTarget]=useState(g.team)
