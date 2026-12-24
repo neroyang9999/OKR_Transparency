@@ -25,6 +25,7 @@ vi.mock("./storage/firestore",()=>({
  readFirestoreDocument:async(key:string)=>mock.docs.get(key)?.value,
  queryFirestoreCollection:async()=>[],
  readFirestoreDocumentWithMetadata:async(key:string)=>mock.docs.get(key),
+ queryFirestoreDocuments:async(name:string,field:string,values:string[])=>[...mock.docs].filter(([key,d])=>key.startsWith(name+"/")&&values.includes(d.value[field] as string)).map(([,d])=>structuredClone(d)),
  commitFirestoreDocuments:async(updates:{path:string,value:Record<string,unknown>}[])=>updates.map(({path,value})=>{
    // The largest value a Firestore field can hold.
    const {body="",packed=""}=(value.quarter??{}) as {body?:string,packed?:string}
