@@ -1,0 +1,23 @@
+{
+  "displayName": "OKR：服务出错",
+  "combiner": "OR",
+  "enabled": true,
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "OKR 系统有请求出错、超过 20 秒，或启动失败。先打开网站看能不能正常使用，再到 Cloud Logging 查看同一时间的日志。\n\n处理步骤见 docs/RELEASE_CLOUD_RUN.md 的「告警」和「回滚」两节。"
+  },
+  "conditions": [
+    {
+      "displayName": "OKR：服务出错",
+      "conditionMatchedLog": {
+        "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"okr-transparency-app\" AND (severity>=ERROR OR textPayload=~\"⨯\" OR httpRequest.latency>=\"20s\")"
+      }
+    }
+  ],
+  "alertStrategy": {
+    "notificationRateLimit": {
+      "period": "1800s"
+    },
+    "autoClose": "1800s"
+  }
+}
