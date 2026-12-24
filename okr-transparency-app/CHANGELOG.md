@@ -4,6 +4,7 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
+- Store a quarter compressed once it comes close to the 1 MiB a Firestore document can hold, so that publishing and monthly updates keep working when everyone writes personal OKRs. Smaller quarters are stored as before. After the first compressed save, versions before this one can no longer open the quarter.
 - Remind people on "My actions" of the last month of the quarter before while that quarter is closing, and open that month with one click.
 - Count only a person's own KRs in every reminder about a missing month, also within a quarter. Whoever had the KR that month is asked, as on the administrators' reminder list. Contributors are not, but can still file and still see these KRs among their updates.
 

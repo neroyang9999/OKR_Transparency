@@ -425,7 +425,7 @@ type UserFeedback = {
 | 路径 | 谁写入 | 季度 | 脚本能否删除 |
 | --- | --- | --- | --- |
 | `quarterWorkspace/index` | 季度工作台 `local/store.mjs`，每次保存都更新 | 2027 Q1 起 | 不能 |
-| `quarterRevisions/{id}` | 季度工作台，每次保存新增一份，不覆盖旧的 | 2027 Q1 起 | 不能。索引指向这些文档，少一份当前版本工作台就打不开 |
+| `quarterRevisions/{id}` | 季度工作台，每次保存新增一份，不覆盖旧的 | 2027 Q1 起 | 不能。索引指向这些文档，少一份当前版本工作台就打不开。季度原文超过 900 KB 时改存压缩内容，见下 |
 | `quarterTranslations/{period}` | 有人用另一种语言打开季度工作台时补上译文，字段名是目标语言加原文的哈希 | 2027 Q1 起 | 不能。删掉也不丢内容，下次打开会重新翻译 |
 | `engineeringMonths/2026-q4` | 工程月报的 12 月填报 `src/lib/engineering/live-months.ts` | 仅 2026 年 12 月 | 不能。10 月和 11 月在镜像的私有快照里 |
 | `okrAdmin/config` | 管理后台、AP 名册同步；启动工作台季度时同步旧季度的阶段 | 账号和设置不分季度；季度阶段和团队只管 2026 Q4 及以前 | 不能 |
@@ -439,6 +439,7 @@ type UserFeedback = {
 | `okrSnapshots/current` | 默认周期发布后的镜像 | 旧系统的默认季度 | 能 |
 | `okrAdmin/rollbackSnapshot` | 旧版遗留，现在没有代码写入 | 旧数据 | 能 |
 
+- 季度文档平时存 `quarter.body`（JSON 原文）。原文超过 900 KB 后改存 `quarter.packed`（Brotli 压缩后转 base64，约为原来的五分之一），变小后会自动改回原文。读写都经过 `local/quarter-storage.mjs`，不要绕过它直接读 `quarter.body`。人工查看时先解 base64 再解 Brotli，后台导出的完整备份里也是这个格式。
 - 重置脚本不清工作台和 12 月月报，不能当作「清空全部数据」使用。
 - `scripts/pull-firestore-to-local.mjs` 只读线上，只拉团队 OKR 和后台配置，不拉工作台和 12 月月报。
 - `scripts/migrate-json-to-firestore.mjs` 会用本地 JSON 覆盖同名的线上文档，只能用于全新环境。
@@ -450,6 +451,8 @@ type UserFeedback = {
 
 - 时间点恢复：保留 7 天，可以恢复到其中任意一个整分钟。开启之前的时间点无法恢复。
 - 每日备份：每份保留 14 天。
+
+2026-12-24 起，`(default)` 还开启了删除保护，要先关掉它才能删库。恢复出来的新库默认没有这三项，启用前要逐项开启。
 
 恢复一律进新库，不覆盖生产。演练和写回生产都要单独获准，要求见 [发布流程](docs/RELEASE_CLOUD_RUN.md) 的「风险与数据恢复门槛」。
 
