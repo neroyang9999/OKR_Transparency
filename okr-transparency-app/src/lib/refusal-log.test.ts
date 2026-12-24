@@ -70,6 +70,14 @@ describe("saving in the workspace", () => {
     expect(logged()).toEqual([expect.objectContaining({ event: "workspace.refused", message: "当前账号没有使用权限" })]);
   });
 
+  it("does not count a page that is only left open, nor what a browser makes up", async () => {
+    mock.reader = null;
+    expect((await workspace(request({ type: "poll" }))).status).toBe(403);
+    expect(logged()).toEqual([]);
+    await workspace(request({ type: "ann.lee@example.org", period: "a plan about something" }));
+    expect(logged()).toEqual([expect.objectContaining({ details: { type: undefined, period: undefined, code: undefined, count: 1 } })]);
+  });
+
   it("still answers when the log cannot be written", async () => {
     mock.log.mockRejectedValue(Error("disk full"));
     mock.execute.mockRejectedValue(refusal("事项已解决"));
@@ -91,5 +99,9 @@ describe("creating and starting quarters", () => {
     expect((await periods(request({ period: "2027-q1", to: "active", rev: 1 }))).status).toBe(409);
     expect(logged()).toEqual([expect.objectContaining({ event: "workspace.refused", message: "请先发布工程总表" })]);
     expect((await periods(request("not json"))).status).toBe(400);
+    mock.log.mockClear();
+    mock.execute.mockRejectedValue(Object.assign(Error("配置已被其他管理员更新，请刷新后重试"), { name: "AdminConfigConflictError" }));
+    expect((await periods(request({ period: "2027-q1", to: "active", rev: 1 }))).status).toBe(409);
+    expect(logged()).toEqual([expect.objectContaining({ message: "配置已被其他管理员更新，请刷新后重试", details: expect.objectContaining({ code: "stale" }) })]);
   });
 });

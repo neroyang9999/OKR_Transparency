@@ -4,7 +4,7 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
-- Record why a save was refused, without names or OKR text, and send the owner a mail when the service fails, many saves are refused, a quarter gets too large or the account roster stops updating. A failure while creating or starting a quarter is no longer reported as an ordinary refusal.
+- Record why a save was refused, without names or OKR text, and send the owner a mail when the service fails, several saves are refused, a quarter gets too large or the account roster stops updating. A failure while creating or starting a quarter is no longer reported as an ordinary refusal.
 
 ## v0.16.0 - 2026-12-24
 

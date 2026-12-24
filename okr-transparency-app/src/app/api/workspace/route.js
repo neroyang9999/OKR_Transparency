@@ -9,11 +9,12 @@ export async function POST(req){
  if(!isSameSitePost(req))return new Response(null,{status:403})
  const local=localRuntime()
  const reader=local?null:await workspaceReader()
+ const input=await req.json().catch(()=>null)
  if(!local&&!reader){
-   await logRefusal({},["当前账号没有使用权限"])
+   // A page left open keeps asking for news. That is nobody trying to save.
+   if(input?.type!=="poll")await logRefusal({type:input?.type,period:input?.period},["当前账号没有使用权限"])
    return NextResponse.json({error:"当前账号没有使用权限"},{status:403})
  }
- const input=await req.json().catch(()=>null)
  if(!input||typeof input.type!=="string")return new Response(null,{status:400})
  if(input.type==="importQ1")return new Response(null,{status:403})
  if(!local&&input.type==="login")return NextResponse.json({error:"Cannot switch accounts"},{status:403})
@@ -32,7 +33,7 @@ export async function POST(req){
    return response
  }catch(err){
    if(err.name==="WorkflowError"){
-     await logRefusal(input,[err.message],err.code)
+     if(input.type!=="poll")await logRefusal(input,[err.message],err.code)
      return NextResponse.json({error:err.message,code:err.code},{status:409})
    }
    await writeAppLog({level:"error",scope:"workspace",event:"workspace.failed",message:err.message,details:{type:input.type,period:input.period}})

@@ -1,0 +1,9 @@
+{
+  "name": "okr_refused",
+  "description": "OKR：被拒绝的保存，不含别人先保存引起的自动重试",
+  "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"okr-transparency-app\" AND jsonPayload.event=\"workspace.refused\" AND NOT jsonPayload.details.code=(\"stale\" OR \"draft-conflict\")",
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "INT64"
+  }
+}

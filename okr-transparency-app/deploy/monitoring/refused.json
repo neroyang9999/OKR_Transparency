@@ -1,16 +1,16 @@
 {
-  "displayName": "OKR：多次保存被拒或无权限",
+  "displayName": "OKR：多次保存被拒",
   "combiner": "OR",
   "enabled": true,
   "documentation": {
     "mimeType": "text/markdown",
-    "content": "30 分钟内有超过 5 次请求被拒绝（403 或 409）。可能有人没有权限，或反复保存不上。日志里 event=\"workspace.refused\" 写有原因。\n\n处理步骤见 docs/RELEASE_CLOUD_RUN.md 的「告警」和「回滚」两节。"
+    "content": "30 分钟内有超过 5 次保存被拒绝，可能有人没有权限，或反复保存不上。两个人同时修改引起的自动重试不算。日志里 event=\"workspace.refused\" 写有原因，不含姓名。\n\n处理步骤见 docs/RELEASE_CLOUD_RUN.md 的「告警」和「回滚」两节。"
   },
   "conditions": [
     {
-      "displayName": "OKR：多次保存被拒或无权限",
+      "displayName": "OKR：多次保存被拒",
       "conditionThreshold": {
-        "filter": "metric.type=\"run.googleapis.com/request_count\" AND resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"okr-transparency-app\" AND metric.labels.response_code=one_of(\"403\",\"409\")",
+        "filter": "metric.type=\"logging.googleapis.com/user/okr_refused\" AND resource.type=\"cloud_run_revision\"",
         "comparison": "COMPARISON_GT",
         "thresholdValue": 5,
         "duration": "0s",

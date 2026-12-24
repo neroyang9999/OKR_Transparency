@@ -18,7 +18,9 @@ export async function GET(req){
 async function settleOldQuarter(config,period,to,actor){
  const row=config.periods.find(p=>p.id===period)
  if(!["closing","locked"].includes(to)||!["closing","locked"].includes(row.status)||!allowedPeriodMoves(row,config.periods).some(m=>m.to===to)){
-   return refuse("该季度当前不能进行此操作，请刷新后核对",409)
+   const error="该季度当前不能进行此操作，请刷新后核对"
+   await logRefusal({type:"phase",period},[error])
+   return refuse(error,409)
  }
  await writeAdminConfig({...config,periods:config.periods.map(p=>p===row?{...p,status:to}:p)},actor)
  const {readCalendar}=await import("@lab/store.mjs")
@@ -42,7 +44,7 @@ export async function POST(req){
    return Response.json(result.state.calendar)
  }catch(e){
    if(["WorkflowError","AdminConfigConflictError"].includes(e.name)){
-     await logRefusal(request,[e.message],e.code)
+     await logRefusal(request,[e.message],e.name==="AdminConfigConflictError"?"stale":e.code)
      return refuse(e.message,409)
    }
    // Anything else is a fault of the service, not of what was asked. Log it so that it raises an alert.
