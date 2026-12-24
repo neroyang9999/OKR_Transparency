@@ -43,7 +43,7 @@ function ResultTransfer({ctx,g}){
   const [selected,setSelected]=useState(g.editors)
   const [preview,setPreview]=useState(false)
   const current=teams.find(t=>t.id===g.team)
-  if(!manager&&!(ctx.canPlan&&g.master)&&(current.lead!==actor||g.latestTeam!==g.team||g.latestLead!==actor))
+  if(!manager&&!(ctx.canPlan&&g.master)&&(current.lead!==actor||!ctx.leadsNow(g.team)||g.latestTeam!==g.team||g.latestLead!==actor))
     return <div className="muted">{t('请由现任主责团队负责人或管理员交接这条 KR。','Ask the current team lead or an administrator to hand over this KR.')}</div>
   const pending=needsTeam(g)
   // Once a quarter is closing, only the people change. The KR stays with its team.

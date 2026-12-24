@@ -24,7 +24,9 @@ function published(g,master){
 function emptyRow(team,owner=''){
   return {key:uid(),title:'',criterion:'',team,owner,supports:[]}
 }
-const blank=r=>!r.id&&!r.title.trim()&&!r.criterion.trim()&&!r.supports.length
+// Never filled in. A row with only an owner, a weight or an alignment still asks for its key result.
+const unfilled=v=>v===undefined||v===null||v===''
+const blank=(r,personal)=>!r.id&&!r.title.trim()&&!r.criterion.trim()&&!r.supports.length&&!r.overrideTarget&&unfilled(r.weight)&&(personal||!r.owner)
 const stamp=g=>JSON.stringify([g.title,g.criterion,g.team,g.mode,g.owner,g.cadence,g.group,g.boardGroup,g.master,g.awaiting,g.sharedFrom,g.candidate,g.supports])
 
 // Runs once the page has rendered with the newly loaded plan.
@@ -142,7 +144,7 @@ export default function Planner({ctx}){
   }
   function changeRow(i,j,patch){
     const o=groups[i]
-    modify(i,{rows:o.rows.map((r,k)=>k===j?{...r,independent:false,...patch}:r)})
+    modify(i,{rows:o.rows.map((r,k)=>k===j?{...r,...patch}:r)})
   }
   const canAssign=r=>!stopped(r)&&!leaving(r)&&(!readOnly(r)||!master&&!personal&&r.team===unit&&(!r.stage||r.stage.team===unit))
   const toggle=id=>setCollapsed(prev=>prev.includes(id)?prev.filter(x=>x!==id):[...prev,id])
@@ -167,14 +169,14 @@ export default function Planner({ctx}){
   const alike=(a,b)=>same(ctx.source(a),ctx.source(b))
   function append(incoming,replaceKey){
     const next=groups.flatMap(o=>{
-      const kept=o.rows.filter(r=>r.key!==replaceKey&&!blank(r))
+      const kept=o.rows.filter(r=>r.key!==replaceKey&&!blank(r,personal))
       if(kept.length)return [{...o,rows:kept}]
       return o.title.trim()&&!o.rows.some(r=>r.key===replaceKey)?[o]:[]
     })
     for(const o of incoming){
       let dest=next.find(x=>alike(x.title,o.title))
       if(!dest){dest={key:uid(),title:o.title,rows:[]};next.push(dest)}
-      dest.rows=dest.rows.filter(r=>!blank(r))
+      dest.rows=dest.rows.filter(r=>!blank(r,personal))
       for(const r of o.rows){
         if(r.claimId && !ctx.candidates.some(c=>c.home===unit && c.match===r.claimId)
           && !rows.some(g=>g.team===unit&&g.supports.includes(r.claimId))){
@@ -217,10 +219,12 @@ export default function Planner({ctx}){
   const targetList=master?[]:personal?rows.filter(g=>scopeTeam(g)===unit):rows
   const options=personal?alignmentTargets(rows,ctx.allPersonal,unit,actor):[]
   const potential=master?source:personal?[...targetList,...personalRows]:[...rows,...ctx.candidates]
-  const changes=[],issues=[],hints=new Map()
+  const changes=[],issues=[],hints=new Map(),notes=new Map()
   let created=0,edited=0,changedStandards=0,staged=0
   const check=(o,r,reason,more)=>issues.push({group:o.key,row:r?.key,reason,...more})
   const seen=[],seenObjectives=new Set()
+  // KRs this draft claims from the master belong to the team as soon as it is published.
+  const claimed=groups.flatMap(o=>o.rows.filter(r=>r.stage).map(r=>({...byId(ctx.all,r.id),...r.stage})))
   const reported=new Set(db.reports.map(r=>r.id))
   for(const o of groups){
     const group=objectiveName(o.title)
@@ -228,6 +232,9 @@ export default function Planner({ctx}){
     // A card with only stopped KRs is history. It takes up no name.
     const idle=o.rows.length>0&&o.rows.every(r=>!r.stage&&stopped(r))
     if(idle)continue
+    // Rows and cards that were never filled in are left out.
+    const filled=o.rows.filter(r=>r.stage||!blank(r,personal))
+    if(!filled.length&&!o.title.trim())continue
     if(seenObjectives.has(named))check(o,null,lang('同一计划中目标名称重复。请区分名称或合并后再发布。','Two objectives in this plan share a name. Rename or merge them before publishing.'))
     seenObjectives.add(named)
     if(!group)check(o,null,lang('请填写目标 O','Enter the objective'))
@@ -235,12 +242,14 @@ export default function Planner({ctx}){
     // A running KR says what that is. A stopped one with the same name may belong to an earlier objective.
     const aligned=[...o.rows].sort((x,y)=>stopped(x)-stopped(y)).map(r=>r.id&&byId(base,r.id)).find(Boolean)?.objectiveTarget
     if(personal&&!sameTarget(o.target,aligned)&&!validTarget(o.target,options))check(o,null,lang('对齐项已失效，请重新选择目标或 KR','The aligned item is no longer available. Choose an objective or KR again.'))
-    const weighted=o.rows.filter(r=>!readOnly(r)&&!byId(ctx.all,r.id)?.terminated)
+    const weighted=filled.filter(r=>!readOnly(r)&&!byId(ctx.all,r.id)?.terminated)
     // Weights that nobody touched here are left alone, for example after one of the KRs was stopped.
+    const given=weighted.filter(r=>!unfilled(r.weight)), sum=given.reduce((n,r)=>n+Number(r.weight),0)
     const reweighed=weighted.some(r=>!byId(base,r.id)||ownEdits(r,group,byId(base,r.id)).includes('weight'))
-    if(reweighed&&weighted.some(r=>r.weight!==''&&r.weight!=null)&&(weighted.some(r=>r.weight==null||r.weight===''||Number(r.weight)<0)||Math.abs(weighted.reduce((n,r)=>n+Number(r.weight||0),0)-100)>0.001))check(o,null,lang('请补齐本目标权重，合计 100%，或全部留空等权','Weights under this objective must add up to 100%. Leave them all blank for equal weights.'))
-    if(!o.rows.length)check(o,null,lang('每个目标至少需要一条 KR','Each objective needs at least one KR'))
-    for(const r of o.rows){
+    if(reweighed&&given.length&&(given.length<weighted.length||sum===0||given.some(r=>Number(r.weight)<0||Number(r.weight)>100)))check(o,null,lang('请给每条 KR 都填权重，或全部留空等权','Give every KR a weight from 0 to 100, or leave them all blank for equal weights.'))
+    else if(given.length&&Math.abs(sum-100)>0.001)notes.set(o.key,lang('权重合计 '+Number(sum.toFixed(1))+'%，均值按比例计算','Weights add up to '+Number(sum.toFixed(1))+'%. The mean uses them in proportion.'))
+    if(!filled.length)check(o,null,lang('每个目标至少需要一条 KR','Each objective needs at least one KR'))
+    for(const r of filled){
       const title=r.title.trim(),criterion=r.criterion.trim()
       if(r.stage){
         const original=byId(ctx.all,r.id)
@@ -268,13 +277,15 @@ export default function Planner({ctx}){
         }else check(o,r,lang('共用项归属不能在这里改动，请使用原目标','A shared KR cannot be moved here. Keep it under its original objective.'))
         continue
       }
-      const matches=[...potential,...seen].filter(x=>(!r.id||x.id!==r.id)&&alike(x.title,title))
+      const matches=[...claimed,...potential.filter(x=>!byId(claimed,x.id)),...seen].filter(x=>(!r.id||x.id!==r.id)&&alike(x.title,title))
       const similar=matches.find(x=>alike(x.criterion,criterion))||matches[0]
       seen.push(r)
       if(similar&&(!before||!same(before.title,title)||!same(before.criterion,criterion))){
-        const duplicate=!criterion||alike(similar.criterion,criterion)
-        hints.set(r.key,{similar,duplicate})
-        if(duplicate||!r.independent)check(o,r,lang('请核对同名结果，避免重复填写','Check the KR with the same name so the work is not reported twice'))
+        // Only the same text twice in one team, or for one person, cannot be published. The rest is worth a look.
+        const twin=matches.find(x=>same(x.title,title)&&same(x.criterion,criterion)&&(personal?(x.personal&&x.owner===actor||seen.includes(x))&&(x.team||unit)===unit:!x.personal&&(x.team||'eng')===(master?r.team||'eng':unit)))
+        const refused=twin&&(twin.terminated?lang('这条 KR 之前已终止，请直接恢复。','This KR was stopped before. Restore it instead.'):lang('已有相同的 KR，请使用原来那条。','The same KR exists already. Use that one.'))
+        hints.set(r.key,{similar:twin||similar,refused})
+        if(refused)check(o,r,refused)
       }
       const owner=personal?actor:r.owner
       if(!personal&&owner&&owner!==before?.owner&&!teamMembers(ctx,r.team).includes(owner))check(o,r,lang('请重新选择主责团队内的负责人','Choose an owner from the lead team'))
@@ -416,7 +427,8 @@ export default function Planner({ctx}){
             <button className="text-slate-500" aria-label={folded?lang('展开','Expand'):lang('收起','Collapse')} aria-expanded={!folded} onClick={()=>toggle(o.key)}><ChevronDown className={folded?'rotate-180':''} size={17}/></button>
           </div>
           {!folded&&<>
-            {personal&&<PersonalAlignment team={team} teams={teams} groups={options} english={ctx.english} tr={ctx.tr} parent={o.target}
+            {notes.has(o.key)&&<p className="text-xs text-slate-500">{notes.get(o.key)}</p>}
+            {personal&&<PersonalAlignment team={team} teams={teams} groups={options} rows={rows} english={ctx.english} tr={ctx.tr} parent={o.target}
               expanded={lookup===o.key} toggle={show=>setLookup(show?o.key:'')}
               choose={target=>modify(i,{target})}/>}
             {!!o.rows.length&&<div className={styles.labels} data-master={master} data-personal={personal}>
@@ -463,7 +475,7 @@ export default function Planner({ctx}){
                       {r.owner===lead&&<option value={lead} disabled>{lead}{lang('（已指定）',' (assigned)')}</option>}
                     </select>)}
                   <div className="flex items-center justify-between gap-2 py-2">
-                    {personal&&!locked?<PersonalAlignment team={team} teams={teams} groups={options} english={ctx.english} tr={ctx.tr} parent={o.target} row={r}
+                    {personal&&!locked?<PersonalAlignment team={team} teams={teams} groups={options} rows={rows} english={ctx.english} tr={ctx.tr} parent={o.target} row={r}
                       expanded={lookup===r.key} toggle={show=>setLookup(show?r.key:'')}
                       choose={overrideTarget=>change({overrideTarget,supports:[]})}/>:!master&&(!locked?<button className={action} onClick={()=>{setLookup(lookup===r.key?'':r.key);search('')}}><Link2 size={14}/>{lang('对齐','Align')}{r.supports.length||''}</button>:<span className="text-slate-500">{r.stage?lang('待发布','Draft'):stopped(r)?'':lang('已共用','Shared')}</span>)}
                     {(!r.id||r.stage)&&<button aria-label={lang('移除 KR '+(j+1),'Remove KR '+(j+1))} className="text-slate-500" onClick={()=>{
@@ -476,7 +488,7 @@ export default function Planner({ctx}){
                 {r.id&&reported.has(r.id)&&!locked&&byId(base,r.id)&&rewords(byId(base,r.id),r)&&<label className="mt-1 flex items-center gap-2 text-xs text-slate-600">
                   <input type="checkbox" checked={r.restated??retargets(byId(base,r.id),r)} onChange={e=>change({restated:e.target.checked})}/>
                   {lang('验收标准有实质变化，已填进展需要复核','The target itself changed. Submitted progress needs a review')}</label>}
-                {dirty&&issue&&!hint&&<p className="mt-1 text-xs text-amber-800">{issue.reason}</p>}
+                {dirty&&issue&&!hint?.refused&&<p className="mt-1 text-xs text-amber-800">{issue.reason}</p>}
                 {dirty&&stopped(r)&&!!byId(base,r.id)&&ownEdits(r,byId(base,r.id).group,byId(base,r.id)).length>0&&<p className="mt-1 text-xs text-amber-800">{lang('这条 KR 已终止，草稿里对它的修改不会发布。','This KR was stopped. The changes to it in this draft are not published.')}</p>}
                 {dirty&&issue?.clash&&<Clash ctx={ctx} clash={issue.clash} latest={published(byId(source,r.id),master)} settle={theirs=>settle(r,theirs)}/>}
                 {dirty&&issue?.gone&&<button className={action+' mt-1'} onClick={()=>{
@@ -495,11 +507,10 @@ export default function Planner({ctx}){
                   {!links.length&&<p>{lang('暂无匹配项，允许不对齐。','No matches. Alignment is optional.')}</p>}
                 </div>}
                 {hint&&<div className={styles.hint}>
-                  <span>{lang('与'+teamName(hint.similar.team)+'的「'+ctx.tr(hint.similar.title)+'」同名。','“'+ctx.tr(hint.similar.title)+'” ('+teamName(hint.similar.team)+') has the same name. ')}{hint.duplicate?lang('请使用原结果，或补充不同的验收标准。','Use that KR, or add different acceptance criteria.'):''}</span>
+                  <span>{hint.refused||lang('与'+teamName(hint.similar.team)+'的「'+ctx.tr(hint.similar.title)+'」同名。同一项交付请用原来那条，不是同一件事可以照常发布。','“'+ctx.tr(hint.similar.title)+'” ('+teamName(hint.similar.team)+') has the same name. For the same delivery use that one. If it is something else, publish as usual.')}</span>
                   {needsTeam(hint.similar)&&!hint.similar.terminated&&!personal&&!master&&!r.id?
                     <button className={action} onClick={()=>ctx.open('claim',hint.similar.id,{unit,planRow:r,stage:patch=>stage(patch,r.key)})}>{lang('核对并承接','Check and claim')}</button>:
                     hint.similar.id&&<button className={action} onClick={()=>ctx.openGoal(hint.similar.id)}>{lang('查看已有结果','View existing KR')}</button>}
-                  {!hint.duplicate&&<label className="flex items-center gap-2"><input type="checkbox" checked={!!r.independent} onChange={e=>change({independent:e.target.checked})}/>{lang('单独验收','Accept separately')}</label>}
                 </div>}
               </div>
             })}

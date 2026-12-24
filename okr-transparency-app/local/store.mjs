@@ -16,7 +16,7 @@ import {DatabaseSync} from 'node:sqlite'
 import {randomUUID,createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
-import {admin,byId,clean,normalize,project,newQuarter,needsTeam,saveReports,canConfirm,confirmChange,validate,teamMembers,currentMonth,reportingMonth,reportsExpected,due,fail,rewords,retargets} from './model.mjs'
+import {admin,byId,clean,joinLabel,normalize,planAt,project,newQuarter,needsTeam,saveReports,canConfirm,confirmChange,validate,teamMembers,currentMonth,presentMonth,reportingMonth,reportsExpected,due,fail,rewords,retargets} from './model.mjs'
 
 const simulated=localRuntime()
 if(!workspaceEnabled())throw Error('Quarter workspace is unavailable')
@@ -66,14 +66,15 @@ const check=(ok,msg='该操作不在当前身份或季度的权限内',code)=>{i
 const all=()=>Object.fromEntries(sql('SELECT body FROM quarters ORDER BY id').all().map(r=>{const d=JSON.parse(r.body);return [d.period,d]}))
 const administrator=actor=>simulated?actor===admin:users.get(actor)?.enabled===true&&users.get(actor).role==='super_admin'
 // The lead and the members of Engineering itself are the CTO and the VPs. They act alike.
-const direct=(d,actor,unit,month=3)=>unit==='eng'?teamMembers(project(d,month),unit).includes(actor):byId(project(d,month).teams,unit)?.lead===actor
+const direct=(d,actor,unit,month=presentMonth(d))=>unit==='eng'?teamMembers(project(d,month),unit).includes(actor):byId(project(d,month).teams,unit)?.lead===actor
 // They maintain the master plan, create quarters and start them. Accounts, organization, closing
 // and archiving stay with administrators, other teams' plans with their leads.
 // A list entered for a later month applies from that month, for publishing, drafts and starting a quarter alike.
-const director=(actor,d)=>direct(d,actor,'eng',d.stage==='setting'?1:currentMonth(d.period))
+const director=(actor,d)=>direct(d,actor,'eng')
 const steward=(actor,d)=>administrator(actor)||simulated&&director(actor,d)
 const powers=(actor,d)=>({admin:administrator(actor),director:director(actor,d)})
 const hasTeam=(d,actor,unit)=>steward(actor,d)||(unit==='eng'?director(actor,d):direct(d,actor,unit))
+// Leading the team now decides. Someone who takes over next month, or did until last month, does not hold up the present lead.
 const currentLead=(d,actor,unit,m)=>direct(d,actor,unit,m)&&direct(d,actor,unit)
 const revision=(d,n)=>check(n===d.rev,'其他人已修改计划或组织，请重新核对。草稿仍保留。','stale')
 const active=d=>['active','closing'].includes(d.stage)
@@ -89,11 +90,13 @@ function personalDraftUnit(d,actor,unit){
  if(old&&JSON.parse(old.body)?.groups?.some(o=>o.rows.some(r=>r.team===unit)))return uid(actor)
  return uid(actor)+':'+unit
 }
+// A team plan whose team has been merged or split since stays with its author, to copy from or to discard.
+const orphaned=(d,actor,r)=>r?.author===actor&&!byId(planAt(d,presentMonth(d)).teams,r.unit)
 function draftsFor(d,actor){
  const items={}
  for(const r of sql('SELECT * FROM drafts WHERE period=?').all(d.period)){
    const key=uid(actor)
-   if(r.scope==='team'?!hasTeam(d,actor,r.unit):r.unit!==key&&!r.unit.startsWith(key+':'))continue
+   if(r.scope==='team'?!hasTeam(d,actor,r.unit)&&!orphaned(d,actor,r):r.unit!==key&&!r.unit.startsWith(key+':'))continue
    const body=JSON.parse(r.body)
    const unit=r.scope==='team'?r.unit:r.unit===key?body?.groups?.flatMap(o=>o.rows).find(x=>x.team)?.team:r.unit.slice(key.length+1)
    if(!unit)continue
@@ -105,7 +108,7 @@ function draftsFor(d,actor){
 // Reorganizing a team no longer waits for its members' unpublished personal
 // plans. A draft left under a former team continues under the person's only one.
 function onlyTeam(d,actor){
- const view=project(d,3)
+ const view=project(d,presentMonth(d))
  const mine=view.teams.filter(t=>t.id!=='eng'&&teamMembers(view,t.id).includes(actor)).map(t=>t.id)
  const leftBehind=unit=>!mine.includes(unit)&&!view.personalRows.some(g=>g.owner===actor&&g.team===unit&&byId(view.teams,unit))
  return {team:mine.length===1?mine[0]:null,leftBehind}
@@ -152,8 +155,8 @@ const rowKeys=body=>(body?.groups||[]).flatMap(o=>[o.key||o.title,...(o.rows||[]
 function draft(d,a,actor){
  const team=a.scope==='team'
  const unit=draftUnit(d,a,actor)
- if(a.scope==='personal'&&a.body!==null)check(teamMembers(project(d,a.month),a.unit).includes(actor)&&teamMembers(project(d,3),a.unit).includes(actor),'所属团队已变化，请核对后再保存')
- if(team)check(steward(actor,d)||(unit==='eng'?director(actor,d):currentLead(d,actor,unit,a.month)),'请由当前 TL 管理团队草稿')
+ if(a.scope==='personal'&&a.body!==null)check(teamMembers(project(d,a.month),a.unit).includes(actor)&&teamMembers(project(d,presentMonth(d)),a.unit).includes(actor),'所属团队已变化，请核对后再保存')
+ if(team&&!(a.body===null&&orphaned(d,actor,{...storedDraft(d,a,actor),unit})))check(steward(actor,d)||(unit==='eng'?director(actor,d):currentLead(d,actor,unit,a.month)),'请由当前 TL 管理团队草稿')
  check(d.stage!=='locked'&&(a.scope==='progress'||d.stage!=='closing'))
  check(['team','personal','progress'].includes(a.scope))
  const r=storedDraft(d,a,actor)
@@ -202,54 +205,259 @@ function joinRoster(d,from,unit,names,by){
    if(missing.length)d.events.push({label:'合并成员并入 '+target.name,month,by,at:Date.now(),affected:[],changes:[],teams:[{id:unit,members:[...(target.members||[]),...missing]}]})
  }
 }
-const objectiveKey=g=>JSON.stringify([g.home,g.personal?g.owner:null,normalize(g.group)])
-// KRs that arrive under an objective name already in use join that objective, in
-// every month from the change on. A clash nobody touched here blocks nobody.
-function joinObjectives(d,event,arriving,touched){
- for(let month=event.month;month<=3;month++){
-   const open=()=>project(d,month).all.filter(g=>!g.terminated)
-   const kept=new Map(),renamed=new Map(),patches=new Map()
-   for(const row of open().sort((x,y)=>arriving.has(x.id)-arriving.has(y.id))){
-     const first=kept.get(objectiveKey(row))
-     if(!first){kept.set(objectiveKey(row),row);continue}
-     if(first.objectiveId===row.objectiveId)continue
-     if(!arriving.has(row.id)){
-       check(!touched.has(row.id)&&!touched.has(first.id),'不同目标名称重复，请重命名后发布：'+row.group)
-       continue
+// Who is in which team in each month, and before the first one.
+const rosters=d=>[0,1,2,3].map(month=>{
+ const {teams}=planAt(d,month)
+ return new Map(teams.map(t=>[t.id,{lead:t.lead,people:teamMembers({teams},t.id)}]))
+})
+// What someone entered for a later month stays entered as the difference it makes: who takes over, joins or leaves then.
+// Everything else follows the team as it is now.
+function carryRosters(d,m,was){
+ // Month by month, so that an entry for June still counts from what May looks like now.
+ for(let month=m+1;month<=3;month++)for(const [id,t] of rosters(d)[month-1]){
+   const old=was[month-1].get(id), then=was[month].get(id)
+   if(!old||!then||old.lead===t.lead&&same([...old.people].sort(),[...t.people].sort()))continue
+   const entries=d.events.filter(e=>e.month===month).flatMap(e=>(e.teams||[]).filter(x=>x.id===id&&(x.lead||x.members)))
+   if(!entries.length)continue
+   const leaves=n=>old.people.includes(n)&&!then.people.includes(n)
+   const lead=then.lead!==old.lead||leaves(t.lead)&&t.people.includes(then.lead)?then.lead:t.lead
+   const entry=entries.at(-1)
+   entry.members=clean([...t.people.filter(n=>!leaves(n)),...then.people.filter(n=>!old.people.includes(n))]).filter(n=>n!==lead)
+   if(entries.some(x=>x.lead)||lead!==t.lead)entry.lead=lead
+ }
+}
+// Changes that follow from an organization change are marked. In later months they are worked out again with every change
+// made before, so they cover what was added since and never hold up an earlier month.
+const derived=(source,by,changes,label)=>({month:source.month,at:source.at??Date.now(),by:source.by??by,byId:source.byId??uid(by),changes,affected:[],label,derived:true})
+// Entries are in order also when two servers disagree on the time by a moment.
+const clock=(d,step=0)=>d.events.reduce((at,e)=>Math.max(at,(e.at||0)+step),Date.now())
+const followLabel='个人 OKR 随成员换组'
+// Personal OKRs belong to the person. Someone left with a single team takes them there.
+function followPeople(d,from,names,by,known=[]){
+ const start=planAt(d,from)
+ for(let month=from;month<=3;month++){
+   const view=planAt(d,month), before=known.filter(e=>e.month===month&&e.label===followLabel)
+   // Where it went, or the team that one is part of by now.
+   const joined=id=>{for(let n=0,t;n<9&&(t=byId(view.orgTeams,id)?.mergedInto);n++)id=t;return id}
+   const origin=g=>before.findLast(e=>byId(e.changes,g.id)), went=g=>joined(byId(origin(g)?.changes||[],g.id)?.team)
+   // Someone moved the KR to another team after that.
+   const decided=g=>d.events.some(e=>!e.derived&&e.month<=month&&e.at>origin(g)?.at&&byId(e.changes||[],g.id)?.team)
+   const goes=g=>{
+     const own=view.teams.filter(t=>t.id!=='eng'&&teamMembers(view,t.id).includes(g.owner)).map(t=>t.id)
+     if(own.length===1)return own[0]
+     // In several teams since, or in none. It stays where it went, and never in a team that is gone.
+     if(own.includes(g.team)&&decided(g))return ''
+     if(own.includes(went(g))||!own.length&&byId(view.teams,went(g)))return went(g)
+     if(byId(view.teams,g.team))return ''
+     return byId(view.teams,went(g))?went(g):own[0]??byId(view.teams,byId(start.plans,g.id)?.team)?.id
+   }
+   const changes=listed(view).filter(g=>g.personal&&(names.includes(g.owner)||went(g)||month>from&&teamMembers(start,(byId(start.plans,g.id)??g).team).includes(g.owner)))
+     .map(g=>({g,team:goes(g)})).filter(x=>x.team&&x.team!==x.g.team)
+   // Each move keeps the name and time of whoever entered it, not of whoever saves next.
+   const entered=month>from?d.events.findLast(e=>e.month===month&&!e.derived&&e.teams?.some(t=>t.id!=='eng')):undefined
+   const moves=new Map()
+   for(const {g,team} of changes){
+     const source=origin(g)??before.find(e=>e.changes.some(c=>byId(view.plans,c.id)?.owner===g.owner))??entered
+     moves.set(source,[...(moves.get(source)||[]),{id:g.id,team,home:team}])
+   }
+   for(const [source,list] of moves){
+     d.events.push({...derived({at:source?.at??clock(d),by:source?.by,byId:source?.byId,month},by,list,followLabel),personal:true})
+   }
+ }
+}
+const listed=view=>view.plans.filter(g=>!g.candidate&&g.team!=='pending')
+const ownerIn=(view,g)=>g.mode!=='lead'?g.owner:needsTeam(g)?'':byId(view.teams,g.team)?.lead||''
+// KRs that followed the lead of a team that is merged and would now follow someone else.
+const stillLed=(before,after,merged,kept=[])=>listed(before).flatMap(g=>{
+ const now=byId(after.plans,g.id), owner=ownerIn(before,g)
+ return g.mode==='lead'&&!g.personal&&merged.has(g.team)&&!needsTeam(g)&&now&&ownerIn(after,now)!==owner&&
+   (enabled(owner)&&teamMembers(after,now.team).includes(owner)||byId(kept,g.id)?.owner===owner)?[{id:g.id,mode:'person',owner,ownerId:uid(owner)}]:[]
+})
+const keptLabel='合并后仍由原负责人负责'
+// A merge does not take work away from the person doing it. KRs that would follow the lead of the merged team stay with
+// that person by name, until someone decides otherwise after the merge.
+function keepOwners(d,merge,from,known=[]){
+ const merged=new Set(merge.teams.filter(t=>t.mergedInto).map(t=>t.id)), own=e=>e.derived&&e.merge===merge.keepOwners
+ const without={...d,events:d.events.filter(e=>!own(e)).map(e=>e===merge?{...e,teams:e.teams.filter(t=>!t.mergedInto)}:e)}
+ for(let month=Math.max(from,merge.month);month<=3;month++){
+   const at=d.events.indexOf(merge)
+   const decided=new Set(d.events.slice(at+1).filter(e=>!e.derived&&e.month>=merge.month&&e.month<=month)
+     .flatMap(e=>(e.changes||[]).filter(c=>c.mode||c.owner||c.team).map(c=>c.id)))
+   // Whoever led both teams keeps the KRs as the lead. They pass on with the team, as the merge itself changed nothing.
+   const then=planAt({...d,events:d.events.filter((e,i)=>i<=at||e.month<merge.month)},merge.month)
+   const after=planAt(d,month)
+   const passes=c=>{const g=byId(then.plans,c.id);return !!g&&ownerIn(then,g)===c.owner&&byId(after.plans,c.id).mode==='lead'}
+   const changes=stillLed(planAt(without,month),after,merged,known.filter(e=>own(e)&&e.month===month).flatMap(e=>e.changes)).filter(c=>!decided.has(c.id)&&!passes(c))
+   // Right after the merge, so that whatever is decided later in the same month still counts.
+   if(changes.length)d.events.splice(at+1,0,{...derived({...merge,month},merge.by,changes,keptLabel),merge:merge.keepOwners})
+ }
+}
+// All merges, following the KRs: one into a team that is merged itself comes first, whichever takes effect earlier.
+// The one just entered counts from its own month, the others from the month after this.
+function keepAllOwners(d,from,known,entered){
+ const merges=d.events.filter(e=>e.keepOwners).sort((x,y)=>x.month-y.month)
+ const feeds=(e,next)=>e!==next&&e.teams.some(t=>t.mergedInto&&next.teams.some(x=>x.mergedInto&&x.id===t.mergedInto))
+ while(merges.length){
+   const [e]=merges.splice(Math.max(0,merges.findIndex(next=>!merges.some(x=>feeds(x,next)))),1)
+   keepOwners(d,e,e===entered?e.month:from,known)
+ }
+}
+const wording=g=>JSON.stringify([g.personal?g.owner:null,g.team,normalize(g.title),normalize(g.criterion)])
+const measure=g=>g.criteriaRevision||(g.criterion||g.title).trim()
+const placed=(d,month)=>{
+ const view=planAt(d,month)
+ return new Map(listed(view).map(g=>[g.id,{unit:g.team,team:byId(view.teams,g.team)?.name,owner:g.owner}]))
+}
+const noteLabel='相同的 KR 注明来源'
+// Two KRs with the same text in one team cannot be told apart. Whoever writes one is sent to the other. KRs that only meet
+// because teams or people moved say where they came from. Versions up to v0.16.0 refuse to save a quarter that has both.
+function tellApart(d,from,written,before,by,known=[]){
+ for(let month=from;month<=3;month++)for(let round=0;round<9;round++){
+   const rows=listed(planAt(d,month))
+   if(new Set(rows.map(wording)).size===rows.length)break
+   const first=new Map(), changes=[]
+   // Moved by this change, or by one entered earlier that takes effect this month.
+   const origins=[before[month-1],...(month>1?[placed(d,month-1)]:[])]
+   if(month>from)origins.reverse()
+   const noted=known.filter(e=>e.month===month&&e.label===noteLabel).flatMap(e=>e.changes)
+   const came=g=>origins.map(places=>{const old=places.get(g.id);return old&&old.unit!==g.team?old.team:old&&g.personal&&old.owner!==g.owner?old.owner:''}).find(Boolean)||
+     byId(noted,g.id)?.title.match(/（原 (.+?)(?: \d+)?）$/)?.[1]||''
+   for(const g of rows.sort((x,y)=>!!came(x)-!!came(y))){
+     const other=first.get(wording(g))
+     if(!other){first.set(wording(g),g);continue}
+     if((month===from||!came(g)&&!came(other))&&(written.has(g.id)||written.has(other.id))){
+       const existing=written.has(g.id)?other:g
+       fail((existing.terminated?'这条 KR 之前已终止，请直接恢复：':'本组已有相同的结果和验收标准，请使用已有 KR：')+existing.title)
      }
-     renamed.set(JSON.stringify([row.objectiveId,row.home]),first.objectiveId)
-     patches.set(row.id,{objectiveId:first.objectiveId,
-       // A personal KR that followed its old objective keeps what it was aligned with.
-       ...(row.personal&&row.inherited&&!same(row.objectiveTarget,first.objectiveTarget)?{overrideTarget:row.objectiveTarget??{kind:'none'}}:{})})
+     const row=!!g.terminated===!!other.terminated||g.terminated?g:other
+     const note=came(row)?'原 '+came(row):row.terminated?'已终止':String(round+2)
+     changes.push({id:row.id,title:row.title.slice(0,900)+'（'+note+(came(row)&&round?' '+(round+1):'')+'）',...(row.criterion?.trim()||row.criteriaRevision?{}:{criteriaRevision:measure(row)})})
    }
-   if(!patches.size)continue
-   let target=event
-   if(month>event.month){
-     target={label:'同名目标归并',month,by:event.by,at:event.at,changes:[],affected:[]}
-     d.events.push(target)
+   // The note is no new target, and it does not hide one that is entered for a later month.
+   const pinned=changes.filter(c=>c.criteriaRevision), later=[]
+   if(pinned.length)for(let n=month+1;n<=3;n++){const plans=planAt(d,n).plans;later.push([n,pinned.map(c=>[c.id,measure(byId(plans,c.id))])])}
+   d.events.push({...derived({...known.find(e=>e.month===month&&e.label===noteLabel),month},by,changes,noteLabel),personal:changes.every(c=>byId(rows,c.id).personal)})
+   for(const [n,keys] of later)for(const [id,key] of keys){
+     if(measure(byId(planAt(d,n).plans,id))===key)continue
+     const entry=d.events.filter(e=>e.month===n).flatMap(e=>(e.changes||[]).filter(c=>c.id===id&&(c.title||c.criterion))).at(-1)
+     if(entry)entry.criteriaRevision=key
    }
-   const apply=(id,patch)=>{
-     const existing=byId(target.changes,id)
-     if(existing)Object.assign(existing,patch)
-     else target.changes.push({id,...patch})
+ }
+}
+const objectiveKey=g=>JSON.stringify([g.home,g.personal?g.owner:null,normalize(g.group)])
+// The KRs of one team, or of one person in it, that share an objective name belong to one objective, however they came
+// together. The ones that were there first keep it, the others join. For later months this is worked out again like
+// everything else that follows, so the objectives are two again when one of them gets another name before.
+function joinObjectives(d,from,by,known=[]){
+ for(let month=from;month<=3;month++){
+   const open=()=>planAt(d,month).plans.filter(g=>!g.terminated)
+   const groups=new Map()
+   for(const g of open())groups.set(objectiveKey(g),[...(groups.get(objectiveKey(g))||[]),g])
+   const shared=[...groups.values()].filter(list=>list.some(g=>g.objectiveId!==list[0].objectiveId))
+   if(!shared.length&&!d.events.some(e=>e.month<=month&&e.label===joinLabel))continue
+   const place=g=>JSON.stringify([objectiveKey(g),g.objectiveId])
+   const earlier=new Map(month>1?planAt(d,month-1).plans.map(g=>[g.id,place(g)]):[])
+   // When each KR got its present team, person and objective name by an entry of its own.
+   const states=new Map(), moved=new Set()
+   let turn=0
+   for(const e of d.events.filter(e=>e.month<=month).sort((x,y)=>x.month-y.month)){
+     turn++
+     for(const c of e.changes||[]){
+       if(e.derived){if(c.home)moved.add(c.id);continue}
+       if(c.home)moved.delete(c.id)
+       const old=states.get(c.id)||{}, now={...old,home:c.home??old.home,group:c.group??old.group,owner:c.owner??old.owner,personal:c.personal??old.personal}
+       if(now.home!==old.home||now.group!==old.group||now.personal&&now.owner!==old.owner)now.turn=turn
+       states.set(c.id,now)
+     }
    }
-   for(const [id,patch] of patches)apply(id,patch)
-   // One objective can end up in several teams. Each personal goal follows the part its own team received.
-   const left=new Set(open().map(g=>JSON.stringify([g.objectiveId,g.home])))
-   const moved=(link,home)=>{
-     const key=JSON.stringify([link?.id,home])
-     return link?.kind==='o'&&!left.has(key)&&renamed.has(key)?{kind:'o',id:renamed.get(key)}:null
+   const order=g=>[earlier.get(g.id)===place(g)?0:1,moved.has(g.id)||states.get(g.id)?.home!==g.home?1:0,states.get(g.id)?.turn??0]
+   const before=known.filter(e=>e.month===month&&e.label===joinLabel), events=new Map()
+   const entry=source=>{
+     if(!events.has(source))events.set(source,derived({at:source?.at??clock(d),by:source?.by,byId:source?.byId,month},by,[],joinLabel))
+     return events.get(source)
    }
-   for(const g of project(d,month).personalRows){
-     const goal=moved(g.objectiveTarget,g.home),own=moved(g.overrideTarget,g.home)
-     if(own)apply(g.id,{overrideTarget:own})
-     if(goal&&!target.objectiveLinks?.some(l=>l.objectiveId===g.objectiveId&&same(l.target,goal)))(target.objectiveLinks??=[]).push({objectiveId:g.objectiveId,target:goal})
+   for(const list of shared){
+     const [first,...rest]=list.map(g=>({g,at:order(g)})).sort((x,y)=>x.at[0]-y.at[0]||x.at[1]-y.at[1]||x.at[2]-y.at[2]).map(x=>x.g)
+     for(const row of rest){
+       if(row.objectiveId===first.objectiveId)continue
+       entry(before.findLast(e=>byId(e.changes,row.id))).changes.push({id:row.id,objectiveId:first.objectiveId,
+         // A personal KR that followed its old objective keeps what it was aligned with.
+         ...(row.personal&&row.inherited&&!same(row.objectiveTarget,first.objectiveTarget)?{overrideTarget:row.objectiveTarget??{kind:'none'}}:{})})
+     }
+   }
+   d.events.push(...events.values())
+   // One objective can end up in several teams. Each personal goal follows the part its own team received, also when it
+   // was written for a later month.
+   const view=planAt(d,month), left=new Set(view.plans.filter(g=>!g.terminated).map(g=>JSON.stringify([g.objectiveId,g.home])))
+   const ids=new Map(), became=new Map(), homes=new Map(view.plans.map(g=>[g.id,g.home]))
+   for(const e of d.events.filter(e=>e.month<=month).sort((x,y)=>x.month-y.month))for(const c of e.changes||[])if(c.objectiveId){
+     if(e.label===joinLabel&&ids.has(c.id)&&ids.get(c.id)!==c.objectiveId)for(const home of [homes.get(c.id),'any'])became.set(JSON.stringify([ids.get(c.id),home]),c.objectiveId)
+     ids.set(c.id,c.objectiveId)
+   }
+   const follows=(link,home)=>{
+     if(link?.kind!=='o')return null
+     let id=link.id
+     for(let n=0,next;n<9&&!left.has(JSON.stringify([id,home]));n++){
+       // Someone who left the team stays aligned with its objective, whatever that is part of by now.
+       next=became.get(JSON.stringify([id,home]))??(view.plans.some(g=>!g.terminated&&g.objectiveId===id)?undefined:became.get(JSON.stringify([id,'any'])))
+       if(!next)break
+       id=next
+     }
+     return id===link.id?null:{kind:'o',id}
+   }
+   for(const g of listed(view).filter(g=>g.personal)){
+     const goal=follows(g.objectiveTarget,g.home), own=follows(g.overrideTarget,g.home)
+     if(!goal&&!own)continue
+     const target=[...events.values()].find(e=>byId(e.changes,g.id))??entry(before.findLast(e=>byId(e.changes,g.id)||e.objectiveLinks?.some(l=>l.objectiveId===g.objectiveId)))
+     if(!d.events.includes(target))d.events.push(target)
+     if(own){
+       const patch=byId(target.changes,g.id)
+       if(patch)patch.overrideTarget=own
+       else target.changes.push({id:g.id,overrideTarget:own})
+     }
+     if(goal&&![...events.values()].some(e=>e.objectiveLinks?.some(l=>l.objectiveId===g.objectiveId)))(target.objectiveLinks??=[]).push({objectiveId:g.objectiveId,target:goal})
    }
  }
 }
 const same=(a,b)=>a===b||JSON.stringify(a??null)===JSON.stringify(b??null)
+// What is worked out again after a month. Objectives that are one by now stay one.
+const following=(d,from)=>d.events.filter(e=>e.derived&&e.month>(e.label===joinLabel?Math.max(from,presentMonth(d)):from))
+// What follows from the organization is worked out again with every change. Repeating that until nothing moves any more
+// shows the result at once, instead of after the next save of somebody else.
+function settle(d,m,by){
+ const from=d.stage==='setting'?0:Math.min(m,presentMonth(d))
+ const text=list=>JSON.stringify(list.map(e=>JSON.stringify([e.month,e.label,e.merge,e.changes.map(c=>JSON.stringify(c)).sort(),e.objectiveLinks])).sort())
+ for(let n=0;n<4;n++){
+   const known=following(d,from), places=[1,2,3].map(month=>placed(d,month))
+   d.events=d.events.filter(e=>!known.includes(e))
+   keepAllOwners(d,from+1,known)
+   followPeople(d,Math.max(from,1),[],by,known)
+   joinObjectives(d,Math.max(from,1),by,known)
+   tellApart(d,Math.max(from,1),new Set(),places,by,known)
+   if(text(following(d,from))===text(known))break
+ }
+}
+// Work cannot stay with a team that ends later. Saying which one helps more than asking for a team.
+function checkPlaces(d,from){
+ for(let month=from;month<=3;month++){
+   const {teams,orgTeams,plans}=planAt(d,month)
+   const gone=plans.flatMap(g=>[g.team,g.home]).map(id=>!byId(teams,id)&&byId(orgTeams,id)).find(t=>t?.retired)
+   check(!gone,gone&&gone.name+' 从 '+(3*(Number(d.period.at(-1))-1)+month)+' 月起撤销，请选择其他团队，或先调整该月的安排')
+ }
+}
+// The objective a team KR belonged to when it was last with this team, unless that one has another name by now.
+function formerObjective(d,m,prev,g,rows){
+ let home='', id
+ for(const e of d.events.filter(e=>e.month<=m).sort((x,y)=>x.month-y.month)){
+   const c=byId(e.changes||[],prev.id)
+   if(!c)continue
+   home=c.home??home
+   if(c.objectiveId&&home===g.home)id=c.objectiveId
+ }
+ return id&&id!==prev.objectiveId&&!rows.some(x=>x.id!==prev.id&&x.objectiveId===id&&x.home===g.home&&objectiveKey(x)!==objectiveKey(g))?id:undefined
+}
 function change(d,actor,m,a){
- const {teams,all:rows}=project(d,m)
+ const {teams,all:rows}=project(d,m), before=[1,2,3].map(month=>placed(d,month)), was=a.teams?rosters(d):null, today=presentMonth(d)
  const chief=steward(actor,d), planner=chief||director(actor,d)
  check(['active','setting'].includes(d.stage)||d.stage==='closing'&&reassignment(a,rows),'季度已收尾，仅可调整负责人和协作人')
  // An empty or malformed change would stay in the history for good.
@@ -309,10 +517,12 @@ function change(d,actor,m,a){
      const future=q.period>d.period
      if(future&&!diffs.length)continue
      check(!future||q.stage!=='locked','已有后续归档季度，请核对组织版本')
-     const later=q.events.filter(e=>future||e.month>m)
+     const later=q.events.filter(e=>(future||e.month>m)&&!e.derived)
      check(!later.some(e=>e.teams?.some(t=>involved.has(t.id)||byId(diffs,t.id))||e.changes?.some(g=>
        (future||diffs.length)&&[g.home,g.team,g.suggest].includes(source)||!future&&(affected.has(g.id)||Object.hasOwn(g,'owner')&&byId(personal,g.id)))),
        q.period+' 存在后续组织或 KR 调整，请先核对')
+     // Work that came with an earlier merge is stored under the team it came from.
+     check(!future||!byId(updated,source)?.retired||![1,2,3].some(month=>project(q,month).all.some(g=>belongsTo(g,source))),q.period+' 存在后续组织或 KR 调整，请先核对')
      checkTeamDrafts(q,involved,'交接')
    }
    for(const item of personal){
@@ -326,16 +536,19 @@ function change(d,actor,m,a){
  // A master KR handed to Engineering itself has an owner there. It does not go back to waiting for a team.
  const changes=(a.changes||[]).map(c=>{
    const prev=byId(rows,c.id)
-   return prev?.master&&!needsTeam(prev)&&c.team==='eng'&&!c.awaiting?{...c,awaiting:false,suggest:''}:c
+   if(prev?.master&&!needsTeam(prev)&&c.team==='eng'&&!c.awaiting)return {...c,awaiting:false,suggest:''}
+   // A KR the team wrote itself goes over completely, so that the lead who receives it can change it.
+   return prev&&!prev.personal&&!prev.master&&c.team&&c.team!=='eng'&&c.team!==prev.team&&c.home===undefined&&prev.home===prev.team?{...c,home:c.team}:c
  })
- // A later month already decides this field, so an earlier edit would look saved and change nothing.
+ // A later month already decides this field, so an earlier edit would look saved and change nothing. Teams and KRs can
+ // have one person in charge now and another entered for a month still to come.
  if(!a[handoff]){
-   const fields=(item)=>Object.keys(item).filter(k=>!['id','ownerId','objectiveId','criteriaRevision','restated'].includes(k))
+   const fields=(item,kind)=>Object.keys(item).filter(k=>kind==='teams'?['mergedInto','retired'].includes(k):!['id','ownerId','objectiveId','criteriaRevision','restated'].includes(k))
    // Stopping or restoring is also possible when the later month already is in that state.
    const settled=(month,item)=>!!byId(project(d,month).all,item.id)?.terminated===!!item.terminated
    for(const [kind,list] of [['teams',diffs],['changes',changes]])for(const item of list){
      const current=byId(kind==='teams'?teams:rows,item.id)
-     const later=d.events.find(e=>e.month>m&&e[kind]?.some(x=>x.id===item.id&&fields(item).some(k=>Object.hasOwn(x,k)&&!same(current?.[k],item[k])&&!(['terminated','reason'].includes(k)&&Object.hasOwn(item,'terminated')&&settled(e.month,item)))))
+     const later=d.events.find(e=>e.month>m&&!e.derived&&e[kind]?.some(x=>x.id===item.id&&fields(item,kind).some(k=>Object.hasOwn(x,k)&&!(e.month>today&&['mode','owner','editors'].includes(k)&&(!item.team||item.team===current?.team||x.team))&&!same(current?.[k],item[k])&&!(['terminated','reason'].includes(k)&&Object.hasOwn(item,'terminated')&&settled(e.month,item)))))
      check(!later,later&&(current?.name||current?.title||'该项')+'：'+(3*(Number(d.period.at(-1))-1)+later.month)+' 月起已有同一项调整，请切换到该月修改')
    }
  }
@@ -383,20 +596,21 @@ function change(d,actor,m,a){
  // Someone else's KR keeps its own objective. It joins one of the same name if the new owner has it, and keeps what it supported.
  function handOver(prev,g,patch){
    const key=objectiveKey(g)
-   const joined=rows.find(x=>x.personal&&!x.terminated&&!byId(changes,x.id)&&objectiveKey(x)===key)
-   if(!joined&&!handed.has(key))handed.set(key,randomUUID())
-   patch.objectiveId=joined?.objectiveId??handed.get(key)
    // Later months may repeat the objective it had before.
    for(const e of d.events)if(e.month>m)for(const x of e.changes||[])if(x.id===prev.id)delete x.objectiveId
+   // Called off before it took effect: as if it had never been handed over.
+   const then=m>today&&byId(planAt(d,m-1).plans,prev.id)
+   if(then&&objectiveKey(then)===key){Object.assign(patch,{objectiveId:then.objectiveId,overrideTarget:then.overrideTarget??null});return}
+   if(!handed.has(key))handed.set(key,randomUUID())
+   patch.objectiveId=handed.get(key)
    const targets=alignmentTargets(rows,personalRows,g.team,g.owner)
    if(!prev.inherited){
      // An objective of the former team, or a KR of the new owner, means nothing here.
-     if(prev.overrideTarget&&!validTarget(prev.overrideTarget,targets,true))patch.overrideTarget={kind:'none'}
+     if(prev.overrideTarget)patch.overrideTarget=validTarget(prev.overrideTarget,targets,true)?prev.overrideTarget:{kind:'none'}
      return
    }
    const kept=prev.objectiveTarget&&validTarget(prev.objectiveTarget,targets)?prev.objectiveTarget:null
-   if(joined){if(!sameTarget(kept,joined.objectiveTarget))patch.overrideTarget=kept??{kind:'none'}}
-   else if(kept)defaults.set(patch.objectiveId,{kind:kept.kind,id:kept.id})
+   if(kept)defaults.set(patch.objectiveId,{kind:kept.kind,id:kept.id})
  }
  const patches=changes.map(c=>{
    const prev=byId(rows,c.id)
@@ -419,7 +633,7 @@ function change(d,actor,m,a){
       checkAlignment(prev,g,c)
    }else if(g.personal){
       check(a.action==='personal')
-      check(teamMembers(project(d,3),unit).includes(actor)&&g.personal&&!g.master&&g.owner===actor&&(!prev||prev.owner===actor&&prev.latestOwner===actor)&&g.home===unit&&teamMembers({teams},unit).includes(actor))
+      check(teamMembers(project(d,presentMonth(d)),unit).includes(actor)&&g.personal&&!g.master&&g.owner===actor&&(!prev||prev.owner===actor&&prev.latestOwner===actor)&&g.home===unit&&teamMembers({teams},unit).includes(actor))
       checkAlignment(prev,g,c)
       check(!a.unit||unit===a.unit,'个人目标必须属于所选团队')
    }else if(returning){
@@ -466,14 +680,32 @@ function change(d,actor,m,a){
      delete patch.objectiveTarget
    }
    if(g.personal&&prev&&(g.owner!==prev.owner||unit!==prev.team))handOver(prev,g,patch)
+   if(!g.personal&&prev&&g.home!==prev.home){
+     const former=formerObjective(d,m,prev,g,rows)
+     if(former){
+       patch.objectiveId=former
+       // Whoever was aligned with it and went along to the other team's objective comes back as well.
+       const back=t=>t?.kind==='o'&&t.id===prev.objectiveId, near=personalRows.filter(x=>x.home===g.home)
+       for(const e of d.events.filter(e=>e.label===joinLabel&&e.month<=m)){
+         e.objectiveLinks=e.objectiveLinks?.filter(l=>!(back(l.target)&&near.some(x=>x.objectiveId===l.objectiveId)))
+         for(const x of e.changes)if(back(x.overrideTarget)&&byId(near,x.id))delete x.overrideTarget
+       }
+     }
+   }
    if(!prev||c.mode||c.owner)patch.ownerId=g.mode==='person'?uid(g.owner):null
    delete patch.restated
+   // Forms send the team along. Only a different one is a decision about it.
+   if(prev&&patch.team===prev.team)delete patch.team
+   // A personal KR stays where it is given to someone, wherever the former owner goes.
+   if(prev?.personal&&g.owner!==prev.owner)Object.assign(patch,{team:unit,home:g.home})
+   // The note that it was stopped was only there to tell it from a KR with the same text.
+   if(c.terminated===false&&prev.terminated&&!c.title&&/（已终止）$/.test(prev.title)&&d.events.some(e=>e.label===noteLabel&&byId(e.changes,c.id)))patch.title=prev.title.replace(/（已终止）$/,'（已恢复）')
    if(prev&&['title','criterion'].some(k=>c[k]!==undefined&&c[k]!==prev[k])&&(m>1||d.reports.some(r=>r.id===c.id))){
      // Rewording keeps reports valid, those still to come for earlier months included. Different figures are taken as a new target unless the editor says otherwise.
      // Until something is filed the criterion itself is the measure, so a slip that is put right again leaves no trace.
      if(rewords(prev,c)&&(c.restated??retargets(prev,c))){
        if(prev.criteriaRevision||d.reports.some(r=>r.id===c.id))patch.criteriaRevision='v'+(d.rev+1)
-     }else if(!prev.criteriaRevision&&(g.criterion||g.title).trim()!==prev.criteriaKey)patch.criteriaRevision=prev.criteriaKey
+     }else if((!prev.criteriaRevision||d.events.some(e=>e.derived&&byId(e.changes,c.id)?.criteriaRevision===prev.criteriaRevision))&&(g.criterion||g.title).trim()!==prev.criteriaKey)patch.criteriaRevision=prev.criteriaKey
    }
    return patch
  })
@@ -483,8 +715,16 @@ function change(d,actor,m,a){
    const names=rows.filter(y=>!y.terminated&&objectiveKey(y)===objectiveKey(x)).map(y=>{const p=byId(patches,y.id);return p&&!(p.home&&p.home!==y.home)&&!(y.personal&&p.owner&&p.owner!==y.owner)?p.group:undefined})
    if(names.length&&names.every(n=>n===names[0])&&names[0]&&names[0]!==x.group)patches.push({id:x.id,group:names[0]})
  }
- const event={month:m,at:Date.now(),by:actor,byId:uid(actor),changes:patches,teams:diffs,people:a.people||[],label:a.label,
+ const merged=new Set(diffs.filter(t=>t.mergedInto).map(t=>t.id))
+ for(const c of a[handoff]?[]:changes)if(!byId(rows,c.id))for(let month=m+1;month<=3;month++){
+   const team=byId(planAt(d,month).orgTeams,c.team||c.home)
+   check(!team?.retired,team&&team.name+' 从 '+(3*(Number(d.period.at(-1))-1)+month)+' 月起撤销，不能再新增 KR，请联系管理员')
+ }
+ const known=following(d,m), upcoming=[2,3].filter(month=>month>m).map(month=>planAt(d,month).plans)
+ d.events=d.events.filter(e=>!known.includes(e))
+ const event={month:m,at:clock(d,1),by:actor,byId:uid(actor),changes:patches,teams:diffs,people:a.people||[],label:a.label,
   affected:rows.filter(r=>r.mode==='lead'&&!needsTeam(r)&&diffs.some(t=>t.id===r.team&&t.lead)).map(r=>r.id),personal:changes.length?changes.every(c=>(byId(rows,c.id)??c).personal):a.action==='personal'}
+ if(merged.size&&a.keepOwners)event.keepOwners='v'+(d.rev+1)
  if(defaults.size)event.objectiveLinks=Array.from(defaults,([objectiveId,target])=>({objectiveId,target}))
  d.events.push(event)
  if(a[handoff]){
@@ -495,20 +735,43 @@ function change(d,actor,m,a){
      for(let month=m;month<=3;month++)check(!project(d,month).all.some(g=>belongsTo(g,source)),'原团队仍有未分配的目标或待承接项')
    }
  }
- const merged=new Set(diffs.filter(t=>t.mergedInto).map(t=>t.id))
- const arriving=new Set(rows.filter(g=>merged.has(g.home)).map(g=>g.id))
- for(const c of [...patches,...(a[handoff]?.personal||[])]){
-   const prev=byId(rows,c.id)
-   // Moving one KR under another objective of the same team counts as well. Renaming a whole objective does not.
-   if(prev&&(prev.terminated||prev.personal&&c.owner&&c.owner!==prev.owner||c.home&&prev.home!==c.home||a.action==='edit'&&c.group!==undefined&&normalize(c.group)!==normalize(prev.group)))arriving.add(c.id)
+ // Renaming a whole objective to a name in use is refused. Moving one KR under another objective of the same team is not.
+ if(a.action!=='edit'){
+   const now=planAt(d,m).plans.filter(g=>!g.terminated)
+   for(const c of patches){
+     const prev=byId(rows,c.id), g=byId(now,c.id)
+     if(!prev||!g||prev.terminated||normalize(prev.group)===normalize(g.group)||prev.home!==g.home||prev.personal&&prev.owner!==g.owner)continue
+     check(!now.some(x=>x.objectiveId!==g.objectiveId&&objectiveKey(x)===objectiveKey(g)),'不同目标名称重复，请重命名后发布：'+g.group)
+   }
  }
- joinObjectives(d,event,arriving,new Set(patches.map(c=>c.id)))
+ // An entry for a later month that only repeats what is true now decides nothing. It goes along with who does the KR from now on.
+ for(const [i,then] of upcoming.entries()){
+   const month=m+1+i, repeats=(id,k)=>d.events.some(e=>e.month===month&&!e.derived&&Object.hasOwn(byId(e.changes||[],id)||{},k))
+   const list=a[handoff]?[]:patches.flatMap(p=>{
+     const prev=byId(rows,p.id), next=byId(then,p.id)
+     if(!prev||!next||p.team&&p.team!==prev.team||next.team!==prev.team)return []
+     const person=(p.mode||p.owner)&&(repeats(p.id,'mode')||repeats(p.id,'owner'))&&next.mode===prev.mode&&(prev.mode==='lead'||next.owner===prev.owner)
+     const editors=p.editors&&repeats(p.id,'editors')&&same(next.editors,prev.editors)
+     return person||editors?[{id:p.id,...(person?{mode:p.mode??prev.mode,owner:p.owner??prev.owner,ownerId:p.ownerId??null,...(prev.personal&&repeats(p.id,'overrideTarget')?{overrideTarget:p.overrideTarget??null}:{})}:{}),...(editors?{editors:p.editors}:{})}]:[]
+   })
+   if(list.length)d.events.push({month,at:event.at,by:actor,byId:uid(actor),changes:list,affected:[],label:a.label,personal:event.personal})
+ }
+ if(diffs.length)carryRosters(d,m,was)
  // Someone added to a team that is already due to merge later goes along with it.
  for(const t of diffs)for(const e of t.mergedInto?[]:d.events.filter(e=>e.month>m)){
    const merge=e.teams?.find(x=>x.id===t.id&&x.mergedInto)
    if(merge)joinRoster(d,e.month,merge.mergedInto,[t.lead,...(t.members||[])].filter(n=>n&&!teamMembers({teams},t.id).includes(n)),actor)
  }
- return diffs
+ keepAllOwners(d,m+1,known,event)
+ // Everyone in a team whose people changed, before or after.
+ const people=clean(diffs.filter(t=>t.id!=='eng'&&(t.lead||t.members||t.retired||t.mergedInto)).flatMap(t=>[...teamMembers({teams},t.id),...teamMembers({teams:updated},t.id)]))
+ followPeople(d,m,people,actor,known)
+ joinObjectives(d,m,actor,known)
+ const written=new Set(changes.filter(c=>{const prev=byId(rows,c.id);return !prev||['title','criterion'].some(k=>c[k]!==undefined&&normalize(c[k])!==normalize(prev[k]))||c.terminated===false}).map(c=>c.id))
+ tellApart(d,m,written,before,actor,known)
+ if(diffs.length||m>today)settle(d,m,actor)
+ if(diffs.length||changes.some(c=>c.team))checkPlaces(d,m)
+ return {diffs,people}
 }
 function act(a,actor,config,bindings){
  const live=all(),d=live[a.period],m=a.month
@@ -561,7 +824,7 @@ function act(a,actor,config,bindings){
       const x=draftsFor(d,actor)[a.draft.scope+':'+a.unit]
       check(x?.rev===a.draft.rev,'他人已更新草稿，请重新核对')
    }
-   const diffs=change(d,actor,m,a)
+   const {diffs,people}=change(d,actor,m,a)
    if(a.draft)draft(d,{...a.draft,unit:a.unit,body:null},actor)
    if(diffs.length){
      // Rebase future opening rosters, retaining each quarter's own dated changes.
@@ -569,14 +832,35 @@ function act(a,actor,config,bindings){
      for(const future of Object.values(live).filter(x=>x.period>d.period)){
        if(future.stage==='locked'){prior=future;continue}
        const merges=diffs.filter(t=>t.mergedInto)
-       const before=[1,2,3].map(month=>project(future,month))
-       const event={label:'继承 '+d.period+' 的组织调整',month:1,by:actor,at:Date.now(),affected:[],changes:[]}
+       const before=[1,2,3].map(month=>planAt(future,month)), places=[1,2,3].map(month=>placed(future,month)), was=rosters(future)
+       const known=following(future,0)
+       future.events=future.events.filter(e=>!known.includes(e))
+       const event={label:'继承 '+d.period+' 的组织调整',month:1,by:actor,at:clock(future,1),affected:[],changes:[]}
+       const led=new Map(future.startTeams.map(t=>[t.id,t.lead]))
        future.startTeams=project(prior,3).orgTeams
+       // Work kept by the lead of a team that merges before this quarter passes on when that team gets a new lead until then.
+       for(const e of future.events)for(const c of e.led?e.changes:[]){
+         const lead=byId(future.startTeams,e.led[c.id])?.lead
+         if(c.owner===led.get(e.led[c.id])&&lead!==c.owner&&enabled(lead))Object.assign(c,{owner:lead,ownerId:uid(lead)})
+       }
        future.people=clean([...future.people,...future.startTeams.map(t=>t.lead)])
        future.events.push(event)
+       carryRosters(future,0,was)
        for(const t of merges)joinRoster(future,1,t.mergedInto,clean(before.flatMap(view=>teamMembers(view,t.id))),actor)
-       const arriving=new Set(before.flatMap(view=>view.all).filter(g=>merges.some(t=>t.id===g.home)).map(g=>g.id))
-       joinObjectives(future,event,arriving,arriving)
+       if(a.keepOwners){
+         const merged=new Set(merges.map(t=>t.id))
+         for(const month of [1,2,3]){
+           const changes=stillLed(before[month-1],planAt(future,month),merged)
+           if(changes.length)future.events.push({month,at:event.at,by:actor,byId:uid(actor),changes,affected:[],label:keptLabel,
+             led:Object.fromEntries(changes.map(c=>[c.id,byId(before[month-1].plans,c.id).team]))})
+         }
+       }
+       keepAllOwners(future,1,known)
+       followPeople(future,1,clean([...people,...merges.flatMap(t=>before.flatMap(view=>teamMembers(view,t.id)))]),actor,known)
+       joinObjectives(future,1,actor,known)
+       tellApart(future,1,new Set(),places,actor,known)
+       settle(future,1,actor)
+       checkPlaces(future,1)
        commit(future)
        prior=future
      }
@@ -731,7 +1015,24 @@ export async function workspaceRoster(period,config,month=1){
  const history=db.events.filter(e=>e.teams?.length||typeof e.label==='string'&&/^(继承 |批量交接)/.test(e.label)).map(e=>({
    period,actor:e.by,at:new Date(e.at).toISOString(),summary:e.label
  }))
- return {teams,chiefs,history,current,people,rev:db.rev,stage:db.stage,view,emails,month}
+ // What is entered for the months after this one, so that a planned change does not look lost.
+ const upcoming=[]
+ for(let n=month+1;n<=3;n++){
+   const was=project(db,n-1), then=project(db,n)
+   for(const t of was.teams){
+     const next=byId(then.orgTeams,t.id), before=teamMembers(was,t.id), after=teamMembers(then,t.id)
+     const added=after.filter(x=>!before.includes(x)).length, removed=before.filter(x=>!after.includes(x)).length
+     const parts=next?.mergedInto?['并入 '+byId(then.orgTeams,next.mergedInto)?.name]:!next||next.retired?['撤销']:
+       [next.name!==t.name&&'改名为 '+next.name,next.lead!==t.lead&&'负责人改为 '+next.lead,(added||removed)&&'成员 +'+added+' / −'+removed].filter(Boolean)
+     if(parts.length)upcoming.push({id:t.id,month:n,summary:parts.join('，')})
+   }
+   for(const t of then.teams)if(!byId(was.teams,t.id))upcoming.push({id:t.id,month:n,summary:'新增 '+t.name})
+ }
+ const workload=Object.fromEntries(teams.map(t=>{
+   const krs=view.rows.filter(g=>g.team===t.id&&!g.terminated&&!needsTeam(g))
+   return [t.id,{krs:krs.length,led:krs.filter(g=>g.mode==='lead').length,personal:view.personalRows.filter(g=>g.team===t.id&&!g.terminated).length}]
+ }))
+ return {teams,chiefs,history,upcoming,workload,current,people,rev:db.rev,stage:db.stage,present:presentMonth(db),view,emails,month}
 }
 
 // What still has to be filed, for administrators to follow up: in the quarter

@@ -8,7 +8,7 @@ import { byId, clean, due, filed, needsTeam, required, watch } from "./model.mjs
 
 // Keep the live canvas and grouping model. The third column is a view of assignments,
 // with one entry per real KR even when it contributes to several results.
-function mapModel({ rows, teams, english, monthLabel, month, reportMonth, tr }, selected,personalScope=false) {
+function mapModel({ rows, teams, english, monthLabel, month, thisMonth, reportMonth, tr }, selected,personalScope=false) {
   const root = personalScope ? {...byId(teams,selected),name:byId(teams,selected)?.name+(english?" objectives":" 目标")} : byId(teams, "eng");
   const team = g => personalScope&&g.personal ? {name:g.owner}: byId(teams, g.team);
   const band = g => needsTeam(g) ? (english ? "Unassigned" : "待确认团队") :
@@ -29,7 +29,7 @@ function mapModel({ rows, teams, english, monthLabel, month, reportMonth, tr }, 
   const score = g => required(g) && filed(g) && g.finalScore != null ? g.finalScore / 100 : null;
   const title = (g, words=tr) => [
     needsTeam(g)&&(english?"Unassigned":"待分配"),g.stage==='setting'&&(english?'Planning':'制定中'),g.terminated&&(english?'Stopped':'已终止'),
-    g.startsLater&&!g.report&&!g.terminated&&!needsTeam(g)&&startLabel({english,month,monthLabel}),
+    g.startsLater&&!g.report&&!g.terminated&&!needsTeam(g)&&startLabel({english,month,thisMonth,monthLabel}),
     g.id.length<=12 && g.id,
     g.accepted && monthLabel(g.accepted.month) + (english ? " accepted" : "已验收"),
     g.review && (english ? "Review required" : "待复核"),
@@ -122,7 +122,12 @@ export default function MapView({ ctx }) {
   const individual=ctx.all.filter(g=>g.personal&&!g.terminated&&g.team===teamId)
   const rows=personalScope?[...teamRows,...individual.map(g=>({...g,alignedObjectiveId:teamRows.some(t=>t.objectiveId===g.alignedObjectiveId)?g.alignedObjectiveId:null,supports:g.supports.filter(id=>teamRows.some(t=>t.id===id))}))]:engineeringRows
   // The canvas shows one team. What members align with elsewhere is listed above it.
-  const outside=individual.filter(g=>g.supports.length>0&&!g.supports.some(id=>teamRows.some(t=>t.id===id)))
+  const outside=individual.filter(g=>g.alignedObjectiveId?!teamRows.some(t=>t.objectiveId===g.alignedObjectiveId):g.supports.length>0&&!g.supports.some(id=>teamRows.some(t=>t.id===id)))
+  const objectiveName=(id:string)=>{
+    const g=ctx.rows.find(r=>r.objectiveId===id)
+    // The teams of a master objective share it.
+    return g?(g.home==="eng"?(ctx.english?"Master":"工程总表"):byId(ctx.teams,g.team)?.name)+" · "+ctx.tr(g.group):ctx.english?"Objective changed":"原目标已变更"
+  }
   const active = personalScope?teamId:byId(choices,selected)?.id || "";
   const model = mapModel({...ctx,rows},active,personalScope);
   const updated = new Set<string>(rows.filter(required).filter(filed).map(g=>g.id));
@@ -155,7 +160,7 @@ export default function MapView({ ctx }) {
     </div>}
     {personalScope&&individual.some(g=>!g.alignedObjectiveId&&!g.supports.length)&&<details className="mb-3 text-sm"><summary>{ctx.english?"Independent member goals":"个人独立目标"} · {individual.filter(g=>!g.alignedObjectiveId&&!g.supports.length).length}</summary>{individual.filter(g=>!g.alignedObjectiveId&&!g.supports.length).map(g=><button key={g.id} className="block py-1 text-blue-700" onClick={()=>ctx.openGoal(g.id)}>{g.owner} · {ctx.tr(g.title)}</button>)}</details>}
     {personalScope&&outside.length>0&&<details className="mb-3 text-sm"><summary>{ctx.english?"Aligned outside the team":"对齐到本组之外"} · {outside.length}</summary>{outside.map(g=><button key={g.id} className="block py-1 text-left text-blue-700" onClick={()=>ctx.openGoal(g.id)}>{g.owner} · {ctx.tr(g.title)}
-      <span className="text-slate-500"> → {g.supports.map(id=>byId(ctx.all,id)).filter(Boolean).map(x=>(x.personal?x.owner:needsTeam(x)?(ctx.english?"Master":"工程总表"):byId(ctx.teams,x.team)?.name)+" · "+ctx.tr(x.title)).join(" / ")}</span></button>)}</details>}
+      <span className="text-slate-500"> → {g.alignedObjectiveId?objectiveName(g.alignedObjectiveId):g.supports.map(id=>byId(ctx.all,id)).filter(Boolean).map(x=>(x.personal?x.owner:needsTeam(x)?(ctx.english?"Master":"工程总表"):byId(ctx.teams,x.team)?.name)+" · "+ctx.tr(x.title)).join(" / ")}</span></button>)}</details>}
     {model.columns.l2.objectiveCount>0 ?
       <AlignmentCanvas key={ctx.period+":"+active+":"+personalScope} model={model} lang={lang} updated={updated} pending={pending} exempt={exempt} openGoal={ctx.openGoal}/> :
       <div className="rounded-lg border border-dashed border-border bg-white p-8 text-center text-sm text-muted-foreground">

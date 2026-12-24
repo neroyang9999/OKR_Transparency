@@ -24,8 +24,8 @@ export function ProgressPicker({ctx,className}){
   </select>
 }
 
-/** For a KR that only starts in the current month while the month before is being reported. */
-export const startLabel=ctx=>ctx.monthLabel(ctx.month)+(ctx.english?' · first update due':'起更新')
+/** For a KR that only starts in the current month while the month before is being reported, and for months still to come. */
+export const startLabel=ctx=>ctx.monthLabel(ctx.month)+(ctx.month>ctx.thisMonth?ctx.english?' · not started':'未开始':ctx.english?' · first update due':'起更新')
 /** Handed over since: the missing report still belongs to the person who had the KR that month. */
 export const owedBy=(g,english)=>due(g)&&reporterOf(g)!==g.owner?english?' ('+reporterOf(g)+')':'（'+reporterOf(g)+'）':''
 

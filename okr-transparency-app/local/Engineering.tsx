@@ -280,6 +280,7 @@ function Monthly({ ctx, groups, shown, t }) {
   const reporting = shown.filter(required)
   const supporting = [...ctx.rows, ...ctx.allPersonal].filter(g => !g.master && watch(g) && g.supports.some(id=>shown.some(r=>r.id===id)))
   const scored = reporting.filter(r => r.score != null)
+  const idle = reporting.length ? '' : shown.some(r=>r.startsLater) ? startLabel(ctx) : shown.some(needsTeam) ? t('待分配','Unassigned') : ''
   const comparable = scored.filter(r => r.delta != null)
   const trend = average(comparable, r => r.delta)
   const filters=summaryFilters(shown,elapsed)
@@ -300,9 +301,9 @@ function Monthly({ ctx, groups, shown, t }) {
     const count = n => n + t(' 项', '')
     return <section className={s.metrics} aria-label={t('本月摘要', 'Monthly summary')}>
       <div className={s.metric}>
-        <span>{!meeting && <ChartNoAxesColumn size={16}/>}{!reporting.length&&shown.some(needsTeam)?t('待分配','Unassigned'):meanLabel(reporting,t)}</span>
+        <span>{!meeting && <ChartNoAxesColumn size={16}/>}{idle||meanLabel(reporting,t)}</span>
         <strong title={t('有完成度的 KR 数量', 'KRs with completion values') + ' ' + scored.length}>{pct(average(scored, r => r.score))}</strong>
-        <small>{!reporting.length&&shown.some(needsTeam)?t('暂不计入应更新','Not due'):coverage(reporting,t)}{shown.some(r=>r.exempt) && t(' · 免更新 ', ' · No update due ')+shown.filter(r=>r.exempt).length}</small>
+        <small>{idle?t('暂不计入应更新','Not due'):coverage(reporting,t)}{shown.some(r=>r.exempt) && t(' · 免更新 ', ' · No update due ')+shown.filter(r=>r.exempt).length}</small>
       </div>
       {!first && <div className={s.metric}>
         <span>{!meeting && <TrendingUp size={16}/>}{t('同项环比', 'Like-for-like change')}
@@ -352,7 +353,7 @@ function Monthly({ ctx, groups, shown, t }) {
     const items = parts.flatMap(g => g.rows).filter(required)
     return <section className={s.board}>
       {meeting && <div className={s.boardTitle}><h2>{title}</h2>
-        <span>{coverage(items, t)}{items.length > 0 && <> · {meanLabel(items, t)} <b>{pct(average(items, r => r.score))}</b></>}</span></div>}
+        <span>{!items.length && ctx.month > ctx.thisMonth ? startLabel(ctx) : coverage(items, t)}{items.length > 0 && <> · {meanLabel(items, t)} <b>{pct(average(items, r => r.score))}</b></>}</span></div>}
       <div className={s.columns}>
         <span>{meeting ? t('关键结果与当月进展', 'Key results and progress') : t('关键结果', 'Key result')}</span>
         {meeting ? <span className={s.keys}>{!first && <><i className={s.past}/>{t('上月', 'Prior')}</>}
