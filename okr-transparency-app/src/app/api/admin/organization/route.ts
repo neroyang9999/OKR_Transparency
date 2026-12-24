@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { readAdminConfig, writeAdminConfig, AdminConfigConflictError } from "@/lib/admin/config";
 import { canManageAdmin, resolveRequestAccess } from "@/lib/admin/permissions";
 import { isSameSitePost } from "@/lib/quarter-access";
+import { logRefusal } from "@/lib/refusal-log";
 import { getCalendar } from "@/lib/quarter-workspace";
 import { teamQuarterConfig } from "@/lib/team-quarters";
 import { localRuntime } from "@/lib/local-runtime";
@@ -96,8 +97,9 @@ async function organization(request: NextRequest, body?: Body): Promise<NextResp
     try {
       await writeAdminConfig(next, access.displayName, config.revision);
     } catch (error) {
-      if (error instanceof AdminConfigConflictError) return fail(error.message, 409);
-      throw error;
+      if (!(error instanceof AdminConfigConflictError)) throw error;
+      await logRefusal({ type: "organization", period }, [error.message], "stale");
+      return fail(error.message, 409);
     }
   }
   return NextResponse.json({ id: team.id, summary });
@@ -151,8 +153,9 @@ export async function POST(request: NextRequest) {
     try { return await organization(request, body); }
     catch (error) {
       if (error instanceof Stale && attempt < attempts) continue;
-      if (error instanceof Stale || error instanceof Error && error.name === "WorkflowError") return fail(error.message, 409);
-      throw error;
+      if (!(error instanceof Stale || error instanceof Error && error.name === "WorkflowError")) throw error;
+      await logRefusal({ type: "organization", period: request.nextUrl.searchParams.get("period") }, [error.message], error instanceof Stale ? "stale" : (error as { code?: string }).code);
+      return fail(error.message, 409);
     }
   }
 }

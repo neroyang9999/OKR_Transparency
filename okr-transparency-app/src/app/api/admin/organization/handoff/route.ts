@@ -8,6 +8,7 @@ import { teamQuarterConfig } from "@/lib/team-quarters";
 import { directEngineering } from "@lab/team-structure.mjs";
 import { needsTeam } from "@lab/model.mjs";
 import { isSameSitePost } from "@/lib/quarter-access";
+import { logRefusal } from "@/lib/refusal-log";
 import { rosterFor, type RosterTeam } from "@/lib/organization-versions";
 import { organizationForQuarter } from "@/lib/team-organization";
 import { planHandoff, type HandoffInput, type HandoffSource } from "@/lib/team-handoff";
@@ -16,6 +17,10 @@ import { preparePeriodHandoff } from "@/lib/okr/team-handoff";
 
 export const runtime = "nodejs";
 const fail = (error:string,status = 422) => NextResponse.json({error},{status});
+const refuse = async (period:string|null,error:string,code?:string) => {
+  await logRefusal({type:"handoff",period},[error],code);
+  return fail(error,409);
+};
 const fingerprint = (value:unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 type Body = { input?: HandoffInput; operation?: string; version?: string; token?: string } | null;
@@ -61,7 +66,7 @@ async function handle(request:NextRequest, body?:Body): Promise<NextResponse> {
   };
   if (body === undefined) return NextResponse.json({source,teams},{headers:{"Cache-Control":"no-store"}});
   if (!body?.input || !["preview","apply"].includes(body.operation ?? "")) return fail("请先预览交接方案");
-  if (body.version!==version) return fail("组织或 OKR 已更新，请重新打开向导",409);
+  if (body.version!==version) return refuse(period,"组织或 OKR 已更新，请重新打开向导","stale");
   const input: HandoffInput = body.input;
   let plan;
   try {
@@ -70,7 +75,7 @@ async function handle(request:NextRequest, body?:Body): Promise<NextResponse> {
   const split = input.mode!=="transfer";
   const token = (extra:unknown) => fingerprint([version,access.email,input,extra]);
   const preview = (key:string) => NextResponse.json({ preview:plan.preview, token:key });
-  const stale = () => fail("数据已变更，请重新预览",409);
+  const stale = () => refuse(period,"数据已变更，请重新预览","stale");
   try {
     if (workspace) {
       const { runWorkspaceHandoff, workspaceRoster } = await import("@lab/store.mjs");
@@ -138,7 +143,7 @@ async function handle(request:NextRequest, body?:Body): Promise<NextResponse> {
   } catch(e) {
     if (e instanceof AdminConfigConflictError) return stale();
     if (e instanceof Error && (e as {code?:string}).code==="stale") throw new Stale(e.message);
-    if (e instanceof Error && e.name==="WorkflowError") return fail(e.message,409);
+    if (e instanceof Error && e.name==="WorkflowError") return refuse(period,e.message,(e as {code?:string}).code);
     if (e instanceof Error && e.name==="Error" && /[\u4e00-\u9fff]/.test(e.message)) return fail(e.message);
     throw e;
   }
@@ -152,7 +157,7 @@ export async function POST(request: NextRequest) {
     try { return await handle(request,body); }
     catch (e) {
       if (!(e instanceof Stale)) throw e;
-      if (attempt===attempts) return fail(e.message,409);
+      if (attempt===attempts) return refuse(request.nextUrl.searchParams.get("period"),e.message,"stale");
     }
   }
 }

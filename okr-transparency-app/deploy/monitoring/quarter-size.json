@@ -1,0 +1,23 @@
+{
+  "displayName": "OKR：季度数据过大",
+  "combiner": "OR",
+  "enabled": true,
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "一个季度的数据接近单份文档 1 MB 的上限。到上限后，所有人都不能发布和填报，要尽快处理。\n\n处理步骤见 docs/RELEASE_CLOUD_RUN.md 的「告警」和「回滚」两节。"
+  },
+  "conditions": [
+    {
+      "displayName": "OKR：季度数据过大",
+      "conditionMatchedLog": {
+        "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"okr-transparency-app\" AND jsonPayload.event=\"quarter.size\""
+      }
+    }
+  ],
+  "alertStrategy": {
+    "notificationRateLimit": {
+      "period": "86400s"
+    },
+    "autoClose": "86400s"
+  }
+}

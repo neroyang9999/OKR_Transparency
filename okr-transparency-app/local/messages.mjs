@@ -87,6 +87,10 @@ const exact={
  '已有后续归档季度，请核对组织版本':'A later quarter is archived. Check the team structure.',
  '请核对管理员和来源团队':'Check your access and the source team.',
  '原团队仍有未分配的目标或待承接项':'The team still has goals to hand over or claim.',
+ '配置已被其他管理员更新，请刷新后重试':'Another administrator changed the settings. Refresh the page and try again.',
+ '该季度当前不能进行此操作，请刷新后核对':'This is not possible for the quarter right now. Refresh the page.',
+ '数据已变更，请重新预览':'The data has changed. Preview the change again.',
+ '组织或 OKR 已更新，请重新打开向导':'Teams or OKRs have changed. Open the assistant again.',
  '请用真实姓名或演示姓名，不可使用管理视角作为姓名':'Use a person’s name for leads and owners.'
 }
 const patterns=[
@@ -104,6 +108,12 @@ const patterns=[
  [/^「(.*)」会形成互相对齐的循环，请换一个对齐项$/s,'“$1” would end up supporting itself through other KRs. Choose another alignment.'],
  [/^请先在组织与权限中为 (.*) 核对唯一的团队负责人$/s,'Set one team lead for $1 in the admin console first.']
 ]
+/** The reason without the names and titles in it, for the log. */
+export function plainReason(text){
+ if(Object.hasOwn(exact,text))return text
+ const known=patterns.find(([pattern])=>pattern.test(text))
+ return known?known[1].replace(/\$\d/g,'…'):'unlisted reason'
+}
 export function englishMessage(text){
  if(!text||!/\p{Script=Han}/u.test(text))return text
  if(Object.hasOwn(exact,text))return exact[text]
