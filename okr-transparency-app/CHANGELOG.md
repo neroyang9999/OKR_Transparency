@@ -4,6 +4,8 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
+- Record why a save was refused, without names or OKR text, and send the owner a mail when the service fails, many saves are refused, a quarter gets too large or the account roster stops updating. A failure while creating or starting a quarter is no longer reported as an ordinary refusal.
+
 ## v0.16.0 - 2026-12-24
 
 - Open every page on the month whose progress is due. During the first ten days of a month that is the month before, for filing, batches, acceptance, the meeting view and the counts, while plans, owners and teams are always today's. A KR that has just started says from when it is due, a report missed before a handover stays with the person who had the KR, and a form left open past the tenth keeps its month. Before, "My actions" and the meeting view moved on to the new month on its first day.

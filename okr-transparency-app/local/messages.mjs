@@ -101,6 +101,12 @@ const patterns=[
  [/^「(.*)」会形成互相对齐的循环，请换一个对齐项$/s,'“$1” would end up supporting itself through other KRs. Choose another alignment.'],
  [/^请先在组织与权限中为 (.*) 核对唯一的团队负责人$/s,'Set one team lead for $1 in the admin console first.']
 ]
+/** The reason without the names and titles in it, for the log. */
+export function plainReason(text){
+ if(Object.hasOwn(exact,text))return text
+ const known=patterns.find(([pattern])=>pattern.test(text))
+ return known?known[1].replace(/\$\d/g,'…'):'unlisted reason'
+}
 export function englishMessage(text){
  if(!text||!/\p{Script=Han}/u.test(text))return text
  if(Object.hasOwn(exact,text))return exact[text]

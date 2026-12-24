@@ -1,4 +1,6 @@
 import {localRuntime} from "@/lib/local-runtime"
+import {writeAppLog} from "@/lib/app-log"
+import {logRefusal} from "@/lib/refusal-log"
 import {workspaceEnabled,isSameSitePost,registeredAccount,workspaceReader} from "@/lib/quarter-access"
 import {readAdminConfig,writeAdminConfig} from "@/lib/admin/config"
 import {canManageAdmin,resolveRequestAccess} from "@/lib/admin/permissions"
@@ -28,12 +30,23 @@ export async function POST(req){
  const local=localRuntime()
  const account=local?null:await registeredAccount(config)
  if(!(local?canManageAdmin(await resolveRequestAccess(req,config)):account?.role==="super_admin"))return refuse("请使用管理账号",403)
+ const input=await req.json().catch(()=>null)
+ if(!input||typeof input!=="object")return refuse("请求内容无效",400)
+ const {period,rev,to,id,importQ1}=input
+ const request={type:importQ1===true?"importQ1":to?"phase":"create",period:period??id}
  try{
-   const {period,rev,to,id,importQ1}=await req.json()
    if(!local&&to&&config.periods.some(p=>p.id===period))return await settleOldQuarter(config,period,to,account.displayName)
    const {execute}=await import("@lab/store.mjs")
    const action=importQ1===true?{type:"importQ1"}:to?{type:"phase",to,rev}:{type:"create",id}
    const result=await execute(local?req.cookies.get("okr-local")?.value||"":"",{period,month:1,adminCommand:true,actor:"管理视角",...action},account?.email)
    return Response.json(result.state.calendar)
- }catch(e){return refuse(local||["WorkflowError","AdminConfigConflictError"].includes(e.name)?e.message:"保存失败，请重试",409)}
+ }catch(e){
+   if(["WorkflowError","AdminConfigConflictError"].includes(e.name)){
+     await logRefusal(request,[e.message],e.code)
+     return refuse(e.message,409)
+   }
+   // Anything else is a fault of the service, not of what was asked. Log it so that it raises an alert.
+   await writeAppLog({level:"error",scope:"workspace",event:"workspace.failed",message:e.message,details:request})
+   return refuse(local?e.message:"保存失败，请重试",500)
+ }
 }
