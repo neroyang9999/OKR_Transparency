@@ -19,7 +19,7 @@ function render(extra: object) {
   const ctx = {
     actor: "Lead", rows: [], teams, month: 2, thisMonth: 2, reportMonth: 1, recent: [], candidates: [], drafts: {}, english: false, open() {}, openGoal() {}, go() {}, manager: false,
     db: { stage: "active", reports: [] }, filter: {}, setFilter() {}, monthLabel: (n: number) => n + " 月", personalRows: [], allPersonal: [], publishedPersonal: [],
-    people: ["Lead", "Mia", "Other"], editable: true, reportable: true, canPlan: false, memberUnits: [teams[1]], missed: [], calendar: { periods: [] },
+    people: ["Lead", "Mia", "Other"], editable: true, reportable: true, canPlan: false, memberUnits: [teams[1]], missed: [], priorMissed: [], calendar: { periods: [] },
     periodLabel: "2027 Q1", tr: (text: string) => text, all: [], team: teams[1], home: teams[1], tl: true,
     mayFill: (g: object) => canFill(g, "Lead"), leadsNow: () => true, ...extra
   };
@@ -45,6 +45,25 @@ it("says that KRs of this person were changed by someone else, and that a month 
   expect(render({})).not.toContain("本月有改动");
   expect(render({ recent: [{ id: "x", at: 2, events: [] }, { id: "y", at: 1, events: [] }] })).toContain("你负责或对齐的 2 条 KR 本月有改动");
   expect(render({ month: 3, reportMonth: 3 })).toContain("3 月还没开始。");
+});
+it("says what is missing from the quarter before, in both languages", () => {
+  const priorMissed = [{ period: "2027-q1", month: 3, count: 2 }];
+  expect(render({})).not.toContain("进展待填");
+  expect(render({ priorMissed })).toContain("2027 Q1 还有 2 条 3 月进展待填 去补填");
+  expect(render({ priorMissed, english: true, monthLabel: () => "Mar" })).toContain("2027 Q1 · 2 not filed for Mar File now");
+  expect(render({ priorMissed, db: { stage: "locked", reports: [] } })).not.toContain("进展待填");
+});
+it("lists someone's own updates on the tab the reminder opens, whatever their role", () => {
+  const list = (actor: string, extra: object = {}) => render({ actor, tl: false, filter: { actionTab: "updates" }, mayFill: () => true, rows: [goal("own", { owner: actor }), goal("other", { owner: "Other" })], ...extra });
+  for (const html of [list("Chief", { canPlan: true }), list("Mia"), list("Lead", { tl: true })]) {
+    expect(html).toContain("KR own");
+    expect(html).not.toContain("KR other");
+  }
+});
+it("still lists the KRs a member contributes to among their updates", () => {
+  const html = render({ actor: "Mia", tl: false, mayFill: () => true, rows: [goal("s", { owner: "Other", editors: ["Mia"] })] });
+  expect(html).toContain("待我更新 1");
+  expect(html).toContain("KR s");
 });
 it("keeps a report with the person who had the KR that month", () => {
   const rows = [goal("h", { owner: "Mia", reporter: "Lead", reporters: [], reportMonth: 1 }), goal("n", { startsLater: true })];

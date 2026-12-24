@@ -64,7 +64,7 @@ function App(){
   const period=db.period||initialPeriod
   const dataKey=periodKey(period)
   const periodLabel=periodName(period)
-  const calendarMonth=n=>3*(Number(period.at(-1))-1)+n
+  const calendarMonth=(n,quarter=period)=>3*(Number(quarter.at(-1))-1)+n
   const viewKey=dataKey+'.view.'+current().actor
   const [initial]=useState(()=>{
     const q=new URLSearchParams(location.search),prev=readView(viewKey)
@@ -109,7 +109,7 @@ function App(){
   const shownQuarters=[db,...page==='my'?periods.filter(id=>id<period).map(load).filter(q=>q&&!q.archive):[]]
   const {tr,source}=useTranslations(shownQuarters,lang)
   useEffect(()=>{document.title=periodLabel+' · Team OKR'+(current().simulated?' · 本地预览':'')},[periodLabel])
-  const monthLabel=n=>english?['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][calendarMonth(n)-1]:calendarMonth(n)+' 月'
+  const monthLabel=(n,quarter)=>english?['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][calendarMonth(n,quarter)-1]:calendarMonth(n,quarter)+' 月'
   const [statsTeam,setStatsTeam]=useState(initial.statsTeam||'')
   const [search,setSearch]=useState(initial.search||{})
   useLayoutEffect(()=>{
@@ -290,14 +290,15 @@ function App(){
     setUnit(dest)
     go(a===admin||byId(teams,'eng')?.lead===a?'master':lead?'team':'my')
   }
-  async function switchQuarter(id,create=false){
+  // `reports` opens the quarter on the updates still due for that month.
+  async function switchQuarter(id,create=false,reports=0){
     if(switchingRef.current)return
     switchingRef.current=true
     setSwitching(true)
-    try{await loadQuarter(id,create)}
+    try{await loadQuarter(id,create,reports)}
     finally{switchingRef.current=false;setSwitching(false)}
   }
-  async function loadQuarter(id,create){
+  async function loadQuarter(id,create,reports){
     if(!await settleDrafts())return
     const info=current().calendar.periods.find(p=>p.id===id)
     if(!create&&info?.source!=='workspace'){
@@ -325,14 +326,15 @@ function App(){
       if(!target||current().period!==id)throw Error(english?'The quarter did not load. Try again.':'季度未同步，请重试')
       sessionStorage.setItem('lab.period',id)
       if(id===period){setModal(null);return}
-      const m=startMonth(target)
+      const m=reports||startMonth(target)
       const lookup=project(target,m)
       const nextUnit=lookup.teams.find(t=>leads(lookup.teams,actor,t.id))||memberTeams(lookup,actor)[0]||byId(lookup.teams,unit)||lookup.teams.find(t=>t.parent==='eng')||lookup.teams[0]
       setDb(target);setMonth(m);setUnit(nextUnit.id)
       setEditing('')
-      setFilters({master:baseFilter,team:baseFilter});setStatsTeam(page==='stats'&&byId(lookup.teams,statsTeam)?statsTeam:'');setSearch(page==='search'?{...search,team:byId(lookup.teams,search.team)?.id||''}:{})
+      // Only the CTO, the VPs and administrators have a tab of their own for updates. Everyone else's first tab lists them.
+      setFilters({master:baseFilter,team:baseFilter,...(reports?{my:{...baseFilter,actionTab:'updates'}}:{})});setStatsTeam(page==='stats'&&byId(lookup.teams,statsTeam)?statsTeam:'');setSearch(page==='search'?{...search,team:byId(lookup.teams,search.team)?.id||''}:{})
       setTab('plan');setMeeting(false)
-      go(create?'master':page);setTab('plan')
+      go(create?'master':page);setTab(reports?'monthly':'plan')
       if(create){
         setPlanning({unit:'eng'})
         notify(english?periodName(id)+' created. Add its first objective.':periodName(id)+' 总表已创建，可以填写第一个目标')
@@ -491,21 +493,26 @@ function App(){
     return then.criteriaKey===g.criteriaKey&&!then.accepted===!g.accepted&&canConfirm(then,asked.teams,actor,power)
   }
   const shown=dueMonth<month?withReportsOf(view,asked,dueMonth):view
-  // Someone who leads a team is asked for their own KRs only, not for those they contribute to, as on the page itself.
-  const leading=teams.some(t=>t.id!=='eng'&&t.lead===actor)
-  const owed=g=>canWrite(g,actor)&&due(g)&&(!leading||reporterOf(g)===actor)
+  // Reminders ask whoever had the KR that month, as the administrators' list does. Contributors may file it as well but are not asked.
+  const owed=g=>reporterOf(g)===actor&&canWrite(g,actor)&&due(g)
   // Work from finished months stays visible until it is filed. What the page lists already is not repeated.
   const missed=page==='my'&&reportable?months.filter(m=>m<month&&m<=thisMonth).flatMap(m=>{
     const past=m===dueMonth?asked:project(db,m,actor)
     const count=[...past.rows,...past.personalRows].filter(g=>owed(g)&&!(m===dueMonth&&owed(byId(shown.all,g.id)))).length
     return count?[{month:m,count}]:[]
   }):[]
+  // The last month of a quarter is written up once the next one has started, when people no longer open its page.
+  const priorMissed=shownQuarters.filter(q=>q!==db&&q.stage==='closing').flatMap(q=>{
+    const m=reportingMonth(q.period), past=project(q,m,actor)
+    const count=[...past.rows,...past.personalRows].filter(owed).length
+    return count?[{period:q.period,month:m,count}]:[]
+  })
   // What someone else changed this month in the KRs a person answers for, contributes to or is aligned with.
   const mine=page==='my'&&db.stage==='active'?[...shown.rows,...shown.personalRows].filter(g=>g.owner===actor||g.editors.includes(actor)):[]
   const recent=mine.length?changedSince(db,[...mine.map(g=>g.id),...mine.flatMap(g=>g.supports),
     ...shown.rows.filter(r=>mine.some(g=>g.alignedObjectiveId&&g.alignedObjectiveId===r.objectiveId)).map(r=>r.id)],actor,monthStart(db)):[]
   const adminLink='/admin?'+new URLSearchParams({tab:'organization',period,month:String(month)})
-  const common={tr,source,recent,adminLink,leadsNow:unit=>leads(today,actor,unit),teamsNow:today,reload,power,mayFill,maySignOff,signOffMonth,missed,thisMonth,canStage,canStart,canCreate,reassignable,viewer:!!current().viewer,planning:drafting?planning:null,leavePlanner,setPlanning,latestMonth,showMonth,memberUnits,canPlan,period,periods,periodLabel,calendarMonth,monthLabel,switchQuarter,people,db,change,go,route:{page,team:unit},setMonth,actor,manager,team,tl,home,modal,open,openGoal,transfer,close:()=>setModal(modal?.back||null),notify,editable,reportable,phaseLabel,advance,
+  const common={tr,source,recent,adminLink,leadsNow:unit=>leads(today,actor,unit),teamsNow:today,reload,power,mayFill,maySignOff,signOffMonth,missed,priorMissed,thisMonth,canStage,canStart,canCreate,reassignable,viewer:!!current().viewer,planning:drafting?planning:null,leavePlanner,setPlanning,latestMonth,showMonth,memberUnits,canPlan,period,periods,periodLabel,calendarMonth,monthLabel,switchQuarter,people,db,change,go,route:{page,team:unit},setMonth,actor,manager,team,tl,home,modal,open,openGoal,transfer,close:()=>setModal(modal?.back||null),notify,editable,reportable,phaseLabel,advance,
     drafts,setDrafts,submit,follow,priorIssues,chooseTeam,master,page,filter:filters[page]||baseFilter,setFilter,
     english,setEnglish,statsTeam,setStatsTeam,search,setSearch,tab,setTab,meeting,setMeeting,switchActor,temporary}
   common.calendar=current().calendar
