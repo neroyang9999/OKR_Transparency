@@ -60,6 +60,11 @@ it("lists someone's own updates on the tab the reminder opens, whatever their ro
     expect(html).not.toContain("KR other");
   }
 });
+it("still lists the KRs a member contributes to among their updates", () => {
+  const html = render({ actor: "Mia", tl: false, mayFill: () => true, rows: [goal("s", { owner: "Other", editors: ["Mia"] })] });
+  expect(html).toContain("待我更新 1");
+  expect(html).toContain("KR s");
+});
 it("keeps a report with the person who had the KR that month", () => {
   const rows = [goal("h", { owner: "Mia", reporter: "Lead", reporters: [], reportMonth: 1 }), goal("n", { startsLater: true })];
   const mine = render({ rows });

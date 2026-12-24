@@ -493,9 +493,8 @@ function App(){
     return then.criteriaKey===g.criteriaKey&&!then.accepted===!g.accepted&&canConfirm(then,asked.teams,actor,power)
   }
   const shown=dueMonth<month?withReportsOf(view,asked,dueMonth):view
-  // Someone who leads a team is asked for their own KRs only, not for those they contribute to, as on the page itself.
-  const leading=teams.some(t=>t.id!=='eng'&&t.lead===actor)
-  const owed=g=>canWrite(g,actor)&&due(g)&&(!leading||reporterOf(g)===actor)
+  // Reminders ask whoever had the KR that month, as the administrators' list does. Contributors may file it as well but are not asked.
+  const owed=g=>reporterOf(g)===actor&&canWrite(g,actor)&&due(g)
   // Work from finished months stays visible until it is filed. What the page lists already is not repeated.
   const missed=page==='my'&&reportable?months.filter(m=>m<month&&m<=thisMonth).flatMap(m=>{
     const past=m===dueMonth?asked:project(db,m,actor)
@@ -503,10 +502,9 @@ function App(){
     return count?[{month:m,count}]:[]
   }):[]
   // The last month of a quarter is written up once the next one has started, when people no longer open its page.
-  // As on the administrators' list, whoever had the KR that month is asked, and contributors are not.
   const priorMissed=shownQuarters.filter(q=>q!==db&&q.stage==='closing').flatMap(q=>{
     const m=reportingMonth(q.period), past=project(q,m,actor)
-    const count=[...past.rows,...past.personalRows].filter(g=>reporterOf(g)===actor&&canWrite(g,actor)&&due(g)).length
+    const count=[...past.rows,...past.personalRows].filter(owed).length
     return count?[{period:q.period,month:m,count}]:[]
   })
   // What someone else changed this month in the KRs a person answers for, contributes to or is aligned with.

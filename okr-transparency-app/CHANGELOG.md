@@ -4,7 +4,8 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
-- Remind people on "My actions" of the last month of the quarter before while that quarter is closing, and open that month with one click. Whoever had the KR that month is asked, as on the administrators' reminder list. Contributors are not, and team leads only for their own KRs.
+- Remind people on "My actions" of the last month of the quarter before while that quarter is closing, and open that month with one click.
+- Count only a person's own KRs in every reminder about a missing month, also within a quarter. Whoever had the KR that month is asked, as on the administrators' reminder list. Contributors are not, but can still file and still see these KRs among their updates.
 
 ## v0.17.0 - 2026-12-24
 

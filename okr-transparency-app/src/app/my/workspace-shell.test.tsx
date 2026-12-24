@@ -79,10 +79,24 @@ it("keeps a personal KR handed over since on the former owner's list and in thei
   const { page, form } = await open("/my?period=2027-q1&edit=p", { actor: "Mia", events });
   expect([page.scopeRows.map(g => g.id), form.scopeRows.map(g => [g.id, g.owner]), page.missed]).toEqual([["p"], [["p", "Mia"]], []]);
 });
-it("does not remind a lead of KRs they only contribute to", async () => {
-  const events = [event(1, { changes: [kr("s", { team: "b", home: "b", editors: ["Lead", "Mia"] })] }), event(2, { changes: [{ id: "s", terminated: true, reason: "Dropped" }] })];
-  expect((await open("/my?period=2027-q1", { events })).page.missed).toEqual([]);
-  expect((await open("/my?period=2027-q1", { events, actor: "Mia" })).page.missed).toEqual([{ month: 1, count: 1 }]);
+it("reminds people of their own KRs only, not of those they contribute to", async () => {
+  const shared = kr("s", { team: "b", home: "b", editors: ["Lead", "Mia"] }), own = kr("o", { mode: "person", owner: "Mia", editors: ["New"] });
+  const missed = async (actor: string, krs: object[], url = "/my?period=2027-q1&tab=monthly&month=2") => (await open(url, { actor, events: [event(1, { changes: krs })] })).page.missed;
+  expect([await missed("Mia", [shared]), await missed("Mia", [shared, own]), await missed("New", [shared, own])]).toEqual([[], [{ month: 1, count: 1 }], []]);
+  // Leads are asked for x and y, which their team has, as before.
+  expect([await missed("Lead", [shared]), await missed("Bo", [shared])]).toEqual([[{ month: 1, count: 2 }], [{ month: 1, count: 1 }]]);
+  // Stopped since, so the page itself no longer lists them.
+  const events = [event(1, { changes: [shared, own] }), event(2, { changes: ["s", "o"].map(id => ({ id, terminated: true, reason: "Dropped" })) })];
+  const left = async (actor: string) => (await open("/my?period=2027-q1", { actor, events })).page.missed;
+  expect([await left("Lead"), await left("Mia"), await left("Bo")]).toEqual([[], [{ month: 1, count: 1 }], [{ month: 1, count: 1 }]]);
+  // Contributors may still file.
+  const { page, row } = await open("/my?period=2027-q1&tab=monthly&month=1", { actor: "Mia", events: [event(1, { changes: [shared] })] });
+  expect([page.mayFill(row("s")), page.scopeRows.map(g => g.id)]).toEqual([true, ["s"]]);
+});
+it("asks whoever had the KR in the month that is missing", async () => {
+  const events = [event(1, { changes: [kr("o", { mode: "person", owner: "Mia" })] }), event(2, { changes: [{ id: "o", owner: "New" }] })];
+  const missed = async (actor: string) => (await open("/my?period=2027-q1&tab=monthly&month=2", { actor, events })).page.missed;
+  expect([await missed("Mia"), await missed("New")]).toEqual([[{ month: 1, count: 1 }], []]);
 });
 it("lets the lead of today plan while another one is entered for later, and lists what others changed", async () => {
   const events = [event(3, { teams: [{ id: "a", lead: "Mia", members: ["Lead"] }] }), event(2, { by: "Chief", at: Date.UTC(2027, 1, 2), changes: [{ id: "x", criterion: "20 units" }] }),
