@@ -6,6 +6,7 @@ import {workspaceEnabled} from "@/lib/quarter-access"
 import {alignmentTargets,sameTarget,validTarget} from './alignment.mjs'
 import {buildCalendar} from './calendar.mjs'
 import {importQ1Master,q1Period} from './q1-master.mjs'
+import {packQuarter,storageNotice,unpackQuarter} from './quarter-storage.mjs'
 import {documentIdFromParts} from '@/lib/storage/document-ids'
 import {readFirestoreDocument,readFirestoreDocumentWithMetadata,commitFirestoreDocuments,FirestorePreconditionError,queryFirestoreCollection} from "@/lib/storage/firestore"
 import {appendAdminEvent,readAdminConfig,prepareAdminConfigWrite} from "@/lib/admin/config"
@@ -666,6 +667,9 @@ export async function identity(token){
  return u?.enabled?{email:u.email,name:u.displayName}:null
 }
 const indexKey=simulated&&process.env.OKR_LAB_TEST==='1'?'quarterWorkspace/acceptance':'quarterWorkspace/index'
+// Every stored quarter is read through here, compressed or not.
+const readable=doc=>doc?.quarter?{...doc,quarter:unpackQuarter(doc.quarter)}:doc
+const readRevision=async path=>readable(await readFirestoreDocument(path))
 function summarize(d){
  const view=project(d,3)
  const assigned=view.rows.filter(r=>!r.terminated&&!needsTeam(r))
@@ -685,7 +689,7 @@ function catalogFor(cfg,entries){
 export async function readCalendar(){
  const [cfg,head]=await Promise.all([readAdminConfig(),readFirestoreDocument(indexKey)])
  const entries=head?.quarters??(head?await Promise.all(Object.entries(head.pointers)
-  .filter(([id])=>id.startsWith("quarter-")).map(async([,path])=>summarize(JSON.parse((await readFirestoreDocument(path)).quarter.body)))):seed.map(d=>summarize(JSON.parse(d.body))))
+  .filter(([id])=>id.startsWith("quarter-")).map(async([,path])=>summarize(JSON.parse((await readRevision(path)).quarter.body)))):seed.map(d=>summarize(JSON.parse(d.body))))
  return catalogFor(cfg,entries)
 }
 
@@ -695,7 +699,7 @@ export async function readQuarter(period){
  const head=await readFirestoreDocument(indexKey)
  const pointer=head?.pointers['quarter-'+period]
  if(pointer&&parsed.get(period)?.pointer===pointer)return parsed.get(period).db
- const quarter=pointer?(await readFirestoreDocument(pointer))?.quarter:seed.find(q=>q.id===period)
+ const quarter=pointer?(await readRevision(pointer))?.quarter:seed.find(q=>q.id===period)
  check(quarter,'未找到季度，请刷新')
  const db=JSON.parse(quarter.body)
  if(pointer)parsed.set(period,{pointer,db})
@@ -706,7 +710,7 @@ export async function readQuarter(period){
 export async function workspaceRoster(period,config,month=1){
  const head=await readFirestoreDocument(indexKey)
  const pointer=head?.pointers['quarter-'+period]
- const quarter=pointer?(await readFirestoreDocument(pointer))?.quarter:seed.find(q=>q.id===period)
+ const quarter=pointer?(await readRevision(pointer))?.quarter:seed.find(q=>q.id===period)
  check(quarter,'未找到季度，请刷新')
  const db=JSON.parse(quarter.body)
  // Resolve accounts exactly as the write will, so one created a moment ago is already known here.
@@ -776,7 +780,7 @@ let loaded,queue=Promise.resolve()
 let revisions=new Map()
 async function projectVersion(head){
  const pointers=Object.values(head?.value?.pointers||{})
- const docs=await Promise.all(pointers.map(path=>revisions.get(path)??readFirestoreDocument(path)))
+ const docs=await Promise.all(pointers.map(path=>revisions.get(path)??readRevision(path)))
  if(docs.some(d=>!d))throw Error('数据版本不完整，已停止写入')
  revisions=new Map(pointers.map((path,i)=>[path,docs[i]]))
  store.exec('DELETE FROM quarters;DELETE FROM drafts')
@@ -823,9 +827,10 @@ async function operate(token,input,account,viewer){
   for(const [key,row] of unpack()){
     if(JSON.stringify(prev.get(key))===JSON.stringify(row))continue
     const path='quarterRevisions/'+randomUUID()
-    const bytes=row.quarter?Buffer.byteLength(row.quarter.body):0
-    if(bytes>700000)console.warn(JSON.stringify({severity:'WARNING',event:'quarter.size',message:'Quarter document is approaching the 1 MiB limit',details:{period:row.quarter.id,bytes}}))
-    writes.push({path,value:{...row,previous:pointers[key]||null,modifiedAt:new Date().toISOString(),by:simulated?uid(input.actor||lead):personKey(account)},currentDocument:{exists:false}})
+    const stored=row.quarter?{quarter:packQuarter(row.quarter)}:row
+    const notice=row.quarter&&storageNotice(stored.quarter,prev.get(key)?.quarter.body)
+    if(notice)console.warn(JSON.stringify(notice))
+    writes.push({path,value:{...stored,previous:pointers[key]||null,modifiedAt:new Date().toISOString(),by:simulated?uid(input.actor||lead):personKey(account)},currentDocument:{exists:false}})
     pointers[key]=path
   }
   if(writes.length||simulated&&!head){
@@ -842,7 +847,7 @@ async function operate(token,input,account,viewer){
       if(!simulated&&input.type==='phase')await appendAdminEvent({type:'config.update',actor:users.get(bindings[personKey(account)])?.displayName||account,status:'ok',
         message:input.period.toUpperCase().replace('-',' ')+' → '+periodStageLabel(input.to,'zh'),details:['periods']}).catch(()=>{})
       if(settled)cfg=settled.value
-      for(const {path,value} of writes)if(path.startsWith('quarterRevisions/'))revisions.set(path,value)
+      for(const {path,value} of writes)if(path.startsWith('quarterRevisions/'))revisions.set(path,readable(value))
       // Superseded revisions would otherwise pile up for as long as this instance lives.
       revisions=new Map(Object.values(pointers).filter(path=>revisions.has(path)).map(path=>[path,revisions.get(path)]))
       loaded=times?.at(-1)||undefined
