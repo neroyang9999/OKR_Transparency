@@ -8,6 +8,7 @@ import { teamQuarterConfig } from "@/lib/team-quarters";
 import { directEngineering } from "@lab/team-structure.mjs";
 import { needsTeam } from "@lab/model.mjs";
 import { isSameSitePost } from "@/lib/quarter-access";
+import { logRefusal } from "@/lib/refusal-log";
 import { rosterFor, type RosterTeam } from "@/lib/organization-versions";
 import { organizationForQuarter } from "@/lib/team-organization";
 import { planHandoff, type HandoffInput, type HandoffSource } from "@/lib/team-handoff";
@@ -54,7 +55,11 @@ async function handle(request:NextRequest, post:boolean) {
   if (!post) return NextResponse.json({source,teams},{headers:{"Cache-Control":"no-store"}});
   const body = await request.json().catch(()=>null);
   if (!body?.input || !["preview","apply"].includes(body.operation)) return fail("请先预览交接方案");
-  if (body.version!==version) return fail("组织或 OKR 已更新，请重新打开向导",409);
+  const refuse = async (error:string,code?:string) => {
+    await logRefusal({type:"handoff",period},[error],code);
+    return fail(error,409);
+  };
+  if (body.version!==version) return refuse("组织或 OKR 已更新，请重新打开向导","stale");
   const input: HandoffInput = body.input;
   let plan;
   try {
@@ -63,7 +68,7 @@ async function handle(request:NextRequest, post:boolean) {
   const split = input.mode!=="transfer";
   const token = (extra:unknown) => fingerprint([version,access.email,input,extra]);
   const preview = (key:string) => NextResponse.json({ preview:plan.preview, token:key });
-  const stale = () => fail("数据已变更，请重新预览",409);
+  const stale = () => refuse("数据已变更，请重新预览","stale");
   try {
     if (workspace) {
       const { runWorkspaceHandoff, workspaceRoster } = await import("@lab/store.mjs");
@@ -128,7 +133,7 @@ async function handle(request:NextRequest, post:boolean) {
     return NextResponse.json({summary:plan.preview.summary});
   } catch(e) {
     if (e instanceof AdminConfigConflictError) return stale();
-    if (e instanceof Error && e.name==="WorkflowError") return fail(e.message,409);
+    if (e instanceof Error && e.name==="WorkflowError") return refuse(e.message,(e as {code?:string}).code);
     if (e instanceof Error && e.name==="Error" && /[\u4e00-\u9fff]/.test(e.message)) return fail(e.message);
     throw e;
   }

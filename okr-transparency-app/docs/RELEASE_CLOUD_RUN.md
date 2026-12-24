@@ -335,7 +335,12 @@ gcloud run services update-traffic okr-transparency-app \
   --to-revisions=<PREVIOUS_REVISION>=100
 ```
 
-例如 `okr-transparency-app-v081-pr18-02850ae` 是 `v0.8.1` 的回滚修订。
+`<PREVIOUS_REVISION>` 按 [生产台账](RELEASES.md) 取，不要凭版本号猜，更早的版本可能读不了现在的数据。先看正在服务的是哪个修订（`gcloud run services describe okr-transparency-app --region=us-west1 --project=knowledge-base-496322 --format='value(status.traffic)'`）：
+
+- 台账最近一条「已上线」写的就是它：用那条记录写明的回切修订。
+- 台账里还没有它（刚发版，记录还没写）：用最近一条「已上线」记录里上线的那个修订，否则会多退一版。
+
+**备份的人怎么演练**　把命令里的修订换成当前正在服务的那个再执行一次。流量不会变化，但能证明这个人有权限、会操作。
 
 从 v0.14.0 切回 v0.13.1 时，进展、分数和草稿都能正常读取。如果新版已经合并过团队，切回期间不要调整组织或新建季度，旧版会把已移走的成员放回合并后的团队。切回后请用户刷新已打开的页面。
 
@@ -346,6 +351,37 @@ gcloud run services update-traffic okr-transparency-app \
 ```bash
 gcloud logging read 'resource.labels.service_name="okr-transparency-app" AND jsonPayload.event="quarter.packed"' \
   --project=knowledge-base-496322 --freshness=30d --limit=5 --format='value(timestamp,jsonPayload.details.period)'
+
+## 告警
+
+规则在 [deploy/monitoring](../deploy/monitoring)，一条一个文件，2026-12-24 建在 `knowledge-base-496322`，发到项目负责人的邮件渠道。
+
+| 文件 | 什么时候发邮件 | 先做什么 |
+| --- | --- | --- |
+| `failure.json` | 请求出错、超过 20 秒，或启动失败。30 分钟内最多一封 | 打开网站确认能否使用，再看同一时间的日志。刚发过版就回滚 |
+| `quarter-size.json` | 季度数据接近 1 MB，或第一次改为压缩保存 | 看日志里是哪个 event。`quarter.size` 要尽快处理，`quarter.packed` 只需记下回切下限 |
+| `refused.json` | 30 分钟内超过 5 次保存被拒，月报里被拒的也算。两人同时修改引起的自动重试不算 | 查 `event="workspace.refused"` 的原因，再问是谁遇到了问题 |
+| `roster-job.json` | 名册任务超过 30 小时没有成功 | 查看 `okr-ap-roster` 最近一次执行 |
+
+告警看不到这些情况，要靠人发现：个别人登录不了（请求到不了服务），以及只有一两次的保存失败。填写初期每天看一次「团队发布情况」，并在通知里写明遇到问题找谁。
+
+`refused.json` 数的是日志指标 `okr_refused`，定义在 `refused-metric.json`，要先用 `gcloud logging metrics create okr_refused --config-from-file=deploy/monitoring/refused-metric.json` 建好。
+
+新建规则，渠道编号用 `gcloud beta monitoring channels list` 查：
+
+```bash
+gcloud monitoring policies create --project=knowledge-base-496322 \
+  --policy-from-file=deploy/monitoring/failure.json --notification-channels=<CHANNEL>
+```
+
+改规则先改文件，再用 `gcloud monitoring policies update <POLICY> --policy-from-file=<文件> --set-notification-channels=<CHANNEL>` 更新，不要在控制台里手工改。漏写渠道的话，规则还在但不再发邮件。
+
+改完 `failure.json` 演练一次，写一条假日志，几分钟内应收到「OKR：服务出错」的邮件：
+
+```bash
+gcloud logging write okr-alert-drill 'OKR alert drill, not a real failure' --severity=ERROR \
+  --project=knowledge-base-496322 --monitored-resource-type=cloud_run_revision \
+  --monitored-resource-labels=project_id=knowledge-base-496322,service_name=okr-transparency-app,revision_name=alert-drill,configuration_name=okr-transparency-app,location=us-west1
 ```
 
 ## 发布记录模板

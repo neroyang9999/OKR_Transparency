@@ -1,0 +1,33 @@
+{
+  "displayName": "OKR：多次保存被拒",
+  "combiner": "OR",
+  "enabled": true,
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "30 分钟内有超过 5 次保存被拒绝，可能有人没有权限，或反复保存不上。两个人同时修改引起的自动重试不算。日志里 event=\"workspace.refused\" 写有原因，不含姓名。\n\n处理步骤见 docs/RELEASE_CLOUD_RUN.md 的「告警」和「回滚」两节。"
+  },
+  "conditions": [
+    {
+      "displayName": "OKR：多次保存被拒",
+      "conditionThreshold": {
+        "filter": "metric.type=\"logging.googleapis.com/user/okr_refused\" AND resource.type=\"cloud_run_revision\"",
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 5,
+        "duration": "0s",
+        "trigger": {
+          "count": 1
+        },
+        "aggregations": [
+          {
+            "alignmentPeriod": "1800s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM"
+          }
+        ]
+      }
+    }
+  ],
+  "alertStrategy": {
+    "autoClose": "1800s"
+  }
+}
