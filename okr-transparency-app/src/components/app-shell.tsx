@@ -144,7 +144,7 @@ export function AppShell({
                 <summary aria-label={preview ? (zh ? "本地预览账户" : "Preview account") : accountLabel} title={accountLabel}><UserRound size={17} /></summary>
                 <div>
                   <small>{accountLabel} · v{APP_VERSION}</small>
-                  {ctx && [["period","季度管理","Quarters"],...(preview?[["identity","切换模拟身份","Switch local role"]]:[]),...(ctx.manager&&ctx.editable?[["org","组织与交接","Organization"]]:[]),["log","变更历史","History"],["guide","如何填写 OKR","Guide"]].map(([id,cn,en])=><button key={id} onClick={e=>{e.currentTarget.closest("details")?.removeAttribute("open");ctx.open(id)}}>{zh?cn:en}</button>)}
+                  {ctx && [["period","季度管理","Quarters"],...(preview?[["identity","切换模拟身份","Switch local role"]]:[]),["log","变更历史","History"],["guide","如何填写 OKR","Guide"]].map(([id,cn,en])=><button key={id} onClick={e=>{e.currentTarget.closest("details")?.removeAttribute("open");ctx.open(id)}}>{zh?cn:en}</button>)}
                   {ctx?.manager&&<Link href="/admin" prefetch={false}>{zh?"管理后台":"Admin"}</Link>}
                   {calendar?.defaultId&&!ctx&&<a href={"/engineering?period="+calendar.defaultId}>{zh?"返回季度工作区":"Quarter workspace"}</a>}
                   {!engineering && identity.mode === "authjs" && (

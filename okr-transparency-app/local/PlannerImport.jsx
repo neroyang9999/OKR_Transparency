@@ -80,7 +80,9 @@ function review(ctx, entries) {
     const others = published.filter(r => matches(r) && !existing.some(x => x.id === r.id))
     const candidates = !master(ctx) && !ctx.planPersonal ? others.filter(g => needsTeam(g) && !g.terminated && sameStandard(g)) : []
     const shared = candidates.length === 1 ? candidates[0] : null
-    const duplicate = sameName.find(sameStandard) || (!shared && others.find(sameStandard))
+    // Elsewhere only the same KR in the same team is in the way. Any other one with this name is for the author to judge.
+    const taken = r => !ctx.planPersonal && (r.team || "eng") === (team || "eng") && same(r.criterion || "", criterion || "")
+    const duplicate = sameName.find(sameStandard) || (!shared && (others.find(taken) || (candidates.length > 1 && candidates[0])))
     const conflict = duplicate && (duplicate.team !== team || (duplicate.owner || "") !== owner)
     const distinct = !!(sameName.length || others.length) && !duplicate && !shared
     const unresolved = team == null || owner == null
@@ -106,7 +108,7 @@ function review(ctx, entries) {
     } else {
       const group = shared?.group || existing.find(r => key(ctx.source(r.objective)) === key(ctx.source(objective)))?.objective || objective
       if (!groups.has(group)) groups.set(group, { title:group, rows:[] })
-      const entry = {title, criterion, team, owner, independent:distinct}
+      const entry = {title, criterion, team, owner}
       if(shared)Object.assign(entry,{ claimId:shared.id, criterion:shared.criterion || "" })
       groups.get(group).rows.push(entry)
       existing.push({...entry,objective:group})

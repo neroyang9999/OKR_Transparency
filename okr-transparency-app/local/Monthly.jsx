@@ -248,7 +248,7 @@ export default function Monthly({ ctx, quickId, inline = false, onClose }) {
     {ctx.english && <style>{'.workflow .mon-quick .mon-editor::before{content:"Actual result · completion optional"}@media(max-width:940px){.workflow .mon-last .mon-meta::before{content:"Previous update"}}'}</style>}
     {!quickId && <>
       <div className="mon-head">
-        <div><strong>{pending.length?t(monthLabel(month)+'还需更新 '+pending.length+' 条',pending.length+(pending.length===1?' update':' updates')+' due for '+monthLabel(month)):t(monthLabel(month)+'已全部更新','All updates for '+monthLabel(month)+' submitted')}</strong></div>
+        <div><strong>{pending.length?t(monthLabel(month)+'还需更新 '+pending.length+' 条',pending.length+(pending.length===1?' update':' updates')+' due for '+monthLabel(month)):month>ctx.thisMonth?t(monthLabel(month)+'还没开始',monthLabel(month)+' has not started yet'):t(monthLabel(month)+'已全部更新','All updates for '+monthLabel(month)+' submitted')}</strong></div>
       </div>
       <div className="mon-tabs">{tabs.map(([key, label, list]) =>
         <button key={key} aria-pressed={tab === key} onClick={() => setTab(key)}>{label} <span>{list.length}</span></button>)}</div>

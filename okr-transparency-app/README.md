@@ -86,7 +86,7 @@ Admin configuration must retain at least two enabled system administrators with 
 
 - Runtime status: the current quarter and what needs attention. Once the workspace holds a quarter, this means master KRs without a team, updates missing for the month being reported, personal OKRs included (with a reminder list to copy), and KRs whose owner's account is disabled.
 - Periods: open a quarter for drafting, start it, close it, and lock it. Starting a quarter moves the previous one to closing; locking it afterwards is a manual step.
-- Organization and access: maintain the team hierarchy, account roles, team scope, and effective permissions.
+- Organization and access: maintain teams and members by quarter and month, merge and split teams, hand over KRs, and manage account roles and effective permissions.
 - User feedback: review and search authenticated feedback with its submitter, source page, and timestamp.
 - Audit and recovery: filter events, compare a saved team version with current records, roll back a scoped version, and export a full backup.
 

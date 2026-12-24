@@ -17,9 +17,18 @@ import { preparePeriodHandoff } from "@/lib/okr/team-handoff";
 
 export const runtime = "nodejs";
 const fail = (error:string,status = 422) => NextResponse.json({error},{status});
+const refuse = async (period:string|null,error:string,code?:string) => {
+  await logRefusal({type:"handoff",period},[error],code);
+  return fail(error,409);
+};
 const fingerprint = (value:unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-async function handle(request:NextRequest, post:boolean) {
+type Body = { input?: HandoffInput; operation?: string; version?: string; token?: string } | null;
+/** Someone saved in the quarter in the meantime. The same request is checked again against what is there now. */
+class Stale extends Error {}
+const attempts = 4;
+
+async function handle(request:NextRequest, body?:Body): Promise<NextResponse> {
   const config = await readAdminConfig();
   const access = await resolveRequestAccess(request,config);
   if (!access || !canManageAdmin(access)) return fail("需要管理员权限",403);
@@ -41,7 +50,10 @@ async function handle(request:NextRequest, post:boolean) {
   const snapshot = native ? null : await readPeriodSnapshotState(period,effective);
   const records = (snapshot?.records ?? []).filter(r=>r.team===team.name);
   const personal = workspace?.view.personalRows.filter(g=>g.team===team.id) ?? [];
-  const version = fingerprint([period,month,team.id,config.revision,workspace?.rev,snapshot?.revision]);
+  // In a workspace quarter only this team, its people and its KRs matter. Progress reports and other teams do not.
+  const version = fingerprint(workspace ? [period,month,team,
+    workspace.view.all.filter(g=>[g.team,g.home,g.suggest].includes(team.id)).map(g=>[g.id,g.title,g.team,g.home,g.suggest,g.owner,g.mode,!!g.terminated])] :
+    [period,month,team.id,config.revision,snapshot?.revision]);
   const source: HandoffSource = {
     version,team,month,native,personal:workspace ? personal.length : records.filter(r=>r.objective_scope==="member"&&r.kr).length,
     results:workspace ? workspace.view.rows.filter(g=>g.team===team.id&&!g.terminated).map(g=>({
@@ -52,14 +64,9 @@ async function handle(request:NextRequest, post:boolean) {
       score:r.score===null?null:Math.round(r.score*100),risk:!!r.risks,decision:!!r.decisions_needed
     }))
   };
-  if (!post) return NextResponse.json({source,teams},{headers:{"Cache-Control":"no-store"}});
-  const body = await request.json().catch(()=>null);
-  if (!body?.input || !["preview","apply"].includes(body.operation)) return fail("请先预览交接方案");
-  const refuse = async (error:string,code?:string) => {
-    await logRefusal({type:"handoff",period},[error],code);
-    return fail(error,409);
-  };
-  if (body.version!==version) return refuse("组织或 OKR 已更新，请重新打开向导","stale");
+  if (body === undefined) return NextResponse.json({source,teams},{headers:{"Cache-Control":"no-store"}});
+  if (!body?.input || !["preview","apply"].includes(body.operation ?? "")) return fail("请先预览交接方案");
+  if (body.version!==version) return refuse(period,"组织或 OKR 已更新，请重新打开向导","stale");
   const input: HandoffInput = body.input;
   let plan;
   try {
@@ -68,7 +75,7 @@ async function handle(request:NextRequest, post:boolean) {
   const split = input.mode!=="transfer";
   const token = (extra:unknown) => fingerprint([version,access.email,input,extra]);
   const preview = (key:string) => NextResponse.json({ preview:plan.preview, token:key });
-  const stale = () => refuse("数据已变更，请重新预览","stale");
+  const stale = () => refuse(period,"数据已变更，请重新预览","stale");
   try {
     if (workspace) {
       const { runWorkspaceHandoff, workspaceRoster } = await import("@lab/store.mjs");
@@ -108,7 +115,9 @@ async function handle(request:NextRequest, post:boolean) {
         }
       }
       plan.preview.personal = personalMoves.length;
-      const key=token(workspace.rev);
+      // What was shown in the preview: the receiving teams as they will be, and everything that moves.
+      const receiving=split?[...plan.destinations.values()]:[...new Set(plan.moves.map(m=>m.target))];
+      const key=token([receiving.map(t=>[t.id&&teams.some(x=>x.id===t.id)?t.id:"",t.name,t.lead,t.members]),plan.preview.moves,personalMoves.map(g=>g.id)]);
       if (body.operation==="apply" && body.token!==key) return stale();
       const summary = plan.preview.summary + " · " + (3*(Number(period.at(-1))-1)+month) + " 月生效";
       await runWorkspaceHandoff(localRuntime()?request.cookies.get("okr-local")?.value??"":"",access.email,
@@ -133,13 +142,22 @@ async function handle(request:NextRequest, post:boolean) {
     return NextResponse.json({summary:plan.preview.summary});
   } catch(e) {
     if (e instanceof AdminConfigConflictError) return stale();
-    if (e instanceof Error && e.name==="WorkflowError") return refuse(e.message,(e as {code?:string}).code);
+    if (e instanceof Error && (e as {code?:string}).code==="stale") throw new Stale(e.message);
+    if (e instanceof Error && e.name==="WorkflowError") return refuse(period,e.message,(e as {code?:string}).code);
     if (e instanceof Error && e.name==="Error" && /[\u4e00-\u9fff]/.test(e.message)) return fail(e.message);
     throw e;
   }
 }
 
-export function GET(request: NextRequest) { return handle(request,false); }
-export function POST(request: NextRequest) {
-  return isSameSitePost(request) ? handle(request,true) : fail("请从本应用提交变更",403);
+export function GET(request: NextRequest) { return handle(request); }
+export async function POST(request: NextRequest) {
+  if (!isSameSitePost(request)) return fail("请从本应用提交变更",403);
+  const body: Body = await request.json().catch(()=>null);
+  for (let attempt=1;;attempt++) {
+    try { return await handle(request,body); }
+    catch (e) {
+      if (!(e instanceof Stale)) throw e;
+      if (attempt===attempts) return refuse(request.nextUrl.searchParams.get("period"),e.message,"stale");
+    }
+  }
 }

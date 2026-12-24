@@ -1,10 +1,10 @@
 import {canActivate} from './calendar.mjs'
-import React,{useState} from 'react'
+import React from 'react'
 import {QuarterPicker} from '@/app/engineering/quarter-picker'
 import {ActionQuarterPicker} from '@/app/my/quarter-picker'
 import {actionQuarterCaption,actionQuarterStage} from '@/app/my/quarter'
 import {routeMap} from './local'
-import {teamMembers} from './model.mjs'
+import {periodName,teamMembers} from './model.mjs'
 
 export function QuarterControl({ctx}){
   if(ctx.page==='my')return <ActionQuarterPicker selected={ctx.period} periods={ctx.calendar.periods}
@@ -21,10 +21,8 @@ export function QuarterControl({ctx}){
 export default function Quarter({ctx}){
   const {period,periods,canStage,canStart,canCreate,teams,switchQuarter,english}=ctx
   const last=periods.at(-1)
-  const next=Number(last.at(-1))%4+1
-  const [year,setYear]=useState(Number(last.slice(0,4))+Number(next===1))
-  const [q,setQ]=useState(next)
-  const id=year+'-q'+q
+  // Only the next one. A quarter created for a wrong year could not be removed again.
+  const next=Number(last.at(-1))%4+1, id=Number(last.slice(0,4))+Number(next===1)+'-q'+next
   const permitted=canActivate(ctx.calendar.periods.find(p=>p.id===period),ctx.calendar.periods)
   const chiefs=teamMembers({teams},'eng')
   return <div className="stack">
@@ -38,14 +36,7 @@ export default function Quarter({ctx}){
     {canCreate?<div className="box stack">
       <h3>{english?'New quarter':'新建季度总表'}</h3>
       <p>{english?'Publish the plan and start the quarter. The quarter before it moves to closing: progress can still be added, goals are frozen.':'发布计划后点击「开始执行」。上一季度同时进入收尾：可补录进展，目标不能再改。'}</p>
-      <div className="row">
-        <label className="field">{english?'Year':'年份'}<input aria-label={english?'Year':'年份'} type="number" min="2000" max="9999" value={year} onChange={e=>setYear(e.target.value)}/></label>
-        <label className="field">{english?'Quarter':'季度'}<select aria-label={english?'New quarter':'新季度'} value={q} onChange={e=>setQ(Number(e.target.value))}>
-          {[1,2,3,4].map(n=><option value={n} key={n}>Q{n}{english?'':`（${3*n-2}–${3*n} 月）`}</option>)}
-        </select></label>
-      </div>
-      {periods.includes(id)&&<p className="warning-line">{english?'This quarter already exists. Switch to it next to the page title.':'该季度已有总表，请在页面标题旁切换。'}</p>}
-      <button className="btn primary" disabled={!/^[2-9]\d{3}$/.test(String(year))||periods.includes(id)} onClick={()=>switchQuarter(id,true)}>{english?'Create quarter':'创建季度总表'}</button>
+      <button className="btn primary" onClick={()=>switchQuarter(id,true)}>{english?'Create '+periodName(id):'创建 '+periodName(id)+' 总表'}</button>
     </div>:<p className="hint">{english?'The CTO, a VP or an administrator creates and starts quarters and maintains the master plan. Teams can plan without the master.':'新季度由 CTO/VP 或管理员创建和启动，总表也由他们维护。团队不承接总表也可以单独制定 OKR。'}</p>}
   </div>
 }

@@ -20,6 +20,8 @@ function monthOf(period,time){
   return Math.min(3,Math.max(1,(today.getUTCFullYear()-year)*12+today.getUTCMonth()-3*(quarter-1)+1))
 }
 export const currentMonth=(period,now=Date.now())=>monthOf(period,now)
+/** The month a quarter is in. Whoever leads a team or owns a KR in it decides, whatever is entered for later months. */
+export const presentMonth=db=>!db.period||db.archive||db.stage==='locked'?3:db.stage==='setting'?1:currentMonth(db.period)
 // Results are written at month end or in the first days of the next month.
 export const reportingMonth=(period,now=Date.now())=>monthOf(period,now-10*day)
 /** False while the quarter's first month has only just begun, when nothing can be late yet. */
@@ -74,7 +76,8 @@ function followState(db,changes,g,month,criteriaKey){
     decision:decisions.map(i=>i.text).join('；'),decisionMonth:decisions[0]?.month,
     followKey:JSON.stringify([g.cadence||'monthly',accepted?.at,...issues.map(i=>i.id)])}
 }
-function planAt(db,month){
+/** Teams and KRs as planned for a month, without reports, scores and open issues. */
+export function planAt(db,month){
   const teams=(db.startTeams||[]).map(x=>({...x}))
   const plans=[]
   const objectiveTargets=new Map()
@@ -138,7 +141,8 @@ function planAt(db,month){
 export function project(db,month,privateOwner){
   const current=planAt(db,month)
   const {teams,plans,changes}=current
-  const latest=month===3?current:planAt(db,3)
+  // Who answers for a KR today. A handover entered for a later month takes nothing away before then.
+  const today=presentMonth(db), until=Math.max(month,today), latest=until===month?current:planAt(db,until)
   const latestPlans=new Map(latest.plans.map(g=>[g.id,g]))
   const latestDirectors=teamMembers(latest,'eng')
   const rows=plans.map(g=>{
@@ -153,7 +157,7 @@ export function project(db,month,privateOwner){
     const canReuse=!state.accepted&&!report&&!!previous&&previous.month===month-1&&previous.criteriaKey===criteriaKey
     const result=state.accepted||report||previous
     const finalScore=result?.criteriaKey===criteriaKey?result.pct:null
-    return {...g,...state,stage:db.stage,archived:!!db.archive,last:result,finalScore,owner:g.mode==='lead'?(needsTeam(g)?'':byId(teams,g.team)?.lead||''):g.owner,report,previous,criteriaKey,review,canReuse,
+    return {...g,...state,stage:db.stage,archived:!!db.archive,...(month>today&&db.stage==='active'?{startsLater:true}:{}),last:result,finalScore,owner:g.mode==='lead'?(needsTeam(g)?'':byId(teams,g.team)?.lead||''):g.owner,report,previous,criteriaKey,review,canReuse,
       latestOwner,latestLead,latestTeam:last.team,latestDirectors}
   })
   const active=rows.filter(g=>!g.candidate&&g.team!=='pending')
@@ -219,12 +223,58 @@ const planFields=['title','criterion','group','boardGroup','objectiveId','team',
 // What a form was opened on. Progress reports and changes to other KRs or teams leave it as it was.
 export function basisOf(data,kind,id){
   const view=project(data,3)
-  if(kind==='org')return JSON.stringify(view.orgTeams)
   const g=id&&byId(view.all,id)
   return g?JSON.stringify(planFields.map(k=>g[k]??null)):''
 }
 export const scopeTeam=g=>needsTeam(g)?'waiting':g.team
 export const leads=(teams,actor,unit)=>!!unit&&byId(teams,unit)?.lead===actor&&unit!=='eng'
+const shownFields=['group','title','criterion','team','owner','editors','weight','supports','overrideTarget']
+const nothing=v=>v===undefined||v===''||Array.isArray(v)&&!v.length||v?.kind==='none'?null:v
+// KRs that join an objective of the same name keep everything people see, so it is no news to anyone.
+export const joinLabel='同名目标归并'
+/** What the changes to a KR did, by event, worked out from the history: the fields with their values before and after. */
+export function changesOf(db,id){
+  const events=[...db.events].sort((a,b)=>a.month-b.month), result=new Map(), goals=new Map()
+  // A KR keeps the team it was written in when that team is merged. Its new team is no change to the KR.
+  const merges=[{month:0,teams:db.startTeams||[]},...events].flatMap(e=>(e.teams||[]).filter(t=>t.mergedInto).map(t=>({id:t.id,into:t.mergedInto,month:e.month})))
+  const teamAt=(unit,month)=>{
+    for(let n=0,merge;n<9&&(merge=merges.find(x=>x.id===unit&&x.month<=month));n++)unit=merge.into
+    return unit
+  }
+  const read=(state,month)=>Object.fromEntries(shownFields.map(field=>[field,nothing(field==='owner'?state.mode==='person'?state.owner:'':
+    field==='team'?state.team==='eng'&&state.awaiting?'':teamAt(state.team,month):
+    field==='overrideTarget'?state.overrideTarget??(state.personal?goals.get(state.objectiveId):null):state[field])]))
+  let state=null
+  for(const e of events){
+    const diff=e.changes?.find(x=>x.id===id)
+    if(!diff&&!(state&&e.objectiveLinks?.length)){
+      for(const link of e.objectiveLinks||[])goals.set(link.objectiveId,link.target)
+      continue
+    }
+    const before=state&&read(state,e.month)
+    for(const link of e.objectiveLinks||[])goals.set(link.objectiveId,link.target)
+    state={...state,...diff}
+    if(e.derived&&e.label===joinLabel)continue
+    const after=read(state,e.month)
+    const fields=before&&shownFields.filter(f=>JSON.stringify(before[f])!==JSON.stringify(after[f])).map(field=>({field,from:before[field],to:after[field]}))
+    if(diff||fields.length)result.set(e,fields)
+  }
+  return result
+}
+/** KRs on the list that someone else changed since then, latest first. New KRs and pure renaming of an objective do not count. */
+export function changedSince(db,ids,actor,since){
+  return clean(ids).flatMap(id=>{
+    const events=[...changesOf(db,id)].filter(([e,fields])=>fields&&e.by!==actor&&e.at>=since&&
+      (fields.some(x=>x.field!=='group')||Object.hasOwn(e.changes?.find(x=>x.id===id)||{},'terminated'))).map(([e])=>e)
+    return events.length?[{id,events,at:Math.max(...events.map(e=>e.at))}]:[]
+  }).sort((a,b)=>b.at-a.at)
+}
+/** The running month began then in the quarter's calendar, or the quarter was started later. */
+export function monthStart(db){
+  const [year,quarter]=db.period.split('-q').map(Number)
+  const started=db.events.findLast(e=>e.label==='季度状态 · 进行中')?.at||0
+  return Math.max(started,Date.UTC(year,3*(quarter-1)+presentMonth(db)-1,1)-8*3600000)
+}
 // Keep numeric separators so a revised target such as 3.5% cannot match 35%.
 export const normalize=s=>(s||'').toLowerCase().replace(/[\s。；：;:]|[.，,](?!\d)/gu,'')
 export function canConfirm(g,teams,actor,power={}){
@@ -330,12 +380,6 @@ export function validate(db){
         seen.add(node.id)
       }
       items.forEach(node=>visit(node,new Set()))
-    }
-    const distinct=new Set()
-    for(const g of rows){
-      const key=JSON.stringify([g.personal?g.owner:null,g.team,normalize(g.title),normalize(g.criterion)])
-      if(distinct.has(key))fail('本组已有相同的结果和验收标准，请使用已有 KR：'+g.title)
-      distinct.add(key)
     }
     if(rows.some(g=>!byId(teams,g.team)||(!g.owner&&!needsTeam(g))))fail('请补全主责团队及负责人')
     if(teams.some(t=>t.lead===admin)||rows.some(g=>g.owner===admin))fail('请用真实姓名或演示姓名，不可使用管理视角作为姓名')

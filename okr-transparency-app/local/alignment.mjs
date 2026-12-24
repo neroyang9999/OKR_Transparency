@@ -38,9 +38,12 @@ function leadsBackTo(row,personalRows,owner,seen=new Set()){
 export const targetOf=row=>({kind:row.personal?'personal':'kr',id:row.id})
 export const sameTarget=(a,b)=>(a?.kind??null)===(b?.kind??null)&&(a?.id??null)===(b?.id??null)
 
-export function targetLabel(target,groups,en,tr=text=>text){
+export function targetLabel(target,groups,en,tr=text=>text,rows=[]){
   if(!target||target.kind==='none')return en?'Independent':'不对齐'
   const row=target.kind==='o'?groups.find(g=>g.title!==undefined&&g.id===target.id):groups.flatMap(g=>g.rows).find(g=>g.id===target.id)
+  // Someone who changed teams can still be aligned with an objective of the former one.
+  const former=!row&&target.kind==='o'&&rows.find(r=>r.objectiveId===target.id)
+  if(former)return 'O · '+tr(former.group)
   if(!row)return en?'Aligned item changed':'原对齐项已变更'
   return (target.kind==='o'?'O · ':'KR · ')+tr(row.title)
 }
