@@ -351,7 +351,7 @@ gcloud run services update-traffic okr-transparency-app \
 | 文件 | 什么时候发邮件 | 先做什么 |
 | --- | --- | --- |
 | `failure.json` | 请求出错、超过 20 秒，或启动失败。30 分钟内最多一封 | 打开网站确认能否使用，再看同一时间的日志。刚发过版就回滚 |
-| `quarter-size.json` | 季度数据接近 1 MB，或第一次改为压缩保存 | 看日志里是哪个 event。`quarter.size` 要尽快处理，`quarter.packed` 只需记下回切下限 |
+| `quarter-size.json` | 季度数据接近单份文档 1 MB 的上限 | 查 `event="quarter.size"` 是哪个季度，尽快处理。到上限后所有人都不能发布和填报 |
 | `refused.json` | 30 分钟内超过 5 次保存被拒，月报里被拒的也算。两人同时修改引起的自动重试不算 | 查 `event="workspace.refused"` 的原因，再问是谁遇到了问题 |
 | `roster-job.json` | 名册任务超过 30 小时没有成功 | 查看 `okr-ap-roster` 最近一次执行 |
 
