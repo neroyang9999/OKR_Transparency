@@ -162,6 +162,26 @@ export function project(db,month,privateOwner){
     ...db.reports.filter(r=>!latestPlans.get(r.id)?.personal||r.owner===privateOwner).map(r=>r.month))
   return {teams,orgTeams:current.orgTeams,latestMonth,rows:active.filter(g=>!g.personal),personalRows:active.filter(g=>g.personal),all:rows,people,candidates:rows.filter(g=>g.candidate&&!rows.some(r=>r.sharedFrom===g.id))}
 }
+/**
+ * Today's plan with the progress of an earlier month that is still being written up.
+ * People and teams come from `now`. What was filed, and by whom it was due, comes from `then`.
+ */
+export function withReportsOf(now,then,month){
+  const before=new Map(then.all.map(g=>[g.id,g]))
+  const rows=new Map(now.all.map(g=>{
+    const old=before.get(g.id)
+    // New since then, or taken on since then: its first report is for the current month.
+    if(!old||old.candidate||old.team==='pending'||needsTeam(old)||old.terminated&&!g.terminated)return [g.id,{...g,startsLater:true}]
+    return [g.id,{...g,reportMonth:month,report:old.report,previous:old.previous,review:old.review,exempt:old.exempt,
+      canReuse:false,reporter:old.owner,reporters:old.editors}]
+  }))
+  const shown=list=>list.map(g=>rows.get(g.id))
+  return {...now,rows:shown(now.rows),personalRows:shown(now.personalRows),all:shown(now.all),candidates:shown(now.candidates)}
+}
+/** KRs that name this one as what they support. They are followed next to it and never add to its score. */
+export const supporters=(rows,id)=>rows.filter(g=>!g.terminated&&g.supports.includes(id))
+/** Who owes the report of the month on show. Someone who has just handed the KR over still does. */
+export const reporterOf=g=>g.reporter??g.owner
 export function teamMembers({teams},unit){
   const team=byId(teams,unit)
   return team?clean([team.lead,...(team.members||[])]):[]
@@ -181,16 +201,16 @@ const figures=text=>(text||'').match(/\d+(?:[.,]\d+)*/g)?.join(' ')||''
 /** Whether the wording of a KR was touched at all, and whether its figures were. New figures usually mean a new target. */
 export const rewords=(prev,next)=>['title','criterion'].some(k=>next[k]!==undefined&&normalize(prev[k])!==normalize(next[k]))
 export const retargets=(prev,next)=>['title','criterion'].some(k=>next[k]!==undefined&&figures(prev[k])!==figures(next[k]))
-const takesReports=g=>!needsTeam(g)&&!g.terminated&&!!g.owner&&!g.archived&&['active','closing'].includes(g.stage)
+const takesReports=g=>!g.startsLater&&!needsTeam(g)&&!g.terminated&&!!g.owner&&!g.archived&&['active','closing'].includes(g.stage)
 /** This person's own reporting work: what they own or contribute to. */
-export function canWrite(g,actor){return takesReports(g)&&(g.owner===actor||(!g.personal&&(actor===admin||g.editors.includes(actor))))}
+export function canWrite(g,actor){return takesReports(g)&&(reporterOf(g)===actor||(!g.personal&&(actor===admin||(g.reporters??g.editors).includes(actor))))}
 /** Who may file, including on someone's behalf. Task lists stay with canWrite so that nobody inherits a whole team's to-dos. */
 export function canFill(g,actor,power={}){
   return canWrite(g,actor)||takesReports(g)&&(!!power.admin||!g.personal&&(g.latestLead===actor||!!power.director&&!!g.master))
 }
 export function planOwner(g){return g.owner||(needsTeam(g)?g.sourceOwner:'')||''}
 export function needsTeam(g){return g.master&&g.team==='eng'&&(g.awaiting||!!g.suggest&&g.suggest!=='eng')}
-export const required=g=>!g.archived && g.stage!=='setting' && !needsTeam(g) && !g.exempt && !g.terminated
+export const required=g=>!g.archived && !g.startsLater && g.stage!=='setting' && !needsTeam(g) && !g.exempt && !g.terminated
 export const filed=g=>required(g)&&!!g.report&&!g.review
 export const due=g=>g.stage!=='locked'&&required(g)&&!filed(g)
 export const attention=g=>!!(g.risk||g.decision)

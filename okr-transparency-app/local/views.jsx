@@ -2,7 +2,7 @@ import Copy from './Copy'
 import {current as currentWorkspace,discardDraft} from './client'
 import React,{createContext,useContext,useEffect,useState} from 'react'
 import {Target,CheckCheck,Clock3,Flag,GitPullRequest,ArrowRight,ChevronDown,ChevronRight,Search,Link2,ArrowRightLeft,Plus,Pencil,UsersRound,FileText,RotateCcw,Inbox,CheckCircle2,ClipboardCheck,TriangleAlert,ArrowDownToLine,CornerDownRight,X,PenLine,Layers3,ArrowUpRight} from 'lucide-react'
-import {teamMembers,required,due,canConfirm,acceptanceConflict,kindLabel,periodName,byId,clean,months,canWrite,attention,watch,needsTeam,project,leads,filed,scopeTeam,planOwner} from './model.mjs'
+import {teamMembers,required,due,canConfirm,acceptanceConflict,kindLabel,periodName,byId,clean,months,canWrite,attention,watch,needsTeam,project,leads,filed,scopeTeam,planOwner,reporterOf,supporters} from './model.mjs'
 
 import Transfer from './Transfer.jsx'
 import Org from './Org.jsx'
@@ -10,6 +10,7 @@ import Quarter from './Quarter.jsx'
 import {scopedBatch} from './Engineering'
 import Monthly from './Monthly.jsx'
 import Relations from './Relations.jsx'
+import {latestLine,Supporters} from './Progress'
 export const Studio=createContext(null)
 const useApp=()=>useContext(Studio)
 /** What people wrote is shown in the reader's language. Empty fields stay empty. */
@@ -27,8 +28,8 @@ const raw=g=>g.sourceText?[g.sourceText]:[]
 const matching=(g,q,tr)=>[g.id,g.title,g.criterion,g.group,g.owner,...raw(g),...[g.title,g.criterion,g.group].filter(Boolean).map(v=>tr(v))].join(' ').toLowerCase().includes(q.trim().toLowerCase())
 const masterGroups=rows=>clean(rows.filter(r=>r.master).map(g=>g.boardGroup||g.group))
 
-const statusEn=g=>g.terminated?'Stopped':needsTeam(g)?'Unassigned':g.stage==='setting'?'Planning':g.review?'Needs review':g.decision?'Decision needed':g.risk?'At risk':g.accepted?'Accepted':g.report?.same?'Updated · No change':g.report?'Updated':g.stage==='locked'?'Not updated':'Pending'
-const status=(g,english)=>english?statusEn(g):g.terminated?'已终止':needsTeam(g)?'待分配':g.stage==='setting'?'制定中':g.review?'待复核':g.decision?'待决策':g.risk?'有风险':g.accepted?'已验收':g.report?.same?'已更新 · 无变化':g.report?'已更新':g.stage==='locked'?'未更新':'待更新'
+const statusEn=g=>g.terminated?'Stopped':needsTeam(g)?'Unassigned':g.stage==='setting'?'Planning':g.review?'Needs review':g.decision?'Decision needed':g.risk?'At risk':g.accepted?'Accepted':g.startsLater&&!g.report?'Not due yet':g.report?.same?'Updated · No change':g.report?'Updated':g.stage==='locked'?'Not updated':'Pending'
+const status=(g,english)=>english?statusEn(g):g.terminated?'已终止':needsTeam(g)?'待分配':g.stage==='setting'?'制定中':g.review?'待复核':g.decision?'待决策':g.risk?'有风险':g.accepted?'已验收':g.startsLater&&!g.report?'暂不需更新':g.report?.same?'已更新 · 无变化':g.report?'已更新':g.stage==='locked'?'未更新':'待更新'
 
 function Avatar({name}){
   const short=name.split(' ').map(k=>k[0]).slice(0,2).join('').toUpperCase()
@@ -43,15 +44,15 @@ function SearchBox({q,setQ,label:given}){
   const label=given||text('搜索 KR、负责人或原文','Search KRs, owners or source text')
   return <label className="search"><Search size={16}/><input type="search" placeholder={label} aria-label={label} value={q} onChange={e=>setQ(e.target.value)}/></label>
 }
-const labels={all:'全部',done:'已更新',due:'待更新',risk:'需关注',waiting:'待确认团队',shared:'总表共用',mine:'待我更新',claim:'待我确认',accepted:'已验收',exempt:'本月免更新',stopped:'已终止'}
+const labels={all:'全部',done:'已更新',due:'待更新',risk:'需关注',waiting:'待确认团队',shared:'总表共用',mine:'待我更新',claim:'待我确认',accepted:'已验收',exempt:'免更新',stopped:'已终止'}
 const labelsEn={all:'All',done:'Updated',due:'Pending',risk:'Needs attention',waiting:'Unassigned',shared:'Shared with master',mine:'My pending updates',claim:'To review',accepted:'Accepted',exempt:'No update due',stopped:'Stopped'}
 const tests={stopped:g=>g.terminated,all:()=>true,done:filed,due,risk:watch,waiting:g=>needsTeam(g)&&!g.terminated,shared:g=>g.master,accepted:g=>!!g.accepted,exempt:g=>g.exempt}
 const total=(list,test=filed)=>list.filter(test).length
-const count=(list,english)=>total(list,required)?total(list)+' / '+total(list,required):english?'No updates due':'本月无更新任务'
+const count=(list,english)=>total(list,required)?total(list)+' / '+total(list,required):english?'No updates due':'无更新任务'
 const unitLabel=(teams,id,english)=>id==='waiting'?(english?'Unassigned':'待确认团队'):id==='eng'?(english?'Engineering (direct)':'Engineering 直属'):tname(teams,id,english)
 
-export function useScope(ctx){
-  const {rows,teams,team,filter,master,manager,actor,candidates,english,tr}=ctx
+export function scopeOf(ctx){
+  const {rows,teams,team,filter,master,actor,candidates,english,tr}=ctx
   const text=(zh,en)=>english?en:zh
   const unit=team?.id
   const allRows=rows.filter(g=>master?g.master:scopeTeam(g)===unit)
@@ -62,17 +63,17 @@ export function useScope(ctx){
     .map(id=>byId(rows,id)).filter(Boolean)
   const personal=!master&&filter.status==='mine', queue=!master&&filter.status==='claim'
   const list=personal?assigned:queue?backlog:null
-  const scopeRows=ctx.page==='my'?[...rows,...ctx.personalRows].filter(g=>ctx.modal?.ownOnly?g.owner===actor:canWrite(g,actor)):list?list.filter(g=>matching(g,filter.q||'',tr)):scoped.filter(tests[filter.status]||tests.all)
+  const scopeRows=ctx.page==='my'?[...rows,...ctx.allPersonal].filter(g=>ctx.modal?.ownOnly?reporterOf(g)===actor:canWrite(g,actor)):list?list.filter(g=>matching(g,filter.q||'',tr)):scoped.filter(tests[filter.status]||tests.all)
   const scopeName=ctx.page==='my'?(ctx.modal?.ownOnly?text('本人主责','Owned by me'):text('我的行动','My actions')):master?(text('总表','Master')+(filter.org?' / '+unitLabel(teams,filter.org,english):'')):personal?text('待我更新的任务','My pending updates'):team?.name||text('尚未成立','Team not active yet')
   const scopeTitle=scopeName+(master&&filter.group?' / '+tr(filter.group):'')+(master&&filter.owner?' / '+filter.owner:'')+(filter.status!=='all'&&!personal?' / '+(english?labelsEn:labels)[filter.status]:'')+(filter.q?' / “'+filter.q+'”':'')
   return {scopeRows,scoped,allRows,backlog,assigned,scopeName,scopeTitle,personal,queue}
 }
 export function MonthPicker(){
-  const {month,setMonth,monthLabel,setTab,english}=useApp()
+  const {reportMonth:month,setMonth,monthLabel,setTab,english}=useApp()
   return <div className="switch months" aria-label={english?'Reporting month':'报告月份'}>{months.map(m=><button key={m} aria-pressed={month===m} onClick={()=>{setMonth(m);setTab('monthly')}}>{monthLabel(m)}</button>)}</div>
 }
 function Overview(){
-  const {teams,rows,month,go,manager,open,monthLabel,period,canPlan,editable}=useApp()
+  const {teams,rows,reportMonth:month,go,manager,open,monthLabel,period,canPlan,editable}=useApp()
   const {english,text}=useWords()
   const groups=[...teams.filter(t=>t.id!=='eng'||!t.members||rows.some(g=>scopeTeam(g)==='eng')),{id:'waiting',name:'待确认团队'}]
   const waiting=rows.filter(g=>needsTeam(g)&&!g.terminated)
@@ -80,7 +81,7 @@ function Overview(){
     <div className="overviewHead"><div><h3>{monthLabel(month)}<Copy en=" team progress">团队执行情况</Copy></h3><p>{text('已更新 / 应更新。共用项仅计一次。待分配、已终止及此前已验收的交付不计入应更新。','Updated / due. A shared KR counts once. Unassigned KRs, stopped KRs and KRs accepted in an earlier month are not due.')}</p></div>
       <div className="row"><span><Copy en="Master">总表</Copy> <b>{count(rows.filter(g=>g.master),english)}</b></span><span><Copy en="All KRs">全量</Copy> <b>{count(rows,english)}</b></span>{manager&&editable&&<button className="btn small" onClick={()=>open('org')}><Copy en="Organization">组织设置</Copy></button>}</div></div>
     <div className="teamTable">
-      <div className="teamTr teamTh"><span><Copy en="Team">团队</Copy></span><span><Copy en="Team lead">团队负责人</Copy></span><span><Copy en="Updated / assigned">本月已更新 / 主责</Copy></span><span><Copy en="Updated / master">本月已更新 / 总表</Copy></span><span><Copy en="Pending">待更新</Copy></span><span><Copy en="Attention">需关注</Copy></span><span><Copy en="Proposed">建议承接</Copy></span></div>
+      <div className="teamTr teamTh"><span><Copy en="Team">团队</Copy></span><span><Copy en="Team lead">团队负责人</Copy></span><span><Copy en="Updated / assigned">已更新 / 主责</Copy></span><span><Copy en="Updated / master">已更新 / 总表</Copy></span><span><Copy en="Pending">待更新</Copy></span><span><Copy en="Attention">需关注</Copy></span><span><Copy en="Proposed">建议承接</Copy></span></div>
       {groups.map(t=>{
         const group=rows.filter(g=>scopeTeam(g)===t.id), krs=group.filter(g=>g.master)
         const risk=total(group,watch), pending=total(group,due),suggestions=waiting.filter(g=>g.suggest===t.id).length
@@ -88,7 +89,7 @@ function Overview(){
         return <div className="teamTr" data-team={t.id} key={t.id}>
           <button className="link" onClick={()=>dest()}>{unitLabel(teams,t.id,english)} <ArrowUpRight size={13}/></button>
           <span data-label={text('TL','Team lead')}>{t.lead||text('待分配','Unassigned')}</span>
-          <div data-label={text('全部主责','Assigned')} className="tbar">{total(group,required)?<><span>{count(group,english)}</span><i><b style={{width:100*total(group)/total(group,required)+'%'}}/></i></>:<small><Copy en="Nothing due this month">本月无更新任务</Copy></small>}</div>
+          <div data-label={text('全部主责','Assigned')} className="tbar">{total(group,required)?<><span>{count(group,english)}</span><i><b style={{width:100*total(group)/total(group,required)+'%'}}/></i></>:<small><Copy en="Nothing due">无更新任务</Copy></small>}</div>
           <span data-label={text('总表项','Master KRs')}>{krs.length?<button className="link" onClick={()=>go('master',{org:t.id})}>{count(krs,english)}</button>:'—'}</span>
           <span data-label={text('待更新','Pending')}>{pending?<button className="link" onClick={()=>dest('due')}>{pending}</button>:'—'}</span>
           <span data-label={text('需关注','Attention')}>{risk?<button className="badge amber" onClick={()=>dest('risk')}>{text(risk+' KR',plural(risk,'KR'))}</button>:'—'}</span>
@@ -100,12 +101,15 @@ function Overview(){
   </section>
 }
 function Detail({g}){
-  const {change,editable,reassignable,db,teams,rows,all,open,go,month,manager,actor,memberUnits,transfer,modal,home,meeting:ctxMeeting,monthLabel,canPlan,follow,power,mayFill}=useApp()
+  const ctx=useApp()
+  const {change,editable,reassignable,db,teams,rows,all,allPersonal,open,go,month,manager,actor,memberUnits,transfer,modal,home,meeting:ctxMeeting,monthLabel,canPlan,follow,power,mayFill,maySignOff,signOffMonth}=ctx
+  const reported=g.reportMonth??month
   const {english,text,say,original}=useWords()
   const history=db.reports.filter(r=>r.id===g.id).reverse().sort((a,b)=>b.month-a.month)
-  const related=(g.personal?all.filter(r=>r.personal):rows).filter(r=>r.supports.includes(g.id))
+  const related=supporters([...rows,...allPersonal],g.id), stopped=[...rows,...allPersonal].filter(r=>r.terminated&&r.supports.includes(g.id))
   const events=db.events.filter(e=>e.affected.includes(g.id)||e.changes.some(c=>c.id===g.id))
-  const canUpdate=mayFill(g)
+  // The planner shows the plan as of now, while a report may still be due for the month before.
+  const canUpdate=mayFill(g)&&!ctx.planning
   const leading=leads(teams,actor,g.team)&&g.latestTeam===g.team&&g.latestLead===actor
   const canManage=manager||!g.personal&&(canPlan&&g.master||leading)
   // Whoever may change a KR may stop it and bring it back.
@@ -121,7 +125,7 @@ function Detail({g}){
     <div className="row"><span className="eyebrow">{g.personal?text('个人 OKR','Personal OKR'):g.id.startsWith('K')?text('关键结果','Key result'):g.id} · {tname(teams,g.home,english)}{g.master&&g.home!=='eng'?text(' · 总表共用',' · Shared with master'):''}</span><Status g={g}/></div>
     <div><h2>{say(g.title)}</h2><p className="detail-criterion">{say(g.criterion)}</p>
     {(original(g.title)||original(g.criterion))&&<details><summary>{text('原文','Original')}</summary><p>{g.title}</p><p>{g.criterion}</p></details>}
-    {g.review&&<p className="hint">{text('验收标准已更改。此前的月报保留在历史中，本月需按新标准复核。','The acceptance criteria have changed. Earlier updates stay in the history. Review this month against the new criteria.')}</p>}</div>
+    {g.review&&<p className="hint">{text('验收标准已更改。此前的月报保留在历史中，需按新标准复核。','The acceptance criteria have changed. Earlier updates stay in the history. Review the latest update against the new criteria.')}</p>}</div>
     <div className="box stack tight">
       <div className="row"><span className="muted">{g.personal?text('所属团队','Team'):text('主责团队','Lead team')}</span><b>{unitLabel(teams,scopeTeam(g),english)}</b>{needsTeam(g)&&g.suggest&&<span className="badge amber">{text('建议','Proposed:')} {tname(teams,g.suggest,english)}</span>}</div>
       <div className="row"><span className="muted"><Copy en="Owner">负责人</Copy></span>{g.owner?<><Avatar name={g.owner}/><b>{g.owner}</b><span>{g.mode==='lead'?text('跟随 TL','Follows the team lead'):text('指定负责人','Assigned')}</span></>:text('待团队承接','Waiting for a team to claim it')}</div>
@@ -136,11 +140,11 @@ function Detail({g}){
         {!readonly&&editable&&canEdit&&!g.terminated&&<button className="link" onClick={()=>open('edit',g.id)}><Pencil size={13}/>{g.master?text('编辑目标','Edit OKR'):text('编辑目标与关联','Edit OKR and links')}</button>}
       </div>
     </div>
-    {(g.accepted||(!g.terminated&&!readonly&&canConfirm(g,teams,actor,power)&&filed(g)&&!history.some(r=>r.month>month)))&&<div className="row text-sm">
+    {(g.accepted||(!g.terminated&&!readonly&&maySignOff(g)&&filed(g)&&!history.some(r=>r.month>reported)))&&<div className="row text-sm">
       {g.accepted&&<span>{text(monthLabel(g.accepted.month)+'已验收','Accepted in '+monthLabel(g.accepted.month))} · {g.accepted.by} · {text('次月起免更新','No update due from the next month')}{g.accepted.acceptNote&&text(' · 验收说明 ',' · Acceptance note: ')+say(g.accepted.acceptNote)}</span>}
-      {!readonly&&!g.terminated&&canConfirm(g,teams,actor,power)&&
+      {!readonly&&!g.terminated&&maySignOff(g)&&
         (g.accepted?<button className="link" onClick={()=>{
-          if(window.confirm(text('从 '+monthLabel(month)+'起恢复更新任务？原验收记录仍会保留。','Resume updates from '+monthLabel(month)+'? The acceptance record is kept.')))follow(g,'reopen')
+          if(window.confirm(text('从 '+monthLabel(signOffMonth(g))+'起恢复更新任务？原验收记录仍会保留。','Resume updates from '+monthLabel(signOffMonth(g))+'? The acceptance record is kept.')))follow(g,'reopen')
         }}><Copy en="Resume updates">恢复月更</Copy></button>:<button className="link" onClick={()=>{
           if(acceptanceConflict(g.report.pct)){
             const note=window.prompt(text('当前完成度仅 '+g.report.pct+'%。取消可返回修正。如已验收，请填写原因。确认后次月起免更新，未解决事项继续保留。','Completion is only '+g.report.pct+'%. Cancel to go back and correct it. If the delivery was accepted, enter the reason. No update will be due from the next month, and open issues are kept.'))
@@ -160,7 +164,7 @@ function Detail({g}){
     </section>}
     {!readonly&&<div className="row">
       {editable&&needsTeam(g)&&!g.terminated&&(canPlan||home&&(!g.suggest||home.id===g.suggest))&&<button className="btn primary" onClick={()=>open('claim',g.id,{unit:claimTeam})}><Layers3/>{canPlan?text('分配团队','Assign team'):text('团队承接','Claim')}</button>}
-      {canUpdate&&<button className={'btn '+(needsTeam(g)?'':'primary')} onClick={()=>open('quick',g.id)}><PenLine/>{g.review?(english?'Review':'复核'):g.report?(english?'Edit':'修正'):canWrite(g,actor)?(english?'Update':'填写'):(english?'File':'代填')} {monthLabel(month)}<Copy en=" progress">进展</Copy></button>}
+      {canUpdate&&<button className={'btn '+(needsTeam(g)?'':'primary')} onClick={()=>open('quick',g.id)}><PenLine/>{g.review?(english?'Review':'复核'):g.report?(english?'Edit':'修正'):canWrite(g,actor)?(english?'Update':'填写'):(english?'File':'代填')} {monthLabel(reported)}<Copy en=" progress">进展</Copy></button>}
       {editable&&canPlan&&g.master&&!needsTeam(g)&&!g.terminated&&<button className="btn" onClick={()=>open('place',g.id)}>{g.home==='eng'?text('下放至团队','Move to team'):text('移出总表','Remove from master')}</button>}
     </div>}
     {former&&!readonly&&editable&&!g.terminated&&<p className="hint">{text('你已不在这个团队，不能修改这条 KR。请联系管理员把它转到你现在的团队。','You are no longer in this team, so you cannot edit this KR. Ask an administrator to hand it over to your current team.')}</p>}
@@ -180,12 +184,13 @@ function Detail({g}){
     {g.personal&&g.alignedObjectiveId&&<section><h3><Copy en="Team objective">对齐的团队目标</Copy></h3>
       <p>{say(rows.find(r=>r.team===g.team&&r.objectiveId===g.alignedObjectiveId)?.group)||<Copy en="Target changed">原目标已变更</Copy>}</p></section>}
     {g.supports.length>0&&<section><h3>{g.personal?text('对齐','Aligned with'):text('支持的目标','Supports')}</h3>{g.supports.map(id=>byId(all,id)).filter(Boolean).map(x=><Relation key={x.id} x={x}/>)}</section>}
-    {related.length>0&&<section><h3>{g.personal?text('与这条对齐的个人 KR','Personal KRs aligned with this one'):text('团队支持 · 独立验收','Supporting KRs · Accepted separately')}</h3>{related.map(x=><Relation key={x.id} x={x}/>)}</section>}
+    {related.length+stopped.length>0&&<section><h3>{g.personal?text('与这条对齐的个人 KR','Personal KRs aligned with this one'):text('支持这条的 KR · 各自验收，不计入本条完成度','Supporting KRs · Accepted separately, not part of this score')}</h3>
+      {related.length>0&&<Supporters g={g} ctx={ctx}/>}{stopped.map(x=><Relation key={x.id} x={x}/>)}</section>}
     <section><h3>{text('季度进展','Quarterly progress')}</h3>
       {months.map(m=>{
         const r=history.find(h=>h.month===m)
         const asOf=byId(project(db,m).all,g.id)
-        return <div className={'timeline '+(m===month?'current':'')} key={m}><b>{monthLabel(m)}</b><div>{r?<><strong title={original(r.actual)}>{asOf?.review?text('旧口径 · ','Earlier criteria · '):''}{say(r.actual)}{r.pct!=null?' · '+r.pct+'%':''}</strong>
+        return <div className={'timeline '+(m===reported?'current':'')} key={m}><b>{monthLabel(m)}</b><div>{r?<><strong title={original(r.actual)}>{asOf?.review?text('旧口径 · ','Earlier criteria · '):''}{say(r.actual)}{r.pct!=null?' · '+r.pct+'%':''}</strong>
         {r.risk&&<p className="warning-line" title={original(r.risk)}>{text('提交时的风险','Risk when submitted')} · {say(r.risk)}</p>}{r.decision&&<p className="warning-line" title={original(r.decision)}>{text('提交时待决策','Decision needed when submitted')} · {say(r.decision)}</p>}
         <p className="muted">{r.owner&&r.by!==r.owner&&!asOf?.editors?.includes(r.by)?english?'Filed by '+r.by+' for '+r.owner:'由 '+r.by+' 代 '+r.owner+' 填写':text(r.by+' 提交','Submitted by '+r.by)} · {r.team}{r.owner&&r.owner!==asOf?.owner?(english?' · Owner then ':' · 提交时主责 ')+r.owner:''} · {r.simulated?text('演示数据','Demo data'):text('第 '+r.version+' 版','Version '+r.version)}{r.same?text(' · 无变化',' · No change'):''}</p></>:<span className="muted">{asOf?.exempt?text(monthLabel(asOf.accepted.month)+'已验收，免更新','Accepted in '+monthLabel(asOf.accepted.month)+', no update due'):asOf?.terminated?text('已终止','Stopped'):asOf&&needsTeam(asOf)?text('待分配','Unassigned'):asOf?.stage==='setting'?text('制定中','Planning'):asOf?.stage==='locked'?text('未更新','Not updated'):asOf?text('待更新','Pending'):text('尚未生效','Not in effect yet')}</span>}
         {asOf&&<p className="muted">{text('当月负责人','Owner that month')}　{asOf.owner}</p>}</div></div>
@@ -205,10 +210,10 @@ function Person({name}){
   </div>
 }
 function Relation({x}){
-  const {teams,openGoal}=useApp()
+  const ctx=useApp(), {teams,openGoal}=ctx
   const words=useWords(), {english,text,say}=words
   return <button className="option" onClick={()=>openGoal(x.id)}><div><b>{say(x.title)}</b><p>{[x.personal&&x.owner,!needsTeam(x)&&tname(teams,x.team,english),
-    needsTeam(x)?text('待分配','Unassigned'):x.exempt?text('已验收','Accepted'):x.terminated?text('已终止','Stopped'):say(x.report?.actual)||(x.stage==='setting'?text('制定中','Planning'):text('本月待更新','Pending this month'))].filter(Boolean).join(' · ')}{watch(x)&&<span className="warning-line"> · {x.review?text('待复核','Needs review'):openText(x,x.decision?'decision':'risk',words)}</span>}</p></div><ChevronRight size={15}/></button>
+    latestLine(x,ctx)].filter(Boolean).join(' · ')}{attention(x)&&<span className="warning-line"> · {openText(x,x.decision?'decision':'risk',words)}</span>}</p></div><ChevronRight size={15}/></button>
 }
 function Info(){
   const {modal,open,go,db,all,rows,allPersonal,teams,actor,period,canPlan,monthLabel,english,notify,close}=useApp()
@@ -334,7 +339,7 @@ export function Overlay(){
   const {text}=useWords()
   const {kind,id}=modal
   const g=byId(all,id)
-  const labels={teamReview:'团队发布情况',held:'只读草稿',prior:'往季未解决事项',period:'季度总表',personal:'新增个人 OKR',overview:'团队执行情况',feedback:'本地反馈',person:modal.person||'成员',identity:'切换模拟身份',guide:'使用指南',detail:'关键结果详情',log:'变更历史',place:g?.home==='eng'?'下放至团队':'移出总表',assign:'确认归属',source:'2027 Q1 英文原文',moved:'下放至团队',new:'新增 OKR',edit:'编辑 OKR',transfer:'主责交接',pick:'从总表承接',claim:'确认团队承接',batch:'批量更新',meeting:'月会视图',org:'组织设置',quick:ctx.monthLabel(month)+'进展',drafts:'本月草稿'}
+  const labels={teamReview:'团队发布情况',held:'只读草稿',prior:'往季未解决事项',period:'季度总表',personal:'新增个人 OKR',overview:'团队执行情况',feedback:'本地反馈',person:modal.person||'成员',identity:'切换模拟身份',guide:'使用指南',detail:'关键结果详情',log:'变更历史',place:g?.home==='eng'?'下放至团队':'移出总表',assign:'确认归属',source:'2027 Q1 英文原文',moved:'下放至团队',new:'新增 OKR',edit:'编辑 OKR',transfer:'主责交接',pick:'从总表承接',claim:'确认团队承接',batch:'批量更新',meeting:'月会视图',org:'组织设置',quick:ctx.monthLabel(month)+'进展',drafts:'进展草稿'}
   if(ctx.english)Object.assign(labels,{teamReview:'Team publishing',held:'Read-only draft',prior:'Open issues from past quarters',period:'Quarterly master',personal:'New personal OKR',overview:'Team progress',feedback:'Local feedback',person:modal.person||'Member',identity:'Switch role',guide:'How to use OKRs',detail:'Key result',log:'Change history',place:g?.home==='eng'?'Move to team':'Remove from master',assign:'Assign team',source:'2027 Q1 source text',moved:'Moved to teams',new:'Plan OKRs',edit:'Edit OKR',transfer:'Hand over',pick:'Claim from master',claim:'Claim for team',batch:'Bulk update',meeting:'Monthly review',org:'Organization',quick:ctx.monthLabel(month)+' progress',drafts:'Monthly drafts'})
   const wide=['overview','batch','meeting','org','drafts'].includes(kind)
   useEffect(()=>{
@@ -347,7 +352,7 @@ export function Overlay(){
   },[])
   return <div className={'shade '+(wide?'wide':'')} onMouseDown={e=>{if(e.target===e.currentTarget)close()}}>
     <aside className={'drawer dlg-'+kind} role="dialog" aria-modal="true" aria-label={labels[kind]}>
-      <div className="drawer-top"><div><h2>{labels[kind]}</h2>{wide&&<p className="muted">{kind==='overview'?text('工程总表与团队 OKR · 按主责统计','Engineering master and team OKRs · Counted by lead team'):kind==='org'?text('按报告月生效','Applies from the reporting month'):kind==='drafts'?actor+text(' · 当前月份所有范围',' · Everything this month'):kind==='batch'?scopedBatch(ctx).scopeTitle:scopeTitle}</p>}</div>
+      <div className="drawer-top"><div><h2>{labels[kind]}</h2>{wide&&<p className="muted">{kind==='overview'?text('工程总表与团队 OKR · 按主责统计','Engineering master and team OKRs · Counted by lead team'):kind==='org'?text('从所选月份起生效','Applies from the selected month'):kind==='drafts'?actor+text(' · 当前月份所有范围',' · Everything this month'):kind==='batch'?scopedBatch(ctx).scopeTitle:scopeTitle}</p>}</div>
         <div className="row">{wide&&<MonthPicker/>}<button className="icon" aria-label={ctx.english?"Close":"关闭"} onClick={close}><X size={19}/></button></div></div>
       <div className="drawer-body" key={month}>
         {['quick','batch','drafts'].includes(kind)?<Monthly ctx={kind==='batch'?scopedBatch(ctx):ctx} quickId={kind==='quick'?id:undefined}/>:

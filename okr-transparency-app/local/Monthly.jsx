@@ -12,9 +12,9 @@ const errorsEn = {
   '当前身份不能确认解决或验收': 'Only the person in charge or a lead may confirm this change.',
   '请在最新进展月确认验收': 'Please accept the deliverable in its latest reported month.',
   '验收标准有变，请按新标准核对草稿。': 'Review your draft against the new acceptance criteria.',
-  '本月已有其他提交，请核对两个版本。': 'Another update was submitted this month. Compare both versions.',
+  '这个月已有其他提交，请核对两个版本。': 'Another update was submitted for this month. Compare both versions.',
   '沿用的上月记录已变化，请重新核对。': 'Last month’s update changed. Check the values before submitting.',
-  '请填写本月实际结果': 'Enter this month’s actual result.',
+  '请填写实际结果': 'Enter the actual result.',
   '完成度须在 0 到 100 之间': 'Completion must be between 0 and 100%.',
   '责任已调整，请重新核对': 'The owner changed. Check access before submitting.',
   '此行已被更新，请核对最新内容': 'Review the latest changes to this KR.',
@@ -77,7 +77,7 @@ function Editor({ row, draft, error, change, reset, reuse, quick, t, tr, monthLa
     {row.review && <div className="mon-risk">{t('验收标准已变，请核对原内容是否仍然有效。', 'The criteria changed. Check whether this result still holds.')}
       {!draft && <button className="mon-text" onClick={stillValid}><Check size={14}/>{t('仍然有效','Still valid')}</button>}</div>}
     <div className="mon-inputs">
-      <textarea rows={quick ? 3 : 2} autoFocus={quick} aria-label={tr(row.title) + t(' 本月实际结果', ' Actual result')} placeholder={t('一句话说明 ' + monthLabel(month) + '实际结果','Summarize results for ' + monthLabel(month))}
+      <textarea rows={quick ? 3 : 2} autoFocus={quick} aria-label={tr(row.title) + t(' 实际结果', ' Actual result')} placeholder={t('一句话说明 ' + monthLabel(month) + '实际结果','Summarize results for ' + monthLabel(month))}
         value={value.actual} onChange={e => change({ actual: e.target.value, ...manual })}/>
       <label className="mon-pct"><input aria-label={tr(row.title) + t(' 完成度（选填）', ' Completion (optional)')} type="number" min="0" max="100" step="any"
         placeholder={t('选填','Opt.')} value={value.pct} onChange={e => change({ pct: e.target.value, ...manual })}/><span>%</span></label>
@@ -85,7 +85,7 @@ function Editor({ row, draft, error, change, reset, reuse, quick, t, tr, monthLa
     <div className="mon-tools">
       {reuse && <button className="mon-text" onClick={reuse}><Equal size={14}/>{t('沿用 ', 'Reuse ')}{monthLabel(row.previous.month)}</button>}
       {reuse && flagged(row) && <span>{t('上月事项需人工核对', 'Review last month’s concerns')}</span>}
-      {draft?.same && <span className="mon-same"><Check size={14}/>{t('已沿用 ', 'Reused ')}{monthLabel(row.previous.month)}</span>}
+      {draft?.same && row.previous && <span className="mon-same"><Check size={14}/>{t('已沿用 ', 'Reused ')}{monthLabel(row.previous.month)}</span>}
       <button className="mon-text" aria-expanded={more} onClick={() => setExpanded(!more)}>
         {more ? <ChevronUp size={14}/> : <ChevronDown size={14}/>}{t('风险 / 待决策', 'Risk / decision')}{!more && flagged(value) ? t(' · 有内容',' · Added') : ''}</button>
       {draft && <button className="mon-text" onClick={reset}><RotateCcw size={13}/>{t('撤销草稿', 'Discard draft')}</button>}
@@ -171,7 +171,7 @@ export default function Monthly({ ctx, quickId, inline = false, onClose }) {
   const tabs = [
     ['due', t('待更新', 'Pending'), pending.map(r => r.id)],
     ['all', t('全部可更新', 'All editable'), assigned.map(r => r.id)],
-    ['drafts', t('本月草稿', 'Drafts'), ids]
+    ['drafts', t('草稿', 'Drafts'), ids]
   ]
   const search = query.trim().toLowerCase()
   const visible = quickId ? [quickId] : tabs.find(([key]) => key === tab)[2].filter(id => {
@@ -248,11 +248,11 @@ export default function Monthly({ ctx, quickId, inline = false, onClose }) {
     {ctx.english && <style>{'.workflow .mon-quick .mon-editor::before{content:"Actual result · completion optional"}@media(max-width:940px){.workflow .mon-last .mon-meta::before{content:"Previous update"}}'}</style>}
     {!quickId && <>
       <div className="mon-head">
-        <div><strong>{pending.length?t('本月还需更新 '+pending.length+' 条',pending.length+(pending.length===1?' update':' updates')+' due this month'):t('本月已全部更新','All updates submitted')}</strong></div>
+        <div><strong>{pending.length?t(monthLabel(month)+'还需更新 '+pending.length+' 条',pending.length+(pending.length===1?' update':' updates')+' due for '+monthLabel(month)):t(monthLabel(month)+'已全部更新','All updates for '+monthLabel(month)+' submitted')}</strong></div>
       </div>
       <div className="mon-tabs">{tabs.map(([key, label, list]) =>
         <button key={key} aria-pressed={tab === key} onClick={() => setTab(key)}>{label} <span>{list.length}</span></button>)}</div>
-      {tab === 'drafts' && <div className="mon-caption">{t('本月全部草稿。已失去更新权限的草稿不会提交。', 'All drafts this month. Read-only drafts will not be submitted.')}</div>}
+      {tab === 'drafts' && <div className="mon-caption">{t(monthLabel(month)+'的全部草稿。已失去更新权限的草稿不会提交。', 'All drafts for '+monthLabel(month)+'. Read-only drafts will not be submitted.')}</div>}
       {tab !== 'drafts' && locked.length > 0 && <button className="mon-text mon-caption" onClick={() => { setTab('drafts'); setQuery('') }}>
         {locked.length}{t(' 条草稿的权限已变化，查看并复制',(locked.length===1?' read-only draft':' read-only drafts')+' · View and copy')}</button>}
       {!!batch.length && <div className="mon-batch">
@@ -294,8 +294,8 @@ export default function Monthly({ ctx, quickId, inline = false, onClose }) {
       </article>
       })}
     </React.Fragment>)}
-    {!visible.length && <div className="empty mon-empty">{search ? t('没有匹配的关键结果','No matching KRs') : tab === 'drafts' ? t('暂无本月草稿','No drafts this month') :
-      tab === 'due' && assigned.length ? t('我的关键结果本月已全部更新','All your KRs are updated this month') : t('当前范围内没有可更新项','No editable KRs in this view')}
+    {!visible.length && <div className="empty mon-empty">{search ? t('没有匹配的关键结果','No matching KRs') : tab === 'drafts' ? t('暂无草稿','No drafts') :
+      tab === 'due' && assigned.length ? t('我的关键结果'+monthLabel(month)+'已全部更新','All your KRs are updated for '+monthLabel(month)) : t('当前范围内没有可更新项','No editable KRs in this view')}
       {search && <button className="mon-text" onClick={() => setQuery('')}>{t('清除搜索', 'Clear search')}</button>}
       {!search && tab === 'due' && !!assigned.length && <button className="mon-text" onClick={() => setTab('all')}>{t('查看全部可更新项', 'View all editable KRs')}</button>}
     </div>}

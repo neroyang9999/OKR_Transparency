@@ -467,10 +467,12 @@ function change(d,actor,m,a){
    if(g.personal&&prev&&(g.owner!==prev.owner||unit!==prev.team))handOver(prev,g,patch)
    if(!prev||c.mode||c.owner)patch.ownerId=g.mode==='person'?uid(g.owner):null
    delete patch.restated
-   if(prev&&['title','criterion'].some(k=>c[k]!==undefined&&c[k]!==prev[k])&&d.reports.some(r=>r.id===c.id)){
-     // Rewording keeps existing reports valid. Different figures are taken as a new target unless the editor says otherwise.
-     if(rewords(prev,c)&&(c.restated??retargets(prev,c)))patch.criteriaRevision='v'+(d.rev+1)
-     else if(!prev.criteriaRevision)patch.criteriaRevision=prev.criteriaKey
+   if(prev&&['title','criterion'].some(k=>c[k]!==undefined&&c[k]!==prev[k])&&(m>1||d.reports.some(r=>r.id===c.id))){
+     // Rewording keeps reports valid, those still to come for earlier months included. Different figures are taken as a new target unless the editor says otherwise.
+     // Until something is filed the criterion itself is the measure, so a slip that is put right again leaves no trace.
+     if(rewords(prev,c)&&(c.restated??retargets(prev,c))){
+       if(prev.criteriaRevision||d.reports.some(r=>r.id===c.id))patch.criteriaRevision='v'+(d.rev+1)
+     }else if(!prev.criteriaRevision&&(g.criterion||g.title).trim()!==prev.criteriaKey)patch.criteriaRevision=prev.criteriaKey
    }
    return patch
  })
@@ -738,8 +740,11 @@ export async function workspacePending(){
  async function missing(id){
    const month=reportingMonth(id)
    const {view,emails,stage}=await workspaceRoster(id,config,month)
-   const rows=view.all.filter(g=>!g.candidate&&!g.terminated&&!g.personal)
-   const items=!reportsExpected(id)?[]:rows.filter(due).map(g=>({owner:g.owner,email:emails.get(g.owner)||'',team:byId(view.teams,g.team)?.name||'',id:g.id,title:g.title}))
+   const all=view.all.filter(g=>!g.candidate&&!g.terminated)
+   const rows=all.filter(g=>!g.personal)
+   // Nobody can be reminded about the personal OKRs of someone who has left.
+   const items=!reportsExpected(id)?[]:all.filter(g=>due(g)&&(!g.personal||emails.has(g.owner))).map(g=>({owner:g.owner,email:emails.get(g.owner)||'',
+     team:byId(view.teams,g.team)?.name||'',id:g.id,title:g.title,personal:g.personal||undefined}))
    return {rows,emails,result:{period:id,month,calendarMonth:3*(Number(id.at(-1))-1)+month,stage,items}}
  }
  const {rows,emails,result}=await missing(period)

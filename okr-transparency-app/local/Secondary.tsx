@@ -5,20 +5,23 @@ import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
 import { hrefWithLang, t, translateText, type Lang } from "@/lib/i18n"
 import { searchOkrs } from "@/lib/okr/search"
+import { ProgressPicker, startLabel } from './Progress'
 import { byId,clean,needsTeam,scopeTeam,required,filed,due,watch,project,periodName,months } from './model.mjs'
 const attentionPreviewSize=6
 const stamp=(ctx,m)=>ctx.period.slice(0,4)+'-'+String(ctx.calendarMonth(m)).padStart(2,'0')
 const completion=value=>value==null?'—':Number((value*100).toFixed(1))+'%'
 const memberHref=r=>r.owner
 const waitingName=english=>english?'Unassigned':'待确认团队'
-function asRecords(ctx,month){
+/** Without a month, the page as it stands: today's plan with the progress now being reported. */
+function asRecords(ctx,month?:number){
   // Personal OKRs count towards their team here, as they do in earlier quarters.
   const {tr}=ctx
-  const {rows,personalRows,teams}=project(ctx.db,month)
+  const {rows,personalRows,teams}=month?project(ctx.db,month):{...ctx,personalRows:ctx.allPersonal}
   const records=[...rows,...personalRows].map(g=>{
     const teamId=scopeTeam(g)
     const team=teamId==='waiting'?waitingName(ctx.english):byId(teams,teamId).name
-    const r=filed(g)?g.report:null
+    // The latest result, which on the latest progress can be newer than the month being reported.
+    const r=filed(g)||g.startsLater&&g.report?g.last:null
     const group=g.group||g.boardGroup||g.title
     const origin=byId(teams,g.home)
     const notes=(kind,label)=>g.issues.filter(i=>i.kind===kind).map(i=>ctx.monthLabel(i.month)+label+' · '+tr(i.text)).join(' / ')
@@ -30,8 +33,9 @@ function asRecords(ctx,month){
       riskCount:g.issues.filter(i=>i.kind==='risk').length,decisionCount:g.issues.filter(i=>i.kind==='decision').length,
       acceptedLabel:g.accepted && ctx.monthLabel(g.accepted.month)+(ctx.english?' accepted':'已验收'),
       risks:notes('risk',ctx.english?' risk':'风险'),decisions_needed:notes('decision',ctx.english?' decision':'待决策'),
-      dependencies:tr(g.dependencies)||'',actual:tr(r?.actual||g.accepted?.actual)||'',score:r?.pct!=null?r.pct/100:null,
-      last_update:r?stamp(ctx,month):g.accepted?stamp(ctx,g.accepted.month):'',
+      dependencies:tr(g.dependencies)||'',actual:tr(r?.actual||g.accepted?.actual)||'',score:r&&g.finalScore!=null?g.finalScore/100:null,
+      later:g.startsLater&&!g.report&&!g.terminated&&!needsTeam(g)&&startLabel(ctx),actualMonth:r||g.accepted?ctx.monthLabel((r||g.accepted).month):'',
+      last_update:r?stamp(ctx,r.month):g.accepted?stamp(ctx,g.accepted.month):'',
       localized:{risks:undefined,decisionsNeeded:undefined,kr:{zh:tr(g.title),en:tr(g.title)}}}
   })
   const options=teams.filter(t=>!ctx.db.orgRevision||t.id!=='eng'||records.some(r=>r.teamId==='eng')).map(({id,name})=>({id,name}))
@@ -40,15 +44,11 @@ function asRecords(ctx,month){
 }
 type OkrRecord=ReturnType<typeof asRecords>["records"][number]
 
-function MonthSelect({ctx}){
-  return <select name="month" aria-label={ctx.english?"Reporting month":"报告月份"} className="h-10 rounded-md border border-border bg-white px-2 text-sm font-normal" value={ctx.month} onChange={e=>ctx.setMonth(Number(e.target.value))}>
-    {months.map(m=><option value={m} key={m}>{ctx.monthLabel(m)}</option>)}
-  </select>
-}
+const picker="h-10 rounded-md border border-border bg-white px-2 text-sm font-normal"
 
 export function Statistics({ctx}){
   const selectedPeriod=ctx.period
-  const data=asRecords(ctx,ctx.month)
+  const data=asRecords(ctx)
   const lang=ctx.english?'en':'zh'
   const team=byId(data.teams,ctx.statsTeam)
   const allLabel=t(lang,'all'),selectedTeam=team?.name??allLabel
@@ -75,7 +75,7 @@ export function Statistics({ctx}){
   return <>
       <div className="mb-5">
         <h1 className="text-2xl font-semibold text-slate-950">{lang === "zh" ? "团队统计" : "Team statistics"}
-          <span className="ml-3 inline-flex items-center gap-2 text-sm font-normal text-slate-500">{ctx.periodControl}<MonthSelect ctx={ctx}/></span>
+          <span className="ml-3 inline-flex items-center gap-2 text-sm font-normal text-slate-500">{ctx.periodControl}<ProgressPicker ctx={ctx} className={picker}/></span>
         </h1>
         <p className="mt-2 max-w-3xl text-sm leading-6 text-muted-foreground">
           {lang === "en"
@@ -100,7 +100,7 @@ export function Statistics({ctx}){
         <SummaryTile label={lang==="en"?"Key results":"关键结果 KR"} value={current.krs}
           detail={ctx.english?current.objectives+" source objectives":"来自 "+current.objectives+" 个目标"}/>
         <SummaryTile
-          label={lang === "en" ? "Updated this month" : "本月已更新"}
+          label={ctx.monthLabel(ctx.reportMonth)+(lang === "en" ? " updated" : "已更新")}
           value={coverage(currentRecords)}
           detail={ctx.english?"Updated / required · "+current.exempt+" with no update due":"已更新 / 应更新 · "+current.exempt+" 条免更新"}
         />
@@ -155,7 +155,7 @@ export function Statistics({ctx}){
         <aside className="space-y-3">
           <h2 className="text-base font-semibold text-slate-950">{lang === "en" ? "Attention Queue" : "关注队列"}</h2>
           {attentionRecords.length === 0 ? (
-            <div className="rounded-lg border border-border bg-white p-4 text-sm text-muted-foreground">{currentRecords.some(r=>r.reported || r.exempt) ? t(lang, "noHighRisk") : lang==='zh'?'本月暂无更新，风险待评估。':'No updates yet. Risk is unknown.'}</div>
+            <div className="rounded-lg border border-border bg-white p-4 text-sm text-muted-foreground">{currentRecords.some(r=>r.reported || r.exempt) ? t(lang, "noHighRisk") : lang==='zh'?'暂无更新，风险待评估。':'No updates yet. Risk is unknown.'}</div>
           ) : (
             attentionRecords.slice(0, attentionPreviewSize).map((record) => <AttentionItem key={record.okr_id} record={record} lang={lang} />)
           )}
@@ -211,7 +211,7 @@ function TeamHealthCard({ team, records, lang, period }: { team: {id:string;name
         </div>
         <div className="text-right">
           <div className="text-lg font-semibold tabular-nums text-slate-950">{summary.coverage}</div>
-          <div className="text-xs text-muted-foreground">{lang==='zh'?'本月已更新':'Updated this month'}</div>
+          <div className="text-xs text-muted-foreground">{lang==='zh'?'已更新':'Updated'}</div>
         </div>
       </div>
       <CoverageBar summary={summary} />
@@ -237,7 +237,7 @@ function PeriodTrendCard({ row, lang }: { row: PeriodRow; lang: Lang }) {
         </div>
         <div className="text-right">
           <div className="text-2xl font-semibold tabular-nums text-slate-950">{row.summary.coverage}</div>
-          <div className="text-xs text-muted-foreground">{lang==='zh'?'本月已更新':'Updated this month'}</div>
+          <div className="text-xs text-muted-foreground">{lang==='zh'?'已更新':'Updated'}</div>
         </div>
       </div>
       <CoverageBar summary={row.summary} />
@@ -254,6 +254,7 @@ function Status({ record, lang }) {
   return <>
     {record.terminated?<Badge tone="gray">{lang==='zh'?'已终止':'Stopped'}</Badge>:record.teamId==='waiting'?<Badge tone="gray">{lang==='zh'?'待分配':'Unassigned'}</Badge>:record.stage==='setting'?<Badge tone="gray">{lang==='zh'?'制定中':'Planning'}</Badge>:null}
     {record.acceptedLabel && <Badge tone="blue">{record.acceptedLabel}{record.exempt && (lang==="zh"?" · 免更新":" · No update due")}</Badge>}
+    {record.later && <Badge tone="gray">{record.later}</Badge>}
     {record.review ? <Badge tone="yellow">{lang==='zh'?'待复核':'Review'}</Badge> :
       record.pending ? <Badge tone="gray">{lang==='zh'?'待更新':'Pending'}</Badge> :
       record.reported && <Badge tone="green">{lang==="zh"?"已更新":"Updated"}</Badge>}
@@ -276,7 +277,7 @@ function ObjectiveGroup({ group, lang }: { group: ObjectiveGroupData; lang: Lang
       </h3>
       <div className="mt-3 grid gap-3 text-xs text-slate-600 sm:grid-cols-3">
         <Field label={lang==="zh"?"来源团队负责人":"Source team lead"} value={<MemberName href={objective.sourceOwner}>{objective.sourceOwner || "—"}</MemberName>} />
-        <Field label={lang==='zh'?'本月已更新':'Updated this month'} value={coverage(group.krs)} />
+        <Field label={lang==='zh'?'已更新':'Updated'} value={coverage(group.krs)} />
         <Field label={t(lang, "updated")} value={latest || "—"} />
       </div>
       {group.krs.length > 0 && (
@@ -414,7 +415,7 @@ export function SearchPage({ctx}){
   const lang=ctx.english?'en':'zh'
   const selectedPeriod=ctx.period
   const params=ctx.search
-  const data=asRecords(ctx,ctx.month)
+  const data=asRecords(ctx)
   const team=data.teams.find(t=>t.id===params.team||t.name===params.team)?.id || ""
   const statuses = [
     ["done","已更新","Updated",r=>r.reported],
@@ -423,7 +424,7 @@ export function SearchPage({ctx}){
     ["due","待更新","Pending update",r=>r.pending],
     ["review","待复核","Review required",r=>r.review],
     ["accepted","已验收","Accepted",r=>r.acceptedLabel],
-    ["exempt","本月免更新","No update due",r=>r.exempt],
+    ["exempt","免更新","No update due",r=>r.exempt],
     ["watch","需关注","Needs attention",r=>r.watch],
     ["risk","未结风险","Open risks",r=>r.riskCount],
     ["decision","待决策","Open decisions",r=>r.decisionCount]
@@ -444,7 +445,7 @@ export function SearchPage({ctx}){
       <div className="mb-5">
         <h1 className="text-2xl font-semibold text-slate-950">{t(lang, "searchOkrs")}</h1>
         <p className="mt-2 text-sm leading-6 text-muted-foreground">
-          {ctx.english ? "Search the selected month by goal, owner, progress or open issue." : "按所选月份搜索目标、负责人、进展、风险和待决策事项。"}
+          {ctx.english ? "Search by goal, owner, progress or open issue." : "搜索目标、负责人、进展、风险和待决策事项。"}
         </p>
       </div>
 
@@ -458,7 +459,7 @@ export function SearchPage({ctx}){
         <select name="period" value={selectedPeriod} onChange={e=>ctx.switchQuarter(e.target.value)} aria-label={lang === "en" ? "Period" : "周期"} className="h-10 rounded-md border border-border px-3 text-sm">
           {[...ctx.periods].reverse().map(id => <option key={id} value={id}>{periodName(id)}</option>)}
         </select>
-        <MonthSelect ctx={ctx}/>
+        <ProgressPicker ctx={ctx} className={picker}/>
         <select name="team" value={team} aria-label={ctx.english?"Team":"主责团队"} onChange={e=>filter("team",e.target.value)} className="h-10 min-w-0 rounded-md border border-border px-3 text-sm">
           <option value="">{t(lang, "allTeams")}</option>
           {data.teams.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
@@ -496,7 +497,7 @@ export function SearchPage({ctx}){
               <Field label={lang==='zh'?'完成度':'Completion'} value={completion(record.score)}/>
               <Field label={t(lang,'updated')} value={record.last_update || '—'}/>
             </div>
-            {record.actual && <p className="mt-3 text-sm text-slate-700">{record.exempt?record.acceptedLabel:ctx.monthLabel(ctx.month)} · {record.actual}</p>}
+            {record.actual && <p className="mt-3 text-sm text-slate-700">{[record.exempt?record.acceptedLabel:record.actualMonth,record.actual].filter(Boolean).join(' · ')}</p>}
             {(record.risks || record.decisions_needed) && <div className="mt-3 grid gap-2 text-xs">
               {record.risks && <IconLine icon={<CircleAlert className="h-3.5 w-3.5"/>} text={record.risks}/>}
               {record.decisions_needed && <IconLine icon={<ArrowUpRight className="h-3.5 w-3.5"/>} text={record.decisions_needed}/>}

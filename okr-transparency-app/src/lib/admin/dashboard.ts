@@ -32,7 +32,7 @@ export type PendingUpdates = {
   /** Other quarters that still wait for their last month, December 2026 on the Engineering master included. */
   closing?: { period: string; calendarMonth: number; items: PendingItem[] }[];
 };
-type PendingItem = { owner: string; email: string; team: string; id: string; title: string };
+type PendingItem = { owner: string; email: string; team: string; id: string; title: string; personal?: boolean };
 const openReports = (pending: PendingUpdates) => [...pending.closing ?? [], pending].filter((quarter) => quarter.items.length > 0);
 
 export type AdminRuntimeSummary = {
@@ -129,7 +129,10 @@ function workspaceAttention(workspace: AdminQuarter[], pending?: PendingUpdates 
       title: `${quarter.period.toUpperCase().replace("-", " ")} · ${quarter.calendarMonth} 月有 ${quarter.items.length} 条 KR 未更新`,
       description: `${owners.slice(0, 4).join("、")}${owners.length > 4 ? ` 等 ${owners.length} 人` : ""}`,
       destination: "periods",
-      href: `/engineering?period=${quarter.period}&tab=monthly&month=${quarter.calendarMonth}`
+      // Team and personal KRs are missing as well, and only the search lists all of them.
+      href: workspace.some((row) => row.id === quarter.period)
+        ? `/search?period=${quarter.period}&tab=monthly&month=${quarter.calendarMonth}&status=due`
+        : `/engineering?period=${quarter.period}&tab=monthly&month=${quarter.calendarMonth}`
     });
   }
   if (pending.inactiveOwners > 0) items.push({
@@ -156,7 +159,7 @@ export function pendingListText(pending: PendingUpdates, origin: string) {
       `${quarter.period.toUpperCase().replace("-", " ")} · ${quarter.calendarMonth} 月进展待更新，共 ${quarter.items.length} 条`,
       ...[...people.values()].map((items) => [
         `${[items[0].owner, items[0].email].filter(Boolean).join(" ")} · ${items.length} 条`,
-        ...items.map((item) => `- ${item.title.replace(/\s+/g, " ").trim()}`),
+        ...items.map((item) => `- ${item.personal ? "个人 · " : ""}${item.title.replace(/\s+/g, " ").trim()}`),
         `填写：${origin}/my?${query}`
       ].join("\n"))
     ].join("\n\n");

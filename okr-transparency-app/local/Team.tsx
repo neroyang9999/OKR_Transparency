@@ -1,6 +1,6 @@
 import React from "react";
 import { BookOpen, ChevronDown, CircleDot, Link2, Settings2 } from "lucide-react";
-import { fillLabel, ProgressPicker, progressSummary, ResultLine } from "./Progress";
+import { fillLabel, ProgressPicker, progressSummary, ResultLine, scoredShare, startLabel } from "./Progress";
 import { TeamSidebar } from "@/components/team-sidebar";
 import { ObjectiveList } from "@/components/objective-list";
 import { MemberName } from "@lab/local";
@@ -65,7 +65,7 @@ export default function Team({ ctx }) {
         </button>
         <button className={control} onClick={() => open("new", "", { unit })}>{english ? "Plan OKRs" : "制定 OKR"}</button>
       </>}
-      {!queue && visible.some(g => !g.accepted && canWrite(g, actor)) &&
+      {!queue && visible.some(g => ctx.mayFill(g) && canWrite(g, actor)) &&
         <button className={blueButton} onClick={() => open("batch")}>{english ? "Batch update" : "批量更新"}</button>}
     </>
   );
@@ -88,7 +88,7 @@ export default function Team({ ctx }) {
             </div>
             {personal ? <span>{english ? "Current team" : "仅本组授权任务"}</span> : queue ?
               <span>{english ? "Excluded from team totals until confirmed" : "待核对项不计入本组更新统计"}</span> :
-              <span>{ctx.db.stage==='setting'?ctx.phaseLabel:expected.length ? (ctx.monthLabel(ctx.month)+(english?" updated ":"已更新 "))+expected.filter(filed).length+"/"+expected.length : (english?"No updates due":"本月无更新任务")}
+              <span>{ctx.db.stage==='setting'?ctx.phaseLabel:expected.length ? (ctx.monthLabel(ctx.reportMonth)+(english?" updated ":"已更新 "))+expected.filter(filed).length+"/"+expected.length : (english?"No updates due":ctx.monthLabel(ctx.reportMonth)+"无更新任务")}
                 {allRows.some(r=>r.exempt) && <> · {english ? "Accepted, no update due" : "已验收免更新"} {allRows.filter(r=>r.exempt).length}</>}
                 {allRows.some(watch)&&<> · <button className="text-blue-700 hover:underline" onClick={()=>pick("risk")}>{english?"Needs attention":"需关注"} {allRows.filter(watch).length} {english&&allRows.filter(watch).length!==1?"KRs":"KR"}</button></>}</span>}
             {["due","risk"].includes(filter.status) && <span className="text-blue-700">{filter.status==="risk"?(english?"Needs attention only":"仅看需关注"):(english?"Pending only":"仅看待更新")} · {visible.length} {english&&visible.length!==1?"KRs":"KR"}</span>}
@@ -97,7 +97,7 @@ export default function Team({ ctx }) {
           </div>
           {!groups.length && <div className="rounded-lg border border-dashed border-border bg-white p-10 text-center text-sm text-muted-foreground">
             {queue ? (english ? "Nothing to review." : "暂无待核对项") : personal ? (english ? "No updates due." : "暂无待更新任务") :
-              (english ? "No assigned KRs for this team this month." : "本组本月暂无主责 KR。")}
+              (english ? "This team leads no KRs yet." : "本组暂无主责 KR。")}
             {editable && !queue && !personal && <p className="mt-2">
               {english ? "Create a team OKR directly. Alignment to the master is optional." : "可直接新增团队 OKR，无需对齐总表。已有相同结果时，可从总表承接。"}
             </p>}
@@ -120,7 +120,8 @@ function ObjectiveBlock({ index, group, records, ctx }) {
   const { team, english, actor, manager, tl, queue, personal, open, openGoal } = ctx;
   const expected = records.filter(required);
   const reported = expected.filter(filed).length;
-  const scored=records.filter(r=>!needsTeam(r)&&!r.terminated&&Number.isFinite(r.finalScore))
+  const counted=records.filter(r=>!needsTeam(r)&&!r.terminated)
+  const scored=counted.filter(r=>Number.isFinite(r.finalScore))
   const mass=scored.reduce((sum,r)=>sum+(r.weight??1),0)
   const progress=mass?Math.round(scored.reduce((sum,r)=>sum+r.finalScore*(r.weight??1),0)*10/mass)/10:null
   return (
@@ -136,14 +137,14 @@ function ObjectiveBlock({ index, group, records, ctx }) {
           <MemberName href={personal ? actor : team?.lead}>{personal ? actor : team?.lead}</MemberName>
           {queue && <Badge tone="blue">{english ? "For review" : "待核对"}</Badge>}
           {records.some(watch) && <Badge tone="yellow">{english ? "Needs attention" : "需关注"}</Badge>}
-          {!queue && !!expected.length && <span className="text-xs text-slate-500">{ctx.monthLabel(ctx.month)}{english?" updated ":"已更新 "}{reported}/{expected.length}</span>}
+          {!queue && !!expected.length && <span className="text-xs text-slate-500">{ctx.monthLabel(ctx.reportMonth)}{english?" updated ":"已更新 "}{reported}/{expected.length}</span>}
           <ChevronDown size={16} className="ml-auto"/>
         </span>
         <span className={styles.title}>{english ? "Objective: " : "目标："}{ctx.tr(group)}</span>
         {!queue && (progress!=null ? <>
           <span className={styles.track} aria-hidden><span style={{width: progress + "%"}}/></span>
-          <strong className={styles.percent}>{progress}%</strong>
-        </> : <strong className={styles.percent}>{ctx.db.stage==='setting'?ctx.phaseLabel:expected.length ? (english ? "No scores yet" : "暂无计分") : records.length&&records.every(needsTeam) ? (english ? "Unassigned" : "待分配") : english ? "No updates due" : "本月免更新"}</strong>)}
+          <strong className={styles.percent}>{progress}%{scoredShare(counted,r=>r.finalScore,ctx)}</strong>
+        </> : <strong className={styles.percent}>{ctx.db.stage==='setting'?ctx.phaseLabel:expected.length ? (english ? "No scores yet" : "暂无计分") : records.length&&records.every(needsTeam) ? (english ? "Unassigned" : "待分配") : records.some(r=>r.startsLater&&!r.report) ? startLabel(ctx) : english ? "No updates due" : "免更新"}</strong>)}
       </summary>
       {records.map(g => {
         const pending = needsTeam(g);

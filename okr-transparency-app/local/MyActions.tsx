@@ -6,7 +6,7 @@ import { HistoryPanel } from "@/app/my/history-panel";
 import { quarterStatusOf } from "@/app/my/quarter";
 import { Badge } from "@/components/ui/badge";
 import { teamColor, teamInitials } from "@/lib/team-colors";
-import { byId, due, filed, needsTeam, required, scopeTeam, watch } from "./model.mjs";
+import { byId, canWrite, due, filed, needsTeam, reporterOf, required, scopeTeam, watch } from "./model.mjs";
 import { ProgressPicker, progressSummary, ResultLine } from "./Progress";
 
 // The quarter before the workspace reports on its own board. Its last month is still open when Q1 starts.
@@ -38,7 +38,7 @@ export default function MyActions({ ctx }) {
   const text = (zh: string, en: string) => english ? en : zh;
   const name = manager ? text("管理视角", "Management") : actor;
   const monthName = ctx.monthLabel;
-  const monthLabel = monthName(month);
+  const monthLabel = monthName(ctx.reportMonth);
   const mine = manager ? rows : [...rows.filter(g => g.owner===actor||g.editors.includes(actor)), ...ctx.personalRows];
   const waiting = archived ? [] : teams.flatMap(team=>{
     const list:{key:string;team:typeof team;personal:boolean;month:number}[]=[]
@@ -70,19 +70,23 @@ export default function MyActions({ ctx }) {
   const issueText = (g, kind, label) => g.issues.filter(i=>i.kind===kind).map(i=>monthName(i.month)+label+ctx.tr(i.text)).join(text("；","; "));
   const riskText = g => issueText(g,"risk",text(" 风险 · ", " Risk · "));
   const decisionText = g => issueText(g,"decision",text(" 待决策 · ", " Decision needed · "));
-  // An editor may help submit a report without owning the result.
-  const members = tl ? rows.filter(g => g.owner !== actor && leads.some(t => t.id === scopeTeam(g))
+  // A missing report is owed by whoever had the KR that month, an open issue by whoever has it now.
+  const answers = g => due(g) ? reporterOf(g) : g.owner;
+  const led = [...rows, ...ctx.publishedPersonal.filter(g => ctx.people.includes(answers(g)))];
+  const members = tl ? led.filter(g => answers(g) !== actor && leads.some(t => t.id === scopeTeam(g))
     && (due(g) || watch(g))) : [];
-  const people = new Set(members.map(g => g.owner)).size;
-  const expected = mine.filter(required);
+  const people = new Set(members.map(answers)).size;
+  const expected = [...rows, ...ctx.allPersonal].filter(g => required(g) && canWrite(g, actor));
   const pending = expected.filter(due);
   const overview = manager || planner;
-  const mineToFill = tl ? pending.filter(g => g.owner===actor) : pending;
+  const mineToFill = tl ? pending.filter(g => reporterOf(g)===actor) : pending;
   const ownIssues = mine.filter(g => watch(g) && (!tl || g.owner===actor));
   const filters = [
     { id:"followup", label:overview ? text("待跟进","Follow-up") : text("待我更新","My updates"), items:overview ? rows.filter(watch) : mineToFill },
     ...(planner ? [{id:"updates", label:text("待我更新","My updates"), items:pending}] : []),
     ...(tl ? [{id:"members", label:text("跟进组员","Team follow-up"), items:members}] : []),
+    // Leading a team as well must not hide what the CTO and the VPs follow.
+    ...(tl && ctx.canPlan && ctx.reportable ? [{id:"engineering", label:text("全工程待跟进","Engineering follow-up"), items:rows.filter(watch)}] : []),
     ...(!overview && (!tl || ownIssues.length) ? [{id:"issues", label:text("仍需处理","Open issues"), items:ownIssues}] : []),
     ...(ctx.publishedPersonal.length?[{id:'memberGoals',label:text('组员目标','Member OKRs'),items:ctx.publishedPersonal}]:[]),
     ...(ctx.editable && leads.length ? [{id:"claim", label:text("待我确认","Assignments"), items:claims}] : []),
@@ -92,7 +96,7 @@ export default function MyActions({ ctx }) {
   const recommended = tl && !overview && !mineToFill.length ? (members.some(watch) ? "members" : claims.length ? "claim" : ownIssues.length ? "issues" : members.length ? "members" : "followup") : "followup";
   const active = filters.find(f => f.id === (archived ? "owned" : tab || recommended)) || filters[0];
   const claim = active.id === "claim";
-  const briefing = (manager || planner) && active.id === "followup";
+  const briefing = active.id === "engineering" || (manager || planner) && active.id === "followup";
   const personal = tl && !planner && active.id === "followup";
   const teamFollowup = active.id === "members";
   const tracking = active.id==="memberGoals" || briefing || teamFollowup || active.id==="issues";
@@ -104,13 +108,13 @@ export default function MyActions({ ctx }) {
     return g.decision ? 0 : g.risk ? 1 : g.review ? 2 : 3;
   }
   const tasks = active.id==="draftPlans"?[]:[...active.items].sort((a,b) => recent ? date(b)-date(a) :
-    priority(a)-priority(b) || (teamFollowup ? a.owner.localeCompare(b.owner) : 0));
+    priority(a)-priority(b) || (teamFollowup ? answers(a).localeCompare(answers(b)) : 0));
   // The first occurrence gives the person's rank, even when sorting by recent activity.
   const groups = new Map<string, typeof members>();
   if (teamFollowup) for (const g of tasks) {
-    const group = groups.get(g.owner);
+    const group = groups.get(answers(g));
     if (group) group.push(g);
-    else groups.set(g.owner, [g]);
+    else groups.set(answers(g), [g]);
   }
   const filled = expected.filter(filed).length;
   const coverage = expected.length ? Math.round(100*filled/expected.length) : 0;
@@ -147,7 +151,7 @@ export default function MyActions({ ctx }) {
         {claim && tl && publicCount > 0 ? <a href="#pick" onClick={e => {e.preventDefault();open("pick","",{unit:leads.find(t=>t.id===ctx.team?.id)?.id || leads[0].id});}}>
           {text("从总表承接 · 公共池","From master · Unassigned")} {publicCount}<ArrowUpRight size={15}/></a>
           : teamFollowup ? <a href="#team" onClick={e => {e.preventDefault();go("team",{team:leads[0].id});}}>{text("团队进展","Team progress")}<ArrowUpRight size={15}/></a>
-          : ctx.reportable&&expected.some(g=>!g.accepted&&(!personal || g.owner===actor)) && <a href="#batch" onClick={e => { e.preventDefault(); open("batch","",{ownOnly:personal}); }}>{text("批量更新","Batch update")}<ArrowUpRight size={15}/></a>}
+          : ctx.reportable&&expected.some(g=>ctx.mayFill(g)&&(!personal || reporterOf(g)===actor)) && <a href="#batch" onClick={e => { e.preventDefault(); open("batch","",{ownOnly:personal}); }}>{text("批量更新","Batch update")}<ArrowUpRight size={15}/></a>}
         </>}
       </div>
     </header>;
@@ -165,7 +169,7 @@ export default function MyActions({ ctx }) {
       {text("你还没有加入团队，暂时不能写 OKR，请联系管理员添加。","You are not in a team yet, so you cannot write OKRs. Ask an administrator to add you.")}</p>}
     <EarlierReports ctx={ctx} text={text}/>
     {ctx.missed.map(item=><button key={item.month} className="mb-3 flex w-full items-center justify-between rounded-lg border border-amber-200 bg-amber-50 px-5 py-3 text-sm text-amber-900"
-      onClick={()=>{ctx.setTab("monthly");ctx.setMonth(item.month);setTab("followup")}}>
+      onClick={()=>{ctx.setTab("monthly");ctx.setMonth(item.month);setTab(planner?"updates":"followup")}}>
       <span>{text(`${monthName(item.month)}还有 ${item.count} 条未填`,`${item.count} not filed for ${monthName(item.month)}`)}</span>
       <span className="font-medium">{text("去补填","File now")}</span>
     </button>)}
@@ -183,7 +187,7 @@ export default function MyActions({ ctx }) {
             <div>{monthLabel} · {text("KR 月度更新率","Reporting coverage")}</div>
             <div className={s.coverage}>
               <strong>{expected.length ? coverage+"%" : "—"}</strong>
-              <span>{expected.length ? text("本月已更新","Updated this month")+" "+filled+"/"+expected.length : text("本月无需更新","No updates due")}</span>
+              <span>{expected.length ? text("已更新","Updated")+" "+filled+"/"+expected.length : text("无需更新","No updates due")}</span>
             </div>
             <div className={s.track} aria-hidden><span style={{width:coverage+"%"}}/></div>
             <dl>
@@ -236,14 +240,14 @@ export default function MyActions({ ctx }) {
         <span className="text-blue-700">{text("查看草稿","Review draft")}</span>
       </button>)):!tasks.length && <div className="px-5 py-7 text-center text-sm text-muted-foreground">{briefing
         ? text("暂无待决策、风险或待复核事项。","No decisions, risks or reviews to follow up.")
-        : !overview && active.id==="followup" ? <>{!planning ? text("本月没有需要你填写的 KR。","No updates due from you this month.")
+        : !overview && active.id==="followup" ? <>{!planning ? ctx.missed.some(m => m.month===ctx.reportMonth) ? text("其余 KR 都已更新。","Everything else is up to date.") : text(`${monthLabel}没有需要你填写的 KR。`,`No updates due from you for ${monthLabel}.`)
           : homeless || ctx.viewer ? text("季度正在制定，开始执行后才需要更新进展。","The quarter is being planned. Progress is due once it starts.")
           : tl && planned ? text(`${ctx.periodLabel} 的团队 OKR 已发布，开始执行前都可以修改。`,`Your team OKRs for ${ctx.periodLabel} are published. You can change them until the quarter starts.`)
           : tl && planUnit ? text(`${ctx.periodLabel} 正在制定，请先写团队 OKR 并对齐工程总表。`,`${ctx.periodLabel} is being planned. Write your team OKRs and align them with the master first.`)
           : ownTeamReady ? text(`${ctx.periodLabel} 正在制定，可以写个人 OKR，优先对齐本组目标。`,`${ctx.periodLabel} is being planned. You can write your personal OKRs now. Align them with your team first.`)
           : text(`${ctx.periodLabel} 正在制定，本组目标还没发布。可以先写个人 OKR，对齐工程总表或稍后再对齐。`,`${ctx.periodLabel} is being planned and your team has not published yet. You can write your personal OKRs now and align them with the master, or align them later.`)}
           {!!ownIssues.length && <button className="ml-2 text-blue-700" onClick={()=>setTab("issues")}>{text("查看仍需处理的事项","View open issues")}</button>}</>
-        : teamFollowup ? text("本月没有需要跟进的组员事项。","No team follow-up needed this month.")
+        : teamFollowup ? text(`${monthLabel}没有需要跟进的组员事项。`,`No team follow-up needed for ${monthLabel}.`)
         : text("当前没有待办事项。","No tasks in this view.")}</div>}
       <section>{teamFollowup ? [...groups].map(([owner, items]) => {
         const ordered = items.sort((a,b) => priority(a)-priority(b));
@@ -268,7 +272,7 @@ export default function MyActions({ ctx }) {
             </div>
             <div className={s.meta}>
               <span>{text(`${items.length} 条 KR`,`${items.length} ${items.length===1?"KR":"KRs"}`)}</span>
-              <span>{dueCount ? text(`${monthLabel}待更新 ${dueCount} 项`,`${dueCount} pending`) : text("本月无待更新项","No updates due")}</span>
+              <span>{dueCount ? text(`${monthLabel}待更新 ${dueCount} 项`,`${dueCount} pending`) : text(`${monthLabel}无待更新项`,"No updates due")}</span>
             </div>
             <span className={s.action+" gap-1"}>
               <span className="group-open:hidden">{text("展开","Expand")}</span>
@@ -294,7 +298,7 @@ export default function MyActions({ ctx }) {
         const team = byId(teams,claim?g.unit:g.team);
         const label = claim ? team?.name || teamName(g) : teamName(g);
         const {result,status,score:value}=progressSummary(g,ctx);
-        const detail = !ctx.reportable || tracking || (!claim && (g.terminated || g.accepted || (watch(g) && !due(g))));
+        const detail = !ctx.reportable || tracking || (!claim && (!ctx.mayFill(g) || (watch(g) && !due(g))));
         const editing = !detail && !claim && ctx.editing===g.id;
         return <React.Fragment key={g.id}><article className={s.row} data-id={g.id} data-personal={!!g.personal}>
           <span className={s.avatar} aria-hidden style={{backgroundColor:teamColor(team?.color || ["blue","violet","emerald","amber","rose","slate"][teams.indexOf(team)%6])}}>{teamInitials(label)}</span>
