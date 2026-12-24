@@ -4,14 +4,14 @@ import {targetLabel,targetOf} from './alignment.mjs'
 import {byId,needsTeam} from './model.mjs'
 import styles from './Planner.module.css'
 
-export default function PersonalAlignment({english,tr,team,teams,groups,parent,row,expanded,toggle,choose}){
+export default function PersonalAlignment({english,tr,team,teams,groups,rows,parent,row,expanded,toggle,choose}){
   const t=(zh,en)=>english?en:zh
   const [query,setQuery]=useState('')
   const current=row?row.overrideTarget:parent
   const legacy=row?.supports||[]
   const inherited=!!row&&!current&&!legacy.length
   const same=target=>current?.kind===target?.kind&&current?.id===target?.id
-  const label=target=>targetLabel(target,groups,english,tr)
+  const label=target=>targetLabel(target,groups,english,tr,rows)
   const follow=t('跟随 O','Follow O')
   const followLabel=follow+' · '+(parent?.kind==='o'?tr(groups.find(g=>g.id===parent.id)?.title||'')||label(parent):label(parent))
   const value=legacy.length?legacy.map(id=>label({kind:'kr',id})).join(' / '):

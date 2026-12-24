@@ -91,6 +91,9 @@ const exact={
 }
 const patterns=[
  [/^本组已有相同的结果和验收标准，请使用已有 KR：(.*)$/s,'The team already has this KR with the same criteria: $1'],
+ [/^这条 KR 之前已终止，请直接恢复：(.*)$/s,'This KR was stopped before. Restore it instead: $1'],
+ [/^(.+) 从 (\d+) 月起撤销，不能再新增 KR，请联系管理员$/,'$1 ends in month $2, so no KRs can be added. Ask an administrator.'],
+ [/^(.+) 从 (\d+) 月起撤销，请选择其他团队，或先调整该月的安排$/,'$1 ends in month $2. Choose another team, or change what is planned for that month first.'],
  [/^不同目标名称重复，请重命名后发布：(.*)$/s,'Two objectives share a name. Rename one before publishing: $1'],
  [/^(.*)：(\d+) 月起已有同一项调整，请切换到该月修改$/s,'$1: the same change already applies from month $2. Switch to that month to edit it.'],
  [/^(.*) 在 (.*) 有未发布的计划草稿（(.*) 最后编辑），请先发布或放弃，再.*$/s,'$1 has an unpublished plan for $2 (last edited by $3). Publish or discard it first.'],

@@ -29,6 +29,23 @@ function EarlierReports({ ctx, text }) {
   </a>;
 }
 
+// Shown until opened, and again when something else changes.
+function RecentChanges({ ctx, text }) {
+  const key = `okr.recent.${ctx.period}.${ctx.actor}`;
+  const [seen, setSeen] = React.useState(() => { try { return Number(localStorage.getItem(key)) || 0; } catch { return 0; } });
+  const fresh = ctx.recent.filter(item => item.at > seen);
+  if (!fresh.length) return null;
+  return <button className="mb-3 flex w-full items-center justify-between rounded-lg border border-border bg-white px-5 py-3 text-sm text-slate-700" onClick={() => {
+    const at = ctx.recent[0].at;
+    try { localStorage.setItem(key, String(at)); } catch {}
+    setSeen(at);
+    ctx.open("recent");
+  }}>
+    <span>{text(`你负责或对齐的 ${fresh.length} 条 KR 本月有改动`, `${fresh.length} ${fresh.length===1?"KR":"KRs"} you own or align with changed this month`)}</span>
+    <span className="font-medium text-blue-700">{text("查看改了什么","See what changed")}</span>
+  </button>;
+}
+
 export default function MyActions({ ctx }) {
   const { actor, rows, teams, month, candidates, drafts, english, open, openGoal, go } = ctx;
   const manager=ctx.manager&&current().simulated;
@@ -40,7 +57,9 @@ export default function MyActions({ ctx }) {
   const monthName = ctx.monthLabel;
   const monthLabel = monthName(ctx.reportMonth);
   const mine = manager ? rows : [...rows.filter(g => g.owner===actor||g.editors.includes(actor)), ...ctx.personalRows];
-  const waiting = archived ? [] : teams.flatMap(team=>{
+  // Drafts belong to today's plan, whatever month is on screen.
+  const teamsNow: typeof teams = ctx.teamsNow||teams;
+  const waiting = archived ? [] : teamsNow.flatMap(team=>{
     const list:{key:string;team:typeof team;personal:boolean;month:number}[]=[]
     for(const personal of [false,true]){
       if(personal ? manager : !ctx.canPlan&&team.lead!==actor)continue
@@ -54,9 +73,9 @@ export default function MyActions({ ctx }) {
   })
   // Written for a team that no longer exists or that this person has left, with nowhere to continue it.
   const leftBehind = archived ? [] : Object.entries(current().drafts as Record<string,{body?:{groups?:unknown[]}}>).flatMap(([key,entry]) =>
-    key.startsWith("personal:") && entry.body?.groups?.length && !teams.some(t => key===draftKey("personal",t.id)) ? [{key,entry}] : []);
+    /^(personal|team):/.test(key) && entry.body?.groups?.length && !teamsNow.some(t => key.endsWith(":"+t.id)) ? [{key,entry}] : []);
   const teamName = g => needsTeam(g) ? text("待确认团队", "Unassigned") : byId(teams, g.team)?.name || text("个人", "Personal");
-  const leads = teams.filter(team => team.id !== "eng" && (manager || team.lead === actor));
+  const leads = teams.filter(team => team.id !== "eng" && (manager || team.lead === actor && (month<=ctx.thisMonth || ctx.leadsNow(team.id))));
   const tl = !manager && leads.length > 0;
   const planner = ctx.canPlan && !manager && !tl;
   const publicCount = rows.filter(g => needsTeam(g) && !g.terminated && !g.suggest && !candidates.some(c => c.match === g.id)).length;
@@ -168,6 +187,7 @@ export default function MyActions({ ctx }) {
     {homeless && <p role="status" className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-5 py-3 text-sm text-amber-900">
       {text("你还没有加入团队，暂时不能写 OKR，请联系管理员添加。","You are not in a team yet, so you cannot write OKRs. Ask an administrator to add you.")}</p>}
     <EarlierReports ctx={ctx} text={text}/>
+    <RecentChanges ctx={ctx} text={text}/>
     {ctx.missed.map(item=><button key={item.month} className="mb-3 flex w-full items-center justify-between rounded-lg border border-amber-200 bg-amber-50 px-5 py-3 text-sm text-amber-900"
       onClick={()=>{ctx.setTab("monthly");ctx.setMonth(item.month);setTab(planner?"updates":"followup")}}>
       <span>{text(`${monthName(item.month)}还有 ${item.count} 条未填`,`${item.count} not filed for ${monthName(item.month)}`)}</span>
@@ -235,12 +255,12 @@ export default function MyActions({ ctx }) {
         <span>{item.personal?text("个人 OKR","Personal OKRs"):item.team.name} · {ctx.periodLabel} · {monthName(item.month)}</span>
         <span className="text-blue-700">{text("查看草稿","Review draft")}</span>
       </button>).concat(leftBehind.map(({key,entry})=><button key={key} className="flex w-full items-center justify-between border-b border-border px-5 py-4 text-sm"
-        onClick={()=>ctx.open('held','',{saved:entry.body,discard:key.slice("personal:".length)})}>
-        <span>{text("原团队的个人草稿 · 只读，可复制","Personal draft from a former team · Read-only")}</span>
+        onClick={()=>ctx.open('held','',{saved:entry.body,scope:key.split(":")[0],discard:key.slice(key.indexOf(":")+1)})}>
+        <span>{key.startsWith("team:")?text("原团队的团队草稿 · 只读，可复制","Team draft from a former team · Read-only"):text("原团队的个人草稿 · 只读，可复制","Personal draft from a former team · Read-only")}</span>
         <span className="text-blue-700">{text("查看草稿","Review draft")}</span>
       </button>)):!tasks.length && <div className="px-5 py-7 text-center text-sm text-muted-foreground">{briefing
         ? text("暂无待决策、风险或待复核事项。","No decisions, risks or reviews to follow up.")
-        : !overview && active.id==="followup" ? <>{!planning ? ctx.missed.some(m => m.month===ctx.reportMonth) ? text("其余 KR 都已更新。","Everything else is up to date.") : text(`${monthLabel}没有需要你填写的 KR。`,`No updates due from you for ${monthLabel}.`)
+        : !overview && active.id==="followup" ? <>{!planning ? ctx.missed.some(m => m.month===ctx.reportMonth) ? text("其余 KR 都已更新。","Everything else is up to date.") : ctx.month>ctx.thisMonth ? text(`${monthLabel}还没开始。`,`${monthLabel} has not started yet.`) : text(`${monthLabel}没有需要你填写的 KR。`,`No updates due from you for ${monthLabel}.`)
           : homeless || ctx.viewer ? text("季度正在制定，开始执行后才需要更新进展。","The quarter is being planned. Progress is due once it starts.")
           : tl && planned ? text(`${ctx.periodLabel} 的团队 OKR 已发布，开始执行前都可以修改。`,`Your team OKRs for ${ctx.periodLabel} are published. You can change them until the quarter starts.`)
           : tl && planUnit ? text(`${ctx.periodLabel} 正在制定，请先写团队 OKR 并对齐工程总表。`,`${ctx.periodLabel} is being planned. Write your team OKRs and align them with the master first.`)
@@ -313,7 +333,7 @@ export default function MyActions({ ctx }) {
                   ? text("团队 KR · 主责","Team KR · Owner") : text("团队 KR · 协作更新","Team KR · Contributor")}</Badge>}
             </h3>
             <p>{label} / {ctx.tr(g.boardGroup||g.group||"")}{g.master && !claim && " · "+(needsTeam(g)||g.team==="eng"?text("工程总表","Master"):text("总表共用","Shared with master"))}</p>
-            {g.personal&&g.alignedObjectiveId&&<p>{text("对齐团队 O","Team objective")} · <span className="text-blue-700">{ctx.tr(rows.find(r=>r.team===g.team&&r.objectiveId===g.alignedObjectiveId)?.group||"")||text("原目标已变更","Objective changed")}</span></p>}
+            {g.personal&&g.alignedObjectiveId&&<p>{text("对齐团队 O","Team objective")} · <span className="text-blue-700">{ctx.tr((rows.find(r=>r.team===g.team&&r.objectiveId===g.alignedObjectiveId)||rows.find(r=>r.objectiveId===g.alignedObjectiveId))?.group||"")||text("原目标已变更","Objective changed")}</span></p>}
             {g.supports.map(id=>{
               const target=byId(ctx.all,id);
               return target && <p key={id}>{g.personal?text("对齐","Aligned to"):text("独立支持","Supports")} · <button className="text-left text-blue-700 hover:underline"

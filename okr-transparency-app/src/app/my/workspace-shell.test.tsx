@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 type Row = { id: string; title: string; owner: string; accepted?: object; startsLater?: boolean };
 type Context = {
   month: number; reportMonth: number; people: string[]; rows: Row[]; all: Row[]; scopeRows: Row[]; teams: { id: string; lead: string }[]; missed: object[];
+  tl: boolean; home?: { id: string }; recent: { id: string }[];
   mayFill: (g: Row) => boolean; maySignOff: (g: Row) => boolean; signOffMonth: (g: Row) => number;
 };
 const seen = vi.hoisted(() => ({ page: null as unknown, form: null as unknown, workspace: {} as Record<string, unknown> }));
@@ -80,6 +81,16 @@ it("does not remind a lead of KRs they only contribute to", async () => {
   const events = [event(1, { changes: [kr("s", { team: "b", home: "b", editors: ["Lead", "Mia"] })] }), event(2, { changes: [{ id: "s", terminated: true, reason: "Dropped" }] })];
   expect((await open("/my?period=2027-q1", { events })).page.missed).toEqual([]);
   expect((await open("/my?period=2027-q1", { events, actor: "Mia" })).page.missed).toEqual([{ month: 1, count: 1 }]);
+});
+it("lets the lead of today plan while another one is entered for later, and lists what others changed", async () => {
+  const events = [event(3, { teams: [{ id: "a", lead: "Mia", members: ["Lead"] }] }), event(2, { by: "Chief", at: Date.UTC(2027, 1, 2), changes: [{ id: "x", criterion: "20 units" }] }),
+    event(2, { by: "Lead", at: Date.UTC(2027, 1, 2), changes: [{ id: "y", criterion: "20 units" }] })];
+  const { page } = await open("/?period=2027-q1&team=A", { events });
+  expect([page.tl, page.home?.id, page.recent]).toEqual([true, "a", []]);
+  expect((await open("/my?period=2027-q1", { events })).page.recent.map(item => item.id)).toEqual(["x"]);
+  expect((await open("/?period=2027-q1&team=A", { events, actor: "Mia" })).page.tl).toBe(false);
+  vi.setSystemTime(new Date("2027-03-20T04:00:00Z"));
+  expect((await open("/?period=2027-q1&team=A", { events, actor: "Mia" })).page.tl).toBe(true);
 });
 it("gives and withdraws acceptance for the month of the report", async () => {
   const rights = async (events: object[], reports = [filed("x", 1)]) => {

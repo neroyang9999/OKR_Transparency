@@ -18,11 +18,11 @@ import {Statistics,SearchPage} from './Secondary'
 import Planner from './Planner'
 import Monthly from './Monthly.jsx'
 import {QuarterControl} from './Quarter.jsx'
-import {basisOf,canConfirm,canFill,currentMonth,due,initialPeriod,periodKey,periodName,memberTeams,teamMembers,admin,months,byId,project,canWrite,leads,scopeTeam,needsTeam,reporterOf,reportingMonth,withReportsOf} from './model.mjs'
+import {basisOf,canConfirm,canFill,changedSince,due,initialPeriod,periodKey,periodName,memberTeams,teamMembers,admin,months,byId,project,canWrite,leads,scopeTeam,needsTeam,monthStart,presentMonth,reporterOf,reportingMonth,withReportsOf} from './model.mjs'
 // Plans change from the current month on. The month whose progress is due can still be the one before, see `latest`.
-const startMonth=db=>db.archive?3:db.stage==='setting'?1:currentMonth(db.period)
+const startMonth=presentMonth
 const reportedMonth=db=>!db.archive&&allowsProgressUpdates(db.stage)?reportingMonth(db.period):startMonth(db)
-const planChanges=['new','personal','edit','transfer','claim','pick','place','assign','org']
+const planChanges=['new','personal','edit','transfer','claim','pick','place','assign']
 const baseFilter={q:'',org:'',owner:'',group:'',status:'all'}
 function readView(key){
   try{return JSON.parse(sessionStorage.getItem(key)||localStorage.getItem(key)||'{}')||{}}
@@ -198,9 +198,11 @@ function App(){
     dropDrafts(open)
     return true
   }
-  const home=teams.find(t=>leads(teams,actor,t.id)&&leads(project(db,3).teams,actor,t.id))
+  // Whoever leads the team this month plans it, whatever is entered for later or was true before.
+  const today=month===thisMonth?teams:project(db,thisMonth).teams
+  const home=teams.find(t=>leads(teams,actor,t.id)&&leads(today,actor,t.id))
   const team=byId(teams,unit)||byId(teams,byId(view.orgTeams,unit)?.mergedInto)
-  const tl=leads(teams,actor,unit)&&leads(project(db,3).teams,actor,unit)
+  const tl=leads(teams,actor,unit)&&leads(today,actor,unit)
   const master=page==='master'
   const people=current().people.filter(n=>n!==admin)
   const drafts=useDraftBody('progress:'+dueMonth)
@@ -346,10 +348,10 @@ function App(){
   function closeOutdated(){
     const shown=modalRef.current, data=load(period)
     if(shown?.basis===undefined||basisOf(data,shown.kind,shown.id)===shown.basis)return false
-    const org=shown.kind==='org'
-    const by=data.events.findLast(e=>org?e.teams?.length:e.changes?.some(x=>x.id===shown.id))?.by
-    const goal=org?'':tr(byId(project(data,3).all,shown.id)?.title||'KR')
-    const title=org?english?'the organization':'组织设置':english?'“'+goal+'”':'「'+goal+'」'
+    // What follows from an organization change keeps its own date, so the order of the list does not tell who was last.
+    const by=data.events.filter(e=>e.changes?.some(x=>x.id===shown.id)).reduce((x,e)=>!x||e.at>x.at||e.at===x.at&&!e.derived?e:x,null)?.by
+    const goal=tr(byId(project(data,3).all,shown.id)?.title||'KR')
+    const title=english?'“'+goal+'”':'「'+goal+'」'
     setModal(null)
     notify(english?(by||'Someone else')+' just changed '+title+'. Open it again to see the new version.':(by||'其他人')+' 刚修改了'+title+'，请重新打开，核对后再改',true)
     return true
@@ -378,7 +380,7 @@ function App(){
     const {action,label,...rest}=request
     if(meeting||!editable&&(!reassignable||action))return false
     // Opened from an earlier month, a change would rewrite months that are already reported.
-    if(action!=='org'&&month<thisMonth&&!planning){
+    if(month<thisMonth&&!planning){
       setMonth(thisMonth)
       notify((english?'Changes apply from ':'调整从')+monthLabel(thisMonth)+(english?'. Check this month, then confirm again.':'起生效，已切换到当月，请核对后再确认'))
       return false
@@ -390,7 +392,7 @@ function App(){
       if(!closeOutdated())notify(english?'Someone else just made a change. This page is now up to date. Check it and confirm again.':'其他人刚更新了内容，已刷新到最新，请核对后再确认')
       return false
     }
-    setModal(modal?.kind==='org'?{...modal,basis:basisOf(load(period),'org')}:null)
+    setModal(null)
     if(action==='personal'){
       go('my');setFilters(prev=>({...prev,my:{...baseFilter,actionTab:'owned'}}))
     }else if(action==='new'||action==='plan'){
@@ -449,21 +451,28 @@ function App(){
     if(['batch','quick','drafts'].includes(kind))setEditing('')
     if(!planChanges.includes(kind))setToast(null)
     if(kind==='edit'){
-      const item=byId(all,id)
+      // Plans are written for this month, whatever month is on screen.
+      const present=month===thisMonth?view:project(db,thisMonth), item=byId(present.all,id)||byId(all,id)
       if(item?.personal&&!(manager&&item.owner!==actor)){
-        if(item.owner!==actor||!byId(memberUnits,item.team))return notify(english?'No team access':'无权修改此团队的个人目标',true)
+        if(item.owner!==actor||!teamMembers(present,item.team).includes(actor))return notify(english?'No team access':'无权修改此团队的个人目标',true)
+        if(month>thisMonth){
+          setMonth(thisMonth)
+          notify((english?'Changes apply from ':'计划从')+monthLabel(thisMonth)+(english?'':'起生效，已切换到当月'))
+        }
         setModal(null);setPlanning({personal:true,unit:item.team});window.scrollTo(0,0);return
       }
     }
-    if(kind==='personal'&&!memberUnits.length)return notify(english?'You are not in a team yet. Ask an administrator to add you.':'你还没有加入团队，请联系管理员',true)
+    // Personal OKRs are written for the team someone is in today, too.
+    const mine=month===thisMonth?memberUnits:today.filter(t=>t.id!=='eng'&&teamMembers({teams:today},t.id).includes(actor))
+    if(kind==='personal'&&!mine.length)return notify(english?'You are not in a team yet. Ask an administrator to add you.':'你还没有加入团队，请联系管理员',true)
     if(kind==='personal'||(kind==='new'&&!extra.support)){
       setModal(null)
       const personal=kind==='personal'
-      setPlanning({unit:personal?memberUnits[0]?.id||'':extra.unit||unit,personal})
+      setPlanning({unit:personal?mine[0].id:extra.unit||unit,personal})
       window.scrollTo(0,0)
       return
     }
-    const back=modal&&['org','meeting','batch','quick','drafts'].includes(modal.kind)?modal:modal?.back
+    const back=modal&&['recent','meeting','batch','quick','drafts'].includes(modal.kind)?modal:modal?.back
     setModal({kind,id,back,...extra,...(planChanges.includes(kind)?{basis:basisOf(db,kind,id)}:{})})
   }
   const openGoal=id=>open('detail',id)
@@ -491,7 +500,12 @@ function App(){
     const count=[...past.rows,...past.personalRows].filter(g=>owed(g)&&!(m===dueMonth&&owed(byId(shown.all,g.id)))).length
     return count?[{month:m,count}]:[]
   }):[]
-  const common={tr,source,reload,power,mayFill,maySignOff,signOffMonth,missed,thisMonth,canStage,canStart,canCreate,reassignable,viewer:!!current().viewer,planning:drafting?planning:null,leavePlanner,setPlanning,latestMonth,showMonth,memberUnits,canPlan,period,periods,periodLabel,calendarMonth,monthLabel,switchQuarter,people,db,change,go,route:{page,team:unit},setMonth,actor,manager,team,tl,home,modal,open,openGoal,transfer,close:()=>setModal(modal?.back||null),notify,editable,reportable,phaseLabel,advance,
+  // What someone else changed this month in the KRs a person answers for, contributes to or is aligned with.
+  const mine=page==='my'&&db.stage==='active'?[...shown.rows,...shown.personalRows].filter(g=>g.owner===actor||g.editors.includes(actor)):[]
+  const recent=mine.length?changedSince(db,[...mine.map(g=>g.id),...mine.flatMap(g=>g.supports),
+    ...shown.rows.filter(r=>mine.some(g=>g.alignedObjectiveId&&g.alignedObjectiveId===r.objectiveId)).map(r=>r.id)],actor,monthStart(db)):[]
+  const adminLink='/admin?'+new URLSearchParams({tab:'organization',period,month:String(month)})
+  const common={tr,source,recent,adminLink,leadsNow:unit=>leads(today,actor,unit),teamsNow:today,reload,power,mayFill,maySignOff,signOffMonth,missed,thisMonth,canStage,canStart,canCreate,reassignable,viewer:!!current().viewer,planning:drafting?planning:null,leavePlanner,setPlanning,latestMonth,showMonth,memberUnits,canPlan,period,periods,periodLabel,calendarMonth,monthLabel,switchQuarter,people,db,change,go,route:{page,team:unit},setMonth,actor,manager,team,tl,home,modal,open,openGoal,transfer,close:()=>setModal(modal?.back||null),notify,editable,reportable,phaseLabel,advance,
     drafts,setDrafts,submit,follow,priorIssues,chooseTeam,master,page,filter:filters[page]||baseFilter,setFilter,
     english,setEnglish,statsTeam,setStatsTeam,search,setSearch,tab,setTab,meeting,setMeeting,switchActor,temporary}
   common.calendar=current().calendar

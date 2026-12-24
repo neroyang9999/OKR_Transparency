@@ -316,7 +316,7 @@ function Write({ctx,g}){
           placeholder={support?t('说明和总表不同的验收条件','How this differs from the criteria in the master'):t('上面已写清时，无需重复填写','Leave blank if the key result already says it')}/></label>
         {review&&ctx.db.reports.some(r=>r.id===g.id)&&rewords(g,item)&&<label className="row"><input type="checkbox" checked={item.restated??retargets(g,item)} onChange={e=>update(i,{restated:e.target.checked})}/>
           <Copy en="The target itself changed. Submitted progress needs a review.">验收标准有实质变化，已填进展需要复核</Copy></label>}
-        {behalf&&byId(teams,unit)&&<div className="field">{t('对齐','Aligned with')}<PersonalAlignment team={byId(teams,unit)} teams={teams} groups={alignmentTargets(rows,ctx.allPersonal,unit,g.owner)} english={ctx.english} tr={ctx.tr}
+        {behalf&&byId(teams,unit)&&<div className="field">{t('对齐','Aligned with')}<PersonalAlignment team={byId(teams,unit)} teams={teams} groups={alignmentTargets(rows,ctx.allPersonal,unit,g.owner)} rows={rows} english={ctx.english} tr={ctx.tr}
           parent={g.objectiveTarget} row={{overrideTarget:override.target,supports:override.supports}} expanded={panel==='align'} toggle={show=>setPanel(show?'align':'')} choose={target=>setOverride({target,supports:[]})}/></div>}
         {!g&&master&&<label className="field"><Copy en="Lead team">主责团队</Copy><select value={item.destination} onChange={e=>update(i,{destination:e.target.value,owner:''})}><option value="">{t('待团队承接','Unassigned')}</option>
           {teams.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>}

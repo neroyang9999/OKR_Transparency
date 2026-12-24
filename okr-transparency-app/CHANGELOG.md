@@ -2,7 +2,15 @@
 
 All notable product changes are recorded here. This project follows Semantic Versioning.
 
-## Unreleased
+## v0.17.0 - 2026-12-24
+
+- Take personal OKRs along when someone changes teams and is left with one, in this quarter and the next, including those written until the change applies. A KR a team wrote itself goes over completely when it is handed to another team, so its new lead can change it.
+- Let the present lead, owner and members go on as before while a handover, a new lead, a merge or a new team is entered for a later month. The admin console shows what is entered for later months next to each team. It stays entered as the difference it makes, so people who join, leave or take over now do so in later months as well.
+- Merge teams from the admin console, with the former lead staying in charge of the own KRs unless told otherwise. Teams that have the same KR can be merged, and each copy says where it came from. The organization drawer of the workspace is gone; its entries lead to the admin console.
+- Keep a team form and the split wizard valid when someone files a report or changes another team in the meantime. Only a change to the same team asks to start over.
+- Write in the history of a KR what a change did, before and after, and tell people on "My actions" when someone else changed a KR they own, contribute to or are aligned with.
+- Turn checks that got in the way into hints: weights no longer have to add up to 100%, a KR with the same name as another one can be published, and rows that were never filled in are left out. A KR identical to a stopped one points to restoring it.
+- Create the next quarter with one button instead of a year and a quarter to choose. Months that have not started say so and no longer offer a form.
 
 ## v0.16.0 - 2026-12-24
 

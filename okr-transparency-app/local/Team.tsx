@@ -57,8 +57,8 @@ export default function Team({ ctx }) {
         </div>
       </div>
       <ProgressPicker ctx={ctx} className={control}/>
-      {manager && ctx.editable && <button className={control} aria-label={english ? "Organization settings" : "组织设置"}
-        title={english ? "Organization settings" : "组织设置"} onClick={() => open("org")}><Settings2 size={16}/></button>}
+      {manager && ctx.editable && <a className={control + " inline-flex items-center"} href={ctx.adminLink} aria-label={english ? "Teams and members" : "组织与权限"}
+        title={english ? "Teams and members, in the admin console" : "组织与权限，在管理后台"}><Settings2 size={16}/></a>}
       {editable && <>
         <button className={control} onClick={() => open("pick", "", { unit })}>{english ? "From master" : "从总表承接"}
           {publicCount > 0 && <span className="text-xs text-slate-500">{english ? " · Unassigned " : " · 公共池 "}{publicCount}</span>}
@@ -88,7 +88,7 @@ export default function Team({ ctx }) {
             </div>
             {personal ? <span>{english ? "Current team" : "仅本组授权任务"}</span> : queue ?
               <span>{english ? "Excluded from team totals until confirmed" : "待核对项不计入本组更新统计"}</span> :
-              <span>{ctx.db.stage==='setting'?ctx.phaseLabel:expected.length ? (ctx.monthLabel(ctx.reportMonth)+(english?" updated ":"已更新 "))+expected.filter(filed).length+"/"+expected.length : (english?"No updates due":ctx.monthLabel(ctx.reportMonth)+"无更新任务")}
+              <span>{ctx.db.stage==='setting'?ctx.phaseLabel:expected.length ? (ctx.monthLabel(ctx.reportMonth)+(english?" updated ":"已更新 "))+expected.filter(filed).length+"/"+expected.length : ctx.month>ctx.thisMonth?startLabel(ctx):(english?"No updates due":ctx.monthLabel(ctx.reportMonth)+"无更新任务")}
                 {allRows.some(r=>r.exempt) && <> · {english ? "Accepted, no update due" : "已验收免更新"} {allRows.filter(r=>r.exempt).length}</>}
                 {allRows.some(watch)&&<> · <button className="text-blue-700 hover:underline" onClick={()=>pick("risk")}>{english?"Needs attention":"需关注"} {allRows.filter(watch).length} {english&&allRows.filter(watch).length!==1?"KRs":"KR"}</button></>}</span>}
             {["due","risk"].includes(filter.status) && <span className="text-blue-700">{filter.status==="risk"?(english?"Needs attention only":"仅看需关注"):(english?"Pending only":"仅看待更新")} · {visible.length} {english&&visible.length!==1?"KRs":"KR"}</span>}

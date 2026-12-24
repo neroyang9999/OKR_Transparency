@@ -117,7 +117,7 @@ it("keeps a locked workspace read-only even with a previous draft tab selected",
     teams: [{ id: "qa", name: "QA", lead: "Member" }], personalRows: [], allPersonal: [], publishedPersonal: [], memberUnits: [], candidates: [],
     rows: [{ id: "KR1", title: "Historical result", owner: "Member", team: "qa", stage: "locked",
       issues: [{ kind: "risk", text: "Past issue" }], supports: [], risk: true }],
-    month: 3, monthLabel: String, english: true, reportable: false, editable: false, tr: (text: string) => text
+    month: 3, thisMonth: 3, monthLabel: String, english: true, reportable: false, editable: false, tr: (text: string) => text
   };
   const html = renderToStaticMarkup(<WorkspaceActions ctx={ctx}/>);
   expect(html).toContain("Historical result");
