@@ -31,7 +31,7 @@ type AlignmentBand = Pick<AlignmentGroup, "nodeId" | "team" | "owner" | "ownerHr
 const statusFilters: StatusFilter[] = ["all", "Red", "Yellow", "Green", "exempt"];
 const statusLabels = {
   en:{Green:"Updated",Yellow:"Pending update",Red:"Needs attention",exempt:"No update due"},
-  zh:{Green:"已更新",Yellow:"待更新",Red:"需关注",exempt:"本月免更新"}
+  zh:{Green:"已更新",Yellow:"待更新",Red:"需关注",exempt:"免更新"}
 };
 const dimmed = "opacity-[.14]";
 /** A band folds itself on first paint from this many Objectives up. Below it the rows cost less
@@ -1047,7 +1047,7 @@ function MemberGroupCard({
           </span>
           <span className="flex-1" />
           <span className="text-[10.5px] font-medium text-slate-600">
-            {requiredCount ? (lang==="en"?"Team updated ":"团队本月已更新 ")+group.statusCounts.Green+"/"+requiredCount : (lang==="en"?"No reports due":"暂无应更新项")}
+            {requiredCount ? (lang==="en"?"Team updated ":"团队已更新 ")+group.statusCounts.Green+"/"+requiredCount : (lang==="en"?"No reports due":"暂无应更新项")}
             {requiredCount>0 && (group.statusCounts.exempt??0)>0 && " · "+((group.statusCounts.exempt??0))+(lang==="en"?" with no update due":" 免更新")}
           </span>
         </div>

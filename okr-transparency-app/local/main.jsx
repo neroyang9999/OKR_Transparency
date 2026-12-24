@@ -1,7 +1,7 @@
 import React,{useState,useEffect,useLayoutEffect,useRef} from 'react'
 import {Bootstrap,current,periods as savedQuarters,load,send,poll as checkNews,saveDraft,flushDrafts,dropDrafts,useDraftBody,Translations,useTranslations} from './client'
 import {CheckCircle2,TriangleAlert,X,MessageSquareText} from 'lucide-react'
-import {Studio,Overlay,useScope} from './views.jsx'
+import {Studio,Overlay,scopeOf} from './views.jsx'
 import {Local,routeMap} from './local'
 import {AppShell} from '@/components/app-shell'
 import {allowsOkrEdits,allowsProgressUpdates} from '@/lib/period-stages'
@@ -18,9 +18,10 @@ import {Statistics,SearchPage} from './Secondary'
 import Planner from './Planner'
 import Monthly from './Monthly.jsx'
 import {QuarterControl} from './Quarter.jsx'
-import {basisOf,canConfirm,canFill,currentMonth,due,initialPeriod,periodKey,periodName,memberTeams,teamMembers,admin,months,byId,project,canWrite,leads,scopeTeam,needsTeam} from './model.mjs'
-// Pages open on the current month. What is still missing from earlier ones is listed separately in "My actions".
+import {basisOf,canConfirm,canFill,currentMonth,due,initialPeriod,periodKey,periodName,memberTeams,teamMembers,admin,months,byId,project,canWrite,leads,scopeTeam,needsTeam,reporterOf,reportingMonth,withReportsOf} from './model.mjs'
+// Plans change from the current month on. The month whose progress is due can still be the one before, see `latest`.
 const startMonth=db=>db.archive?3:db.stage==='setting'?1:currentMonth(db.period)
+const reportedMonth=db=>!db.archive&&allowsProgressUpdates(db.stage)?reportingMonth(db.period):startMonth(db)
 const planChanges=['new','personal','edit','transfer','claim','pick','place','assign','org']
 const baseFilter={q:'',org:'',owner:'',group:'',status:'all'}
 function readView(key){
@@ -47,6 +48,14 @@ function priorOpen(periods,period,db,month,actor,teams){
   }
   return result
 }
+/** The rows a page or a form works on. `month` is the month of the plan, `reportMonth` the one its progress is for. */
+function rowsOf(scope,view,month,reportMonth=month){
+  const {actor}=scope
+  const base={...view,latestMonth:startMonth(scope.db),month,reportMonth,allPersonal:view.personalRows,
+    personalRows:view.personalRows.filter(g=>g.owner===actor),
+    publishedPersonal:view.personalRows.filter(r=>r.owner!==actor&&byId(view.teams,r.team)?.lead===actor)}
+  return {...base,...scopeOf({...scope,...base})}
+}
 function App(){
   const [temporary,setTemporary]=useState(false)
   const [periods,setPeriods]=useState(savedQuarters)
@@ -62,7 +71,8 @@ function App(){
     const setup=location.pathname==='/my/setup'
     const page=Object.keys(routeMap).find(k=>routeMap[k]===location.pathname)||'my'
     const n=Number(q.get("month"))-calendarMonth(1)+1
-    const month=months.includes(n)?n:startMonth(db)
+    const picked=q.get('tab')==='monthly'||q.has('month')
+    const month=months.includes(n)?n:picked?reportedMonth(db):startMonth(db)
     const v=project(db,month)
     const preferred=v.teams.filter(t=>t.id!=='eng'&&t.lead===current().actor)
     const previous=byId(v.teams,prev.unit)
@@ -71,7 +81,7 @@ function App(){
     return {...prev,setup,page,unit:team?.id,month,
       filters:{master:{...baseFilter,org:q.get('group')||''},team:baseFilter,map:{mapTeam:q.get('team')?team?.id:'',personalScope:q.has('scope')?q.get('scope')==='team':undefined},my:{...baseFilter,recent:q.get('sort')==='recent',actionTab:q.get('view')||({fill:'followup',review:'draftPlans'})[q.get('filter')]||prev.filters?.my?.actionTab}},
       statsTeam:q.get('team')?team?.id:'',search:{q:q.get('q')||'',kind:q.get('type')||'',health:q.get('confidence')||'',status:q.get('status')||'',team:q.get('team')?team?.id:''},
-      detail:q.get('detail')||q.get('edit'),editing:q.has('edit'),tab:q.get('tab')==='monthly'||q.has('month')?'monthly':'plan'}
+      detail:q.get('detail')||q.get('edit'),editing:q.has('edit'),tab:picked?'monthly':'plan'}
   })
   const [planning,setPlanning]=useState(()=>{
     if(!initial.setup||!allowsOkrEdits(db.stage))return null
@@ -88,7 +98,8 @@ function App(){
   const [toast,setToast]=useState(null)
   const [filters,setFilters]=useState(initial.filters||{master:baseFilter,team:baseFilter})
   const [tab,setTab]=useState(initial.tab||'plan')
-  const [meeting,setMeeting]=useState(false)
+  // The tab to go back to after a meeting.
+  const [returnTo,setReturnTo]=useState(''), meeting=!!returnTo
   const switchingRef=useRef(false)
   const [switching,setSwitching]=useState(false)
   const [activeEditor,setActiveEditor]=useState(null)
@@ -126,11 +137,21 @@ function App(){
   const setEditing=id=>setActiveEditor(id?{id,scope:editScope}:null)
   const view=project(db,month,page==='my'?actor:undefined)
   const latestMonth=startMonth(db), thisMonth=latestMonth
-  if(['master','team','my'].includes(page)&&tab==='plan'&&!meeting&&!modal&&!planning&&!editing&&month<latestMonth)setMonth(latestMonth)
+  // Nothing moves under an open form, not even when the day changes.
+  const settled=!modal&&!editing
+  const [reporting,setReporting]=useState(()=>reportedMonth(db))
+  if(settled&&reporting!==reportedMonth(db))setReporting(reportedMonth(db))
+  // A quarter that stops taking plan changes closes the planner, whichever way the news arrives.
+  const drafting=!!planning&&allowsOkrEdits(db.stage)
+  if(settled&&tab==='plan'&&!drafting&&month!==latestMonth)setMonth(latestMonth)
+  // Unless a month was picked, pages show today's plan with the progress of the month being reported.
+  // In the first ten days of a month that is the month before, as nobody can write up a month that has just begun.
+  const latest=tab==='plan'&&!drafting
+  const dueMonth=latest&&allowsProgressUpdates(db.stage)?Math.min(month,reporting):month
+  const asked=dueMonth<month?project(db,dueMonth,page==='my'?actor:undefined):view
   const {teams,rows}=view
   const enabled=new Set(current().people)
-  for(const t of teams)if(t.members)t.members=t.members.filter(n=>enabled.has(n))
-  const personalRows=view.personalRows.filter(g=>g.owner===actor)
+  for(const t of new Set([...teams,...asked.teams]))if(t.members)t.members=t.members.filter(n=>enabled.has(n))
   const all=view.all
   const memberUnits=memberTeams(view,actor).filter(t=>teamMembers(view,t.id).includes(actor))
   const manager=current().isAdmin
@@ -182,13 +203,13 @@ function App(){
   const tl=leads(teams,actor,unit)&&leads(project(db,3).teams,actor,unit)
   const master=page==='master'
   const people=current().people.filter(n=>n!==admin)
-  const drafts=useDraftBody('progress:'+month)
+  const drafts=useDraftBody('progress:'+dueMonth)
 
   function setDrafts(next){
     if(switchingRef.current||period!==current().period)return
     // Someone may have typed since this page was drawn, here or in another tab.
-    const value=typeof next==='function'?next(current().drafts['progress:'+month]?.body||{}):next
-    saveDraft('progress',unit,month,value)
+    const value=typeof next==='function'?next(current().drafts['progress:'+dueMonth]?.body||{}):next
+    saveDraft('progress',unit,dueMonth,value)
   }
   function notify(text,error=false){
     clearTimeout(timer.current)
@@ -208,7 +229,7 @@ function App(){
     if(page==='my'&&filters.my?.actionTab)q.set('view',filters.my.actionTab)
     if(page==='search'){if(search.q)q.set('q',search.q);if(search.team)q.set('team',search.team);if(search.kind)q.set('type',search.kind);if(search.health)q.set('confidence',search.health);if(search.status)q.set('status',search.status)}
     if(page==='master'&&filters.master?.org)q.set('group',filters.master.org)
-    if(tab==='monthly'||['stats','search','map'].includes(page)){q.set("tab","monthly");q.set("month",String(calendarMonth(month)))}
+    if(tab==='monthly'){q.set("tab","monthly");q.set("month",String(calendarMonth(month)))}
     if(modal?.kind==="detail"||modal?.kind==="quick")q.set(modal.kind==="detail"?"detail":"edit",modal.id)
     if(planning?.personal)q.set('team',planning.unit)
     const next=(planning?.personal?'/my/setup':routeMap[page])+'?'+q
@@ -229,20 +250,27 @@ function App(){
     setUnit(id)
     setFilters(prev=>({...prev,team:baseFilter}))
   }
+  // Naming a month: from the latest progress that is the month being reported.
+  function showMonth(){
+    if(latest)setMonth(dueMonth)
+    setTab('monthly')
+  }
+  function setMeeting(on){
+    if(on)setReturnTo(tab)
+    else if(meeting){setReturnTo('');setTab(returnTo)}
+  }
   function go(dest=page,options={}){
-    const next=options.monthly||options.status||tab==='monthly'||['stats','map','search'].includes(page)?'monthly':'plan'
-    setEditing('')
-    setTab(next)
+    setEditing('');setMeeting(false)
+    if(options.monthly)showMonth()
     if(dest==='search')setFilters(prev=>({...prev,search:{...baseFilter,archiveRecord:options.record||''}}))
     if(dest==='team'&&options.team){
       chooseTeam(options.team)
       if(options.status)setFilters(prev=>({...prev,team:{...baseFilter,status:options.status}}))
     }
     if(dest==='master'&&options.org!==undefined){
-      setTab(options.status||tab==='monthly'||['stats','search','map'].includes(page)?'monthly':'plan')
       setFilters(prev=>({...prev,master:{...baseFilter,org:options.org,status:options.status||'all'}}))
     }
-    setPlanning(null);setMeeting(false);setPage(dest);setModal(null)
+    setPlanning(null);setPage(dest);setModal(null)
     window.scrollTo(0,0)
   }
   async function switchActor(a){
@@ -375,12 +403,12 @@ function App(){
   const priorIssues=page==='my'&&reportable?priorOpen(periods,period,db,month,actor,teams):[]
   async function follow(g,action,issueId,acceptNote){
     if(meeting||!reportable)return
-    const ok=await mutate({type:'follow',action,id:g.id,issueId,acceptNote})
+    const ok=await mutate({type:'follow',action,id:g.id,issueId,acceptNote,...(['accept','reopen'].includes(action)?{month:signOffMonth(g)}:{})})
     if(ok)notify(ok.stale?english?'Updated by someone else. Check again.':'其他人刚更新了内容，请核对后再操作':english?'Saved':'已保存')
   }
   async function submit(items){
     let reason=english?'This KR has changed. Check it again.':'记录已变化，请重新核对'
-    const result=!meeting&&reportable&&await mutate({type:'report',items},e=>{reason=e.message})
+    const result=!meeting&&reportable&&await mutate({type:'report',items,month:dueMonth},e=>{reason=e.message})
     return result?.ok?result:{ok:[],errors:Object.fromEntries(items.map(x=>[x.id,reason]))}
   }
   useEffect(()=>{
@@ -444,28 +472,46 @@ function App(){
     setPlanning(null)
     window.scrollTo(0,0)
   }
-  const mayFill=g=>!!g&&!g.accepted&&canFill(g,actor,power)
-  // Work from finished months stays visible until it is filed.
+  const asReported=g=>g.reportMonth&&byId(asked.all,g.id)||g
+  const mayFill=g=>!!g&&!asReported(g).accepted&&canFill(g,actor,power)
+  // Acceptance belongs to the report it is based on. It is given and withdrawn for that month, by whoever answered for it then.
+  const signOffMonth=g=>Math.max(g.reportMonth??month,g.accepted?.month||0)
+  const maySignOff=g=>{
+    if(signOffMonth(g)===month)return canConfirm(g,teams,actor,power)
+    const then=asReported(g)
+    return then.criteriaKey===g.criteriaKey&&!then.accepted===!g.accepted&&canConfirm(then,asked.teams,actor,power)
+  }
+  const shown=dueMonth<month?withReportsOf(view,asked,dueMonth):view
+  // Someone who leads a team is asked for their own KRs only, not for those they contribute to, as on the page itself.
+  const leading=teams.some(t=>t.id!=='eng'&&t.lead===actor)
+  const owed=g=>canWrite(g,actor)&&due(g)&&(!leading||reporterOf(g)===actor)
+  // Work from finished months stays visible until it is filed. What the page lists already is not repeated.
   const missed=page==='my'&&reportable?months.filter(m=>m<month&&m<=thisMonth).flatMap(m=>{
-    const past=project(db,m,actor)
-    const count=[...past.rows,...past.personalRows].filter(g=>canWrite(g,actor)&&due(g)).length
+    const past=m===dueMonth?asked:project(db,m,actor)
+    const count=[...past.rows,...past.personalRows].filter(g=>owed(g)&&!(m===dueMonth&&owed(byId(shown.all,g.id)))).length
     return count?[{month:m,count}]:[]
   }):[]
-  const baseContext={tr,source,reload,power,mayFill,missed,thisMonth,canStage,canStart,canCreate,reassignable,viewer:!!current().viewer,allPersonal:view.personalRows,planning,leavePlanner,setPlanning,...view,latestMonth,personalRows,all,memberUnits,canPlan,period,periods,periodLabel,calendarMonth,monthLabel,switchQuarter,people,db,change,go,route:{page,team:unit},month,setMonth,actor,manager,team,tl,home,modal,open,openGoal,transfer,close:()=>setModal(modal?.back||null),notify,editable,reportable,phaseLabel,advance,
+  const common={tr,source,reload,power,mayFill,maySignOff,signOffMonth,missed,thisMonth,canStage,canStart,canCreate,reassignable,viewer:!!current().viewer,planning:drafting?planning:null,leavePlanner,setPlanning,latestMonth,showMonth,memberUnits,canPlan,period,periods,periodLabel,calendarMonth,monthLabel,switchQuarter,people,db,change,go,route:{page,team:unit},setMonth,actor,manager,team,tl,home,modal,open,openGoal,transfer,close:()=>setModal(modal?.back||null),notify,editable,reportable,phaseLabel,advance,
     drafts,setDrafts,submit,follow,priorIssues,chooseTeam,master,page,filter:filters[page]||baseFilter,setFilter,
     english,setEnglish,statsTeam,setStatsTeam,search,setSearch,tab,setTab,meeting,setMeeting,switchActor,temporary}
-  baseContext.calendar=current().calendar
-  baseContext.periodsData=catalog
-  baseContext.publishedPersonal=view.personalRows.filter(r=>r.owner!==actor&&byId(teams,r.team)?.lead===actor)
-  const scope=useScope(baseContext)
-  const ctx={...baseContext,...scope,periodControl:<QuarterControl ctx={baseContext}/>,
-    archiveIds:Object.keys(catalog).filter(id=>catalog[id].archive),editing,
+  common.calendar=current().calendar
+  common.periodsData=catalog
+  common.archiveIds=Object.keys(catalog).filter(id=>catalog[id].archive)
+  common.periodControl=<QuarterControl ctx={{...view,...common}}/>
+  const scope={db,actor,team,master,page,modal,english,tr,filter:filters[page]||baseFilter}
+  const plan={...rowsOf(scope,view,month),...common}
+  const listed=rowsOf(scope,shown,month,dueMonth)
+  // Reports are written against the month they are for, as the server will check them, for the KRs the page lists.
+  const filing=dueMonth<month?{...rowsOf(scope,asked,dueMonth),...common,scopeTitle:listed.scopeTitle,
+    scopeRows:listed.scopeRows.map(g=>byId(asked.all,g.id)).filter(Boolean)}:plan
+  const ctx={...listed,...common,editing,
     editRow:id=>setEditing(editing===id?'':id),
     progressRow:id=>editing===id&&!meeting&&(
     <div className="workflow" key={id+month}>
-      <Monthly ctx={ctx} quickId={id} inline onClose={()=>setEditing('')}/>
+      <Monthly ctx={filing} quickId={id} inline onClose={()=>setEditing('')}/>
     </div>
   )}
+  const modalContext=!modal?ctx:planChanges.includes(modal.kind)?plan:['quick','batch','drafts'].includes(modal.kind)?filing:ctx
   const active={master:'engineering',my:'myActions',team:'overview',stats:'teams',map:'okrMap',search:'search'}[page]
   const Page={master:Engineering,team:Team,my:MyActions,stats:Statistics,map:MapView,search:SearchPage}[page]
   return <Studio.Provider value={ctx}><Local.Provider value={ctx}>
@@ -473,12 +519,12 @@ function App(){
     <div inert={switching} aria-busy={switching}>
     <div id="production-view">
       <AppShell active={active} teamScope={{team:team?.name,period}}>
-        {db.archive?<Archive key={period+page} ctx={ctx}/>:planning&&editable?<Planner ctx={ctx} key={[period,actor,planning.unit,planning.personal,planning.reset].join(':')}/>:<Page ctx={ctx} key={period+page+actor} />}
+        {db.archive?<Archive key={period+page} ctx={ctx}/>:drafting?<Planner ctx={{...plan,editing}} key={[period,actor,planning.unit,planning.personal,planning.reset].join(':')}/>:<Page ctx={ctx} key={period+page+actor} />}
       </AppShell>
 
     </div>
     <div className="workflow">
-      {modal&&<Overlay key={modal.kind+modal.id}/>}
+      {modal&&<Studio.Provider value={modalContext}><Overlay key={modal.kind+modal.id}/></Studio.Provider>}
       {toast&&<div role="status" className={'toast '+(toast.error?'bad':'')}>{toast.error?<TriangleAlert size={17}/>:<CheckCircle2 size={17}/>}{toast.text}<button onClick={()=>setToast(null)} aria-label={english?'Dismiss':'关闭提示'}><X size={15}/></button></div>}
     </div>
     </div>

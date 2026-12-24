@@ -3,11 +3,12 @@ import { buildAlignmentMapModel } from "@/lib/okr/alignment-map";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { AlignmentCanvas } from "./AlignmentCanvas";
-import { byId, clean, due, filed, months, needsTeam, required, watch } from "./model.mjs";
+import { ProgressPicker, startLabel } from "./Progress";
+import { byId, clean, due, filed, needsTeam, required, watch } from "./model.mjs";
 
 // Keep the live canvas and grouping model. The third column is a view of assignments,
 // with one entry per real KR even when it contributes to several results.
-function mapModel({ rows, teams, english, monthLabel, tr }, selected,personalScope=false) {
+function mapModel({ rows, teams, english, monthLabel, month, reportMonth, tr }, selected,personalScope=false) {
   const root = personalScope ? {...byId(teams,selected),name:byId(teams,selected)?.name+(english?" objectives":" 目标")} : byId(teams, "eng");
   const team = g => personalScope&&g.personal ? {name:g.owner}: byId(teams, g.team);
   const band = g => needsTeam(g) ? (english ? "Unassigned" : "待确认团队") :
@@ -25,9 +26,10 @@ function mapModel({ rows, teams, english, monthLabel, tr }, selected,personalSco
     ? ["O"+(titles.indexOf(g.alignedObjectiveId)+1)]
     : clean([!personalScope&&g.master&&g.team!=="eng"&&g.id,...g.supports]);
   const status = g => watch(g) ? "Red" : due(g) ? "Yellow" : "Green";
-  const score = g => required(g) && filed(g) && g.report.pct != null ? g.report.pct / 100 : null;
+  const score = g => required(g) && filed(g) && g.finalScore != null ? g.finalScore / 100 : null;
   const title = (g, words=tr) => [
     needsTeam(g)&&(english?"Unassigned":"待分配"),g.stage==='setting'&&(english?'Planning':'制定中'),g.terminated&&(english?'Stopped':'已终止'),
+    g.startsLater&&!g.report&&!g.terminated&&!needsTeam(g)&&startLabel({english,month,monthLabel}),
     g.id.length<=12 && g.id,
     g.accepted && monthLabel(g.accepted.month) + (english ? " accepted" : "已验收"),
     g.review && (english ? "Review required" : "待复核"),
@@ -48,8 +50,8 @@ function mapModel({ rows, teams, english, monthLabel, tr }, selected,personalSco
     return {
       okr_id:"O"+(index+1), objective:title, localized:localized(results.length?heading(results[0]):key), team:root.name, confidence, score:null,
       owner:(english ? "Linked KRs · " : "关联 KR · ") + (active.length
-        ? (english ? "Updated this month " : "本月已更新 ") + active.filter(filed).length + "/" + active.length
-        : (results.some(r=>r.exempt)?(english?'No update due':'本月免更新'):(english?'Not due':'暂无应更新项')))
+        ? monthLabel(reportMonth) + (english ? " updated " : "已更新 ") + active.filter(filed).length + "/" + active.length
+        : (results.some(r=>r.exempt)?(english?'No update due':'免更新'):(english?'Not due':'暂无应更新项')))
     };
   }).filter(o=>targets.some(g=>(g.objectiveId||group(g))===titles[Number(o.okr_id.slice(1))-1]));
   const results = targets.map(g => ({
@@ -138,10 +140,7 @@ export default function MapView({ ctx }) {
       <div className="flex flex-wrap items-center gap-2">
         <select className="h-10 rounded-md border border-border bg-white px-3 text-sm short:h-9" aria-label={ctx.english?"Scope":"查看范围"} value={personalScope?"team":"eng"} onChange={e=>ctx.setFilter({personalScope:e.target.value==="team",mapTeam:""})}><option value="eng">{ctx.english?"Engineering":"工程视角"}</option><option value="team">{ctx.english?"Team":"团队视角"}</option></select>
         {ctx.periodControl}
-        <select aria-label={ctx.english ? "Reporting month" : "报告月份"} value={ctx.month} onChange={e=>ctx.setMonth(Number(e.target.value))}
-          className="h-10 cursor-pointer rounded-md border border-border bg-white px-3 text-sm font-medium text-slate-700 shadow-subtle short:h-9">
-          {months.map(n=><option key={n} value={n}>{ctx.monthLabel(n)}</option>)}
-        </select>
+        <ProgressPicker ctx={ctx} className="h-10 cursor-pointer rounded-md border border-border bg-white px-3 text-sm font-medium text-slate-700 shadow-subtle short:h-9"/>
       </div>
     </div>
     {choices.length>0 && <div className="mb-5 space-y-2 rounded-lg border border-border bg-white p-3 shadow-subtle short:mb-3 short:p-2">

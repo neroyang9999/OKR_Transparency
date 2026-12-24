@@ -4,7 +4,7 @@ import {POST as post} from "../app/api/workspace/route"
 import {GET as calendar,POST as periods} from "../app/api/periods/route"
 import {GET as translations} from "../app/api/workspace/translations/route"
 import {GET as roster,POST as organize} from "../app/api/admin/organization/route"
-import {needsTeam,project} from "../../local/model.mjs"
+import {canFill,canWrite,due,filed,needsTeam,project,reportingMonth,reporterOf,required,supporters,withReportsOf} from "../../local/model.mjs"
 import {settleEarlierPeriods} from "./period-stages"
 
 type User={email:string;displayName:string;enabled:boolean;role:string;teams:string[];ownerAliases:string[];leaderTeams:string[]}
@@ -754,6 +754,117 @@ describe("starting a quarter",()=>{
     expect(await move("Admin","locked")).toBe(200)
     expect(mock.cfg.periods[0].status).toBe("locked")
     expect(await move("Admin","closing")).toBe(200)
+  })
+})
+
+describe("the first days of a month, while the month before is still being written up",()=>{
+  const personal=(id:string,unit:string,owner:string,more:object={})=>kr(id,unit,{personal:true,mode:"person",owner,...more})
+  const early=()=>vi.setSystemTime(new Date("2027-05-03T04:00:00Z"))
+  type Row={id:string;title:string;owner:string;report?:{pct:number};startsLater?:boolean;reportMonth?:number;finalScore:number|null;accepted?:object;exempt?:boolean}
+  // What a page shows unless a month was picked, as main.jsx puts it together.
+  const shown=async()=>{const db=await live();return withReportsOf(project(db,2),project(db,1),reportingMonth(period)) as {rows:Row[];all:Row[];teams:{id:string;lead:string}[]}}
+  const row=async(id:string)=>(await shown()).all.find(g=>g.id===id)!
+  beforeEach(async()=>{await withMaster();await publish("LeadA",kr("t",a));await start()})
+
+  it("asks for last month, on top of today's plan",async()=>{
+    expect(reportingMonth(period)).toBe(1)
+    early()
+    expect(reportingMonth(period)).toBe(1)
+    expect((await change("LeadA",{month:2,action:"plan",changes:[{id:"t",title:"Reworded"},kr("new",a)]})).status).toBe(200)
+    expect(await row("t")).toMatchObject({title:"Reworded",reportMonth:1})
+    expect([due(await row("t")),canWrite(await row("t"),"LeadA")]).toEqual([true,true])
+    // A KR that starts this month is on show and owes nothing yet.
+    expect([(await row("new")).startsLater,required(await row("new")),due(await row("new")),canWrite(await row("new"),"LeadA")]).toEqual([true,false,false,false])
+    expect((await call("LeadA",{type:"report",month:1,items:[report("t",await live())]})).result.ok).toEqual(["t"])
+    expect([filed(await row("t")),(await row("t")).finalScore]).toEqual([true,50])
+    vi.setSystemTime(new Date("2027-05-11T04:00:00Z"))
+    expect(reportingMonth(period)).toBe(2)
+  })
+  it("leaves a missing report with whoever had the KR that month",async()=>{
+    early()
+    expect((await change("LeadB",{month:2,changes:[{id:"n",mode:"person",owner:"B2",editors:[]}]})).status).toBe(200)
+    const n=await row("n")
+    expect([n.owner,reporterOf(n),due(n)]).toEqual(["B2","B1",true])
+    expect([canWrite(n,"B1"),canWrite(n,"B2"),canFill(n,"LeadB")]).toEqual([true,false,true])
+    // The server holds the same view, so that nobody is offered a form it will refuse.
+    expect((await call("B2",{type:"report",month:1,items:[report("n",await live())]})).result.ok).toEqual([])
+    expect((await call("B1",{type:"report",month:1,items:[report("n",await live())]})).result.ok).toEqual(["n"])
+  })
+  it("shows a new team and its lead at once",async()=>{
+    early()
+    expect((await reorganize(list=>[...list,{id:"team-c",name:"C",parent:"eng",lead:"B2",members:[],color:"blue"}],{month:2})).status).toBe(200)
+    expect((await shown()).teams.find(t=>t.id==="team-c")?.lead).toBe("B2")
+    expect((await publish("LeadB",{id:"n",team:a})).status).toBe(409)
+  })
+  it("accepts last month's report as of last month, and drops what was stopped or returned since",async()=>{
+    early()
+    await call("LeadA",{type:"report",month:1,items:[report("t",await live(),{pct:100}),report("m",await live())]})
+    expect((await call("LeadA",{type:"follow",action:"accept",id:"t",month:2,rev:(await live()).rev})).status).toBe(409)
+    expect((await call("LeadA",{type:"follow",action:"accept",id:"t",month:1,rev:(await live()).rev})).status).toBe(200)
+    expect(await row("t")).toMatchObject({accepted:{month:1},exempt:false})
+    expect(filed(await row("t"))).toBe(true)
+    expect((await change("LeadB",{month:2,action:"terminate",changes:[{id:"n",terminated:true,reason:"Cancelled"}]})).status).toBe(409)
+    expect((await change("Admin",{month:2,action:"terminate",changes:[{id:"n",terminated:true,reason:"Cancelled"}]})).status).toBe(200)
+    expect([required(await row("n")),due(project(await live(),1).all.find((g:{id:string})=>g.id==="n"))]).toEqual([false,true])
+    expect((await change("Admin",{month:2,action:"return",changes:[{id:"m",team:"eng",awaiting:true,suggest:"",mode:"lead",owner:"",editors:[]}]})).status).toBe(200)
+    expect([needsTeam(await row("m")),required(await row("m"))]).toEqual([true,false])
+  })
+  it("does not ask for last month what was stopped then and restored since",async()=>{
+    expect((await change("LeadA",{action:"terminate",changes:[{id:"t",terminated:true,reason:"Paused"}]})).status).toBe(200)
+    early()
+    expect((await change("LeadA",{month:2,action:"restore",changes:[{id:"t",terminated:false}]})).status).toBe(200)
+    expect([(await row("t")).startsLater,due(await row("t"))]).toEqual([true,false])
+  })
+  it("shows no score that was measured against criteria changed since",async()=>{
+    early()
+    await call("LeadA",{type:"report",month:1,items:[report("t",await live())]})
+    expect((await change("LeadA",{month:2,action:"plan",changes:[{id:"t",criterion:"20 units"}]})).status).toBe(200)
+    const t=await row("t")
+    expect([filed(t),due(t),t.finalScore]).toEqual([true,false,null])
+  })
+  it("keeps a report valid that is written after the same target was reworded for this month",async()=>{
+    early()
+    expect((await change("LeadA",{month:2,action:"plan",changes:[{id:"t",criterion:"10 units of t in total"}]})).status).toBe(200)
+    expect((await call("LeadA",{type:"report",month:1,items:[report("t",await live())]})).result.ok).toEqual(["t"])
+    const t=await row("t")
+    expect([filed(t),t.finalScore]).toEqual([true,50])
+  })
+  it("keeps the report still to come valid after a slip put right, or a title with a new figure, but not after a new target",async()=>{
+    const reword=async(more:object)=>expect((await change("LeadA",{month:2,action:"plan",changes:[{id:"t",...more}]})).status).toBe(200)
+    early()
+    await reword({criterion:"100 units t"});await reword({criterion:"10 units t",title:"Deliver t (Q2)"})
+    expect((await call("LeadA",{type:"report",month:1,items:[report("t",await live(),{pct:100})]})).result.ok).toEqual(["t"])
+    expect((await call("LeadA",{type:"follow",action:"accept",id:"t",month:1,rev:(await live()).rev})).status).toBe(200)
+    expect(await row("t")).toMatchObject({finalScore:100,accepted:{month:1}})
+    const may=project(await live(),2).all.find((g:{id:string})=>g.id==="t")
+    expect([may.exempt,due(may)]).toEqual([true,false])
+    // With the report in, new figures are a new target.
+    await reword({criterion:"20 units t"})
+    expect((await row("t")).finalScore).toBeNull()
+  })
+  it("measures a later month by the criterion it shows",async()=>{
+    expect((await change("A1",{action:"personal",unit:a,changes:[personal("p",a,"A1")]})).status).toBe(200)
+    expect((await change("Admin",{month:3,changes:[{id:"p",title:"Renamed for June"}]})).status).toBe(200)
+    expect((await change("A1",{action:"personal",unit:a,changes:[{id:"p",criterion:"25 units p"}]})).status).toBe(200)
+    for(const m of [1,3])expect(project(await live(),m).all.find((g:{id:string})=>g.id==="p").criteriaKey).toBe("25 units p")
+  })
+  it("lists personal and team KRs that support one, without stopped ones, and never scores by them",async()=>{
+    expect((await change("A1",{action:"personal",unit:a,changes:[personal("p",a,"A1",{objectiveTarget:{kind:"kr",id:"m"}}),personal("q",a,"A1",{objectiveTarget:{kind:"kr",id:"m"}})]})).status).toBe(200)
+    expect((await publish("LeadB",kr("s",b,{supports:["m"]}))).status).toBe(200)
+    expect((await change("A1",{action:"terminate",changes:[{id:"q",terminated:true,reason:"Dropped"}]})).status).toBe(200)
+    expect((await call("A1",{type:"report",items:[report("p",await live(),{pct:90})]})).result.ok).toEqual(["p"])
+    const view=project(await live(),1)
+    expect(supporters([...view.rows,...view.personalRows],"m").map((g:{id:string})=>g.id).sort()).toEqual(["p","s"])
+    expect(view.all.find((g:{id:string})=>g.id==="m").finalScore).toBeNull()
+  })
+  it("reminds people of their personal KRs too, except those who have left",async()=>{
+    const {workspacePending}=await import("../../local/store.mjs")
+    for(const name of ["A1","A2"])expect((await change(name,{action:"personal",unit:a,changes:[personal("p"+name,a,name)]})).status).toBe(200)
+    early()
+    mock.cfg.users.find(u=>u.displayName==="A2")!.enabled=false
+    const pending=(await workspacePending())!
+    expect(pending.items.map((g:{id:string;personal?:boolean})=>[g.id,!!g.personal]).sort()).toEqual([["m",false],["n",false],["pA1",true],["t",false]])
+    expect(pending.inactiveOwners).toBe(0)
   })
 })
 

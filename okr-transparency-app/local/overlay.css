@@ -338,7 +338,7 @@
 .workflow .mon-quick .mon-changed { box-shadow: none; background: transparent }
 .workflow .mon-quick .mon-title { font-size: 17px; margin-block: 8px }
 .workflow .mon-quick .mon-last { background: var(--soft); padding: 10px 12px; border-radius: 8px }
-.workflow .mon-quick .mon-editor::before { content: '本月实际结果 · 完成度选填'; display: block; font-size: 12px; margin-bottom: 5px; color: var(--muted) }
+.workflow .mon-quick .mon-editor::before { content: '实际结果 · 完成度选填'; display: block; font-size: 12px; margin-bottom: 5px; color: var(--muted) }
 .workflow .mon-wrap .search { max-width: 100% }
 .workflow .mon-inline { background: var(--soft); padding: 10px 14px; border-block: 1px solid var(--line); font-weight: 400; color: var(--ink); text-align: left }
 .workflow .mon-inline .mon-row { grid-template-columns: minmax(0, 1fr) minmax(0, 2.3fr); padding: 0; border: 0; box-shadow: none; background: transparent }

@@ -108,7 +108,7 @@ it("keeps the last month of a closing quarter on the list after the next one has
   const quarters = [q1({ id: "2027-q2", shortLabel: "2027 Q2" }), q1({ status: "closing" })];
   const items = getAdminRuntimeSummary(config, [], [], quarters, turn).attention;
   expect(items.find((item) => item.id === "missing-updates-2027-q1")).toMatchObject({
-    title: "2027 Q1 · 3 月有 1 条 KR 未更新", href: "/engineering?period=2027-q1&tab=monthly&month=3"
+    title: "2027 Q1 · 3 月有 1 条 KR 未更新", href: "/search?period=2027-q1&tab=monthly&month=3&status=due"
   });
   const text = pendingListText(turn, "https://okr.example.com");
   expect(text).toMatch(/^2027 Q1 · 3 月进展待更新，共 1 条/);
