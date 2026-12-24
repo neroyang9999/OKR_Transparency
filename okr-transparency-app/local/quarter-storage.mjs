@@ -19,9 +19,18 @@ export function unpackQuarter(quarter){
  const {packed,...rest}=quarter
  return {...rest,body:brotliDecompressSync(Buffer.from(packed,'base64')).toString('utf8')}
 }
-/** What administrators should hear about a quarter that was just stored, if anything. */
-export function storageNotice(stored,previousBody=''){
- const bytes=Buffer.byteLength(stored.packed??stored.body), details={period:stored.id,bytes}
- if(bytes>packAbove)return {severity:'WARNING',event:'quarter.size',message:'Quarter document is approaching the 1 MiB limit',details}
- if(stored.packed&&Buffer.byteLength(previousBody)<=packAbove)return {severity:'NOTICE',event:'quarter.packed',message:'Quarter is stored compressed from now on. Do not roll back to a version without local/quarter-storage.mjs',details}
+/** A warning when a quarter comes close to the limit in spite of that, or because it could not be compressed. */
+export function sizeWarning(stored){
+ const bytes=Buffer.byteLength(stored.packed??stored.body)
+ if(bytes>packAbove)return {severity:'WARNING',event:'quarter.size',message:'Quarter document is approaching the 1 MiB limit',details:{period:stored.id,bytes}}
+}
+const noted=new Map(), day=86400000
+/**
+ * Says that a quarter is too large to be stored as text. Every server repeats it daily while the quarter is in
+ * use, because whoever wants to roll back relies on it and the log forgets after 30 days.
+ */
+export function packedNotice(quarter,now=Date.now()){
+ if(now-(noted.get(quarter.id)??-day)<day||Buffer.byteLength(quarter.body)<=packAbove)return
+ noted.set(quarter.id,now)
+ return {severity:'NOTICE',event:'quarter.packed',message:'Quarter is stored compressed. Do not roll back to a version without local/quarter-storage.mjs',details:{period:quarter.id}}
 }

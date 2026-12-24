@@ -6,7 +6,7 @@ import {workspaceEnabled} from "@/lib/quarter-access"
 import {alignmentTargets,sameTarget,validTarget} from './alignment.mjs'
 import {buildCalendar} from './calendar.mjs'
 import {importQ1Master,q1Period} from './q1-master.mjs'
-import {packQuarter,storageNotice,unpackQuarter} from './quarter-storage.mjs'
+import {packQuarter,packedNotice,sizeWarning,unpackQuarter} from './quarter-storage.mjs'
 import {documentIdFromParts} from '@/lib/storage/document-ids'
 import {readFirestoreDocument,readFirestoreDocumentWithMetadata,commitFirestoreDocuments,FirestorePreconditionError,queryFirestoreCollection} from "@/lib/storage/firestore"
 import {appendAdminEvent,readAdminConfig,prepareAdminConfigWrite} from "@/lib/admin/config"
@@ -792,6 +792,7 @@ async function projectVersion(head){
  }
  loaded=head?.updateTime||null
 }
+const report=(...entries)=>{for(const entry of entries)if(entry)console.warn(JSON.stringify(entry))}
 const attempts=6
 async function operate(token,input,account,viewer){
  let cfg=simulated?await directoryNow():await readAdminConfig()
@@ -802,6 +803,7 @@ async function operate(token,input,account,viewer){
   const head=await readFirestoreDocumentWithMetadata(indexKey)
   if(loaded!==(head?.updateTime||null))await projectVersion(head)
   const prev=head?unpack():new Map()
+  for(const {quarter} of prev.values())if(quarter)report(packedNotice(quarter))
   if(input.type==='create')check(!cfg.periods.some(p=>p.id===input.id),'该季度已存在')
   let bindings
   if(!simulated){
@@ -828,8 +830,7 @@ async function operate(token,input,account,viewer){
     if(JSON.stringify(prev.get(key))===JSON.stringify(row))continue
     const path='quarterRevisions/'+randomUUID()
     const stored=row.quarter?{quarter:packQuarter(row.quarter)}:row
-    const notice=row.quarter&&storageNotice(stored.quarter,prev.get(key)?.quarter.body)
-    if(notice)console.warn(JSON.stringify(notice))
+    if(row.quarter)report(sizeWarning(stored.quarter),packedNotice(row.quarter))
     writes.push({path,value:{...stored,previous:pointers[key]||null,modifiedAt:new Date().toISOString(),by:simulated?uid(input.actor||lead):personKey(account)},currentDocument:{exists:false}})
     pointers[key]=path
   }

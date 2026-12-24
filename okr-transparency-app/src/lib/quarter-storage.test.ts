@@ -1,5 +1,5 @@
 import {afterEach,describe,expect,it,vi} from "vitest"
-import {packAbove,packQuarter,storageNotice,unpackQuarter} from "../../local/quarter-storage.mjs"
+import {packAbove,packQuarter,packedNotice,sizeWarning,unpackQuarter} from "../../local/quarter-storage.mjs"
 
 const brotli=vi.hoisted(()=>({broken:false}))
 vi.mock("node:zlib",async original=>{
@@ -26,8 +26,9 @@ vi.mock("./storage/firestore",()=>({
  queryFirestoreCollection:async()=>[],
  readFirestoreDocumentWithMetadata:async(key:string)=>mock.docs.get(key),
  commitFirestoreDocuments:async(updates:{path:string,value:Record<string,unknown>}[])=>updates.map(({path,value})=>{
-   // What Firestore does with a document over its limit.
-   if(Buffer.byteLength(JSON.stringify(value.quarter??""))>1048576*1.1)throw Error("Document exceeds the maximum allowed size")
+   // The largest value a Firestore field can hold.
+   const {body="",packed=""}=(value.quarter??{}) as {body?:string,packed?:string}
+   if(Buffer.byteLength(body+packed)>1048487)throw Error("Document exceeds the maximum allowed size")
    mock.docs.set(path,{value,updateTime:String(++mock.revision)})
    return String(mock.revision)
  })
@@ -44,7 +45,8 @@ describe("storing a quarter",()=>{
    expect(packQuarter(small)).toBe(small)
    expect(unpackQuarter(small)).toBe(small)
    expect(unpackQuarter(undefined)).toBeUndefined()
-   expect(storageNotice(small)).toBeUndefined()
+   expect(sizeWarning(small)).toBeUndefined()
+   expect(packedNotice(small)).toBeUndefined()
  })
  it("returns exactly the same text after compressing a large one",()=>{
    const large=quarter(JSON.stringify({texts:[text(200000),"emoji 🎯 and \\ \" \n"],copy:text(200000)}))
@@ -57,12 +59,14 @@ describe("storing a quarter",()=>{
    brotli.broken=true
    const large=quarter("y".repeat(packAbove+1))
    expect(packQuarter(large)).toBe(large)
-   expect(storageNotice(large)).toMatchObject({severity:"WARNING",event:"quarter.size"})
+   expect(sizeWarning(large)).toMatchObject({severity:"WARNING",event:"quarter.size"})
  })
- it("mentions the first compressed version once",()=>{
-   const large=quarter("y".repeat(packAbove+1)), stored=packQuarter(large)
-   expect(storageNotice(stored,"small")).toMatchObject({event:"quarter.packed",details:{period:"2027-q1"}})
-   expect(storageNotice(stored,large.body)).toBeUndefined()
+ it("mentions a compressed quarter once a day",()=>{
+   const large=quarter("y".repeat(packAbove+1)), hour=3600000
+   expect(sizeWarning(packQuarter(large))).toBeUndefined()
+   expect(packedNotice(large,0)).toMatchObject({event:"quarter.packed",details:{period:"2027-q1"}})
+   expect(packedNotice(large,23*hour)).toBeUndefined()
+   expect(packedNotice(large,24*hour)).toBeDefined()
  })
 })
 
@@ -102,7 +106,10 @@ describe("a quarter past the size limit",()=>{
 
    const before=await first.state()
    expect(before.events.at(-1).changes).toHaveLength(60)
+   notices.mockClear()
    expect(await second.state()).toEqual(before)
+   // A server that only reads says so too. The log entry of the save itself is gone after 30 days.
+   expect(notices.mock.calls.map(([line])=>JSON.parse(line).event)).toEqual(["quarter.packed"])
    expect((await second.store.readQuarter(period)).events).toEqual(before.events)
    expect((await second.store.workspaceRoster(period,mock.cfg)).view.rows).toHaveLength(120)
    // A draft saved elsewhere makes the first server look again at the quarter it kept from its own save.

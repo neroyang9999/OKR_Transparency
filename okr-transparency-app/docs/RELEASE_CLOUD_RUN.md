@@ -339,11 +339,13 @@ gcloud run services update-traffic okr-transparency-app \
 
 从 v0.14.0 切回 v0.13.1 时，进展、分数和草稿都能正常读取。如果新版已经合并过团队，切回期间不要调整组织或新建季度，旧版会把已移走的成员放回合并后的团队。切回后请用户刷新已打开的页面。
 
-**季度压缩后的回切下限**　季度原文超过 900 KB 时会压缩保存，日志出现一次 `event="quarter.packed"`。从那以后，不要切回没有 `local/quarter-storage.mjs` 的版本：旧版打不开这个季度，也无法保存，数据不会丢，换回新版即恢复。没有出现过这条日志时，可以照常回切。
+**季度压缩后的回切下限**　季度原文超过 900 KB 时会压缩保存。从那以后，不要切回没有 `local/quarter-storage.mjs` 的版本：旧版的整个季度工作台都打不开，不只是这个季度。数据不会丢，换回新版即恢复。
+
+回切到更早的版本前，先打开一次季度工作台，再执行下面的查询。只要有季度是压缩保存的，每台服务器每天都会记一条 `event="quarter.packed"`。有结果就不能回切到不支持压缩的版本，没有结果才可以。
 
 ```bash
 gcloud logging read 'resource.labels.service_name="okr-transparency-app" AND jsonPayload.event="quarter.packed"' \
-  --project=knowledge-base-496322 --freshness=90d --limit=5 --format='value(timestamp,jsonPayload.details.period)'
+  --project=knowledge-base-496322 --freshness=30d --limit=5 --format='value(timestamp,jsonPayload.details.period)'
 ```
 
 ## 发布记录模板
