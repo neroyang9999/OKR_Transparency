@@ -4,6 +4,8 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
+- Store a quarter compressed once it comes close to the 1 MiB a Firestore document can hold, so that publishing and monthly updates keep working when everyone writes personal OKRs. Smaller quarters are stored as before. After the first compressed save, versions before this one can no longer open the quarter.
+
 ## v0.17.0 - 2026-12-24
 
 - Take personal OKRs along when someone changes teams and is left with one, in this quarter and the next, including those written until the change applies. A KR a team wrote itself goes over completely when it is handed to another team, so its new lead can change it.
