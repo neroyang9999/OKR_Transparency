@@ -1,16 +1,16 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Renders the real shell with the pages replaced by probes, so that what a page receives is tested as it is put together.
 type Row = { id: string; title: string; owner: string; accepted?: object; startsLater?: boolean };
 type Context = {
-  month: number; reportMonth: number; people: string[]; rows: Row[]; all: Row[]; scopeRows: Row[]; teams: { id: string; lead: string }[]; missed: object[];
+  month: number; reportMonth: number; people: string[]; rows: Row[]; all: Row[]; scopeRows: Row[]; teams: { id: string; lead: string }[]; missed: object[]; priorMissed: object[]; monthLabel: (n: number, quarter?: string) => string;
   tl: boolean; home?: { id: string }; recent: { id: string }[];
   mayFill: (g: Row) => boolean; maySignOff: (g: Row) => boolean; signOffMonth: (g: Row) => number;
 };
-const seen = vi.hoisted(() => ({ page: null as unknown, form: null as unknown, workspace: {} as Record<string, unknown> }));
+const seen = vi.hoisted(() => ({ page: null as unknown, form: null as unknown, workspace: {} as Record<string, unknown>, lang: "zh" }));
 vi.mock("@lab/client", () => ({
-  current: () => seen.workspace, periods: () => ["2027-q1"], load: (id: string) => (seen.workspace.catalog as Record<string, unknown>)[id],
+  current: () => seen.workspace, periods: () => Object.keys(seen.workspace.catalog as object).sort(), load: (id: string) => (seen.workspace.catalog as Record<string, unknown>)[id],
   useDraftBody: () => ({}), useTranslations: () => ({ tr: (text: string) => text, source: (text: string) => text }), Translations: () => null,
   Bootstrap: ({ App }: { App: () => React.ReactNode }) => <App/>, draftKey: () => "", send() {}, poll() {}, saveDraft() {}, flushDrafts() {}, dropDrafts() {}, discardDraft() {}
 }));
@@ -24,7 +24,7 @@ vi.mock("@lab/Planner", () => ({ default: () => null }));
 vi.mock("@lab/Archive", () => ({ Archive: () => null }));
 vi.mock("@lab/Quarter.jsx", () => ({ default: () => null, QuarterControl: () => null }));
 vi.mock("@/components/app-shell", () => ({ AppShell: ({ children }: { children: React.ReactNode }) => children }));
-vi.mock("@/components/language", () => ({ useLanguage: () => ({ lang: "zh", choose() {} }) }));
+vi.mock("@/components/language", () => ({ useLanguage: () => ({ lang: seen.lang, choose() {} }) }));
 
 const kr = (id: string, more: object = {}) => ({ id, group: "Goal " + id, title: "Deliver " + id, criterion: "10 units", team: "a", home: "a", master: false, personal: false,
   mode: "lead", owner: "", supports: [], editors: [], ...more });
@@ -32,11 +32,13 @@ const event = (month: number, more: object) => ({ month, by: "Lead", at: month, 
 const filed = (id: string, month: number, pct = 50, criteriaKey = "10 units") => ({ id, month, pct, criteriaKey, actual: "Done", version: 1, by: "Lead", owner: "Lead", tracked: true });
 const accepted = (id: string, month: number, value: object | null = { month, by: "Lead", criteriaKey: "10 units", actual: "Done", pct: 50 }) => event(month, { follow: { id, accepted: value } });
 
-async function open(url: string, { actor = "Lead", events = [] as object[], reports = [] as object[] } = {}) {
+async function open(url: string, { actor = "Lead", events = [] as object[], reports = [] as object[], later = [] as object[], stage = "active" } = {}) {
   const teams = [{ id: "eng", name: "Engineering", lead: "Chief", parent: "" }, { id: "a", name: "A", lead: "Lead", members: ["Mia"], parent: "eng" }, { id: "b", name: "B", lead: "Bo", members: [], parent: "eng" }];
-  const db = { period: "2027-q1", stage: "active", rev: 1, startTeams: teams, people: ["Lead", "Mia", "Gone"], names: {}, reports,
+  const db = { period: "2027-q1", stage, rev: 1, startTeams: teams, people: ["Lead", "Mia", "Gone"], names: {}, reports,
     events: [event(1, { changes: [kr("x"), kr("y")] }), ...events] };
-  seen.workspace = { period: db.period, actor, catalog: { [db.period]: db }, people: ["Lead", "Mia", "Bo", "Chief", "New"], drafts: {}, isAdmin: false, calendar: { periods: [] } };
+  const next = { ...db, period: "2027-q2", stage: "active", reports: [], events: [event(1, { changes: [kr("x"), kr("y")] }), ...later] };
+  const shown = url.includes(next.period) ? next : db;
+  seen.workspace = { period: shown.period, actor, catalog: { [db.period]: db, ...(shown === next ? { [next.period]: next } : {}) }, people: ["Lead", "Mia", "Bo", "Chief", "New"], drafts: {}, isAdmin: false, calendar: { periods: [] } };
   vi.stubGlobal("location", new URL("https://okr.example.org" + url));
   const { default: Page } = await import("@lab/main.jsx");
   seen.page = seen.form = null;
@@ -50,7 +52,7 @@ beforeEach(() => {
   vi.stubGlobal("sessionStorage", storage);
   vi.stubGlobal("localStorage", storage);
 });
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { seen.lang = "zh"; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 it("offers the accounts of today, not the names a quarter was stored with", async () => {
   expect((await open("/my?period=2027-q1")).page.people).toEqual(["Lead", "Mia", "Bo", "Chief", "New"]);
@@ -111,4 +113,46 @@ it("reminds of last month only what the page does not list", async () => {
   const events = [event(2, { changes: [{ id: "x", terminated: true, reason: "Dropped" }] })];
   expect((await open("/my?period=2027-q1", { events })).page.missed).toEqual([{ month: 1, count: 1 }]);
   expect((await open("/my?period=2027-q1&tab=monthly&month=2", { events })).page.missed).toEqual([{ month: 1, count: 2 }]);
+});
+describe("once the next quarter has started", () => {
+  // Mia has p and a personal KR, New contributes to p, and Lead leads team A, which has x and y, and contributes to p as well.
+  const plan = [event(1, { changes: [kr("p", { mode: "person", owner: "Mia", editors: ["New", "Lead"] }), kr("q", { mode: "person", owner: "Mia", personal: true })] })];
+  const remind = async (actor: string, { events = [], ...more }: Parameters<typeof open>[1] = {}) =>
+    (await open("/my?period=2027-q2", { actor, stage: "closing", ...more, events: [...plan, ...events] })).page.priorMissed;
+  const march = (count: number) => [{ period: "2027-q1", month: 3, count }];
+  beforeEach(() => { vi.setSystemTime(new Date("2027-04-03T04:00:00Z")); });
+
+  it("reminds people of the last month until it is filed or the quarter is archived", async () => {
+    expect(await remind("Mia")).toEqual(march(2));
+    expect(await remind("Mia", { reports: [filed("p", 2), filed("q", 3)] })).toEqual(march(1));
+    expect(await remind("Mia", { reports: [filed("p", 3), filed("q", 3)] })).toEqual([]);
+    expect(await remind("Mia", { stage: "locked" })).toEqual([]);
+    vi.setSystemTime(new Date("2027-05-20T04:00:00Z"));
+    expect(await remind("Mia")).toEqual(march(2));
+  });
+  it("leaves out what was stopped or accepted before that month", async () => {
+    expect(await remind("Mia", { events: [accepted("p", 2), event(3, { changes: [{ id: "q", terminated: true, reason: "Dropped" }] })], reports: [filed("p", 2)] })).toEqual([]);
+  });
+  it("asks whoever had the KR in that month", async () => {
+    const handover = { changes: [{ id: "p", owner: "New", editors: [] }] };
+    expect([await remind("Mia", { events: [event(3, handover)] }), await remind("New", { events: [event(3, handover)] })]).toEqual([march(1), march(1)]);
+    // Handed over with the new quarter: the old one stays as it was.
+    const later = [event(1, { changes: [kr("p", { mode: "person", owner: "New" })] })];
+    expect([await remind("Mia", { later }), await remind("New", { later })]).toEqual([march(2), []]);
+  });
+  it("asks leads for their own KRs only and contributors for none", async () => {
+    expect([await remind("Lead"), await remind("New"), await remind("Bo")]).toEqual([march(2), [], []]);
+  });
+  it("shows it on My actions of a later quarter only, and opens the month it names", async () => {
+    const quarter = { actor: "Mia", stage: "closing", events: plan };
+    expect((await open("/?period=2027-q2&team=A", quarter)).page.priorMissed).toEqual([]);
+    const { page, form } = await open("/my?period=2027-q1&tab=monthly&month=3&view=updates&edit=p", quarter);
+    expect([page.priorMissed, page.month, page.reportMonth, form.scopeRows.map(g => g.id)]).toEqual([[], 3, 3, ["p", "q"]]);
+  });
+  it("names the month of that quarter in both languages", async () => {
+    const label = async () => { const { page } = await open("/my?period=2027-q2"); return [page.monthLabel(3, "2027-q1"), page.monthLabel(1)]; };
+    expect(await label()).toEqual(["3 月", "4 月"]);
+    seen.lang = "en";
+    expect(await label()).toEqual(["Mar", "Apr"]);
+  });
 });

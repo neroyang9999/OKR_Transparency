@@ -4,6 +4,8 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
+- Remind people on "My actions" of the last month of the quarter before while that quarter is closing, and open that month with one click. Whoever had the KR that month is asked, as on the administrators' reminder list. Contributors are not, and team leads only for their own KRs.
+
 ## v0.17.0 - 2026-12-24
 
 - Take personal OKRs along when someone changes teams and is left with one, in this quarter and the next, including those written until the change applies. A KR a team wrote itself goes over completely when it is handed to another team, so its new lead can change it.

@@ -6,7 +6,7 @@ import { HistoryPanel } from "@/app/my/history-panel";
 import { quarterStatusOf } from "@/app/my/quarter";
 import { Badge } from "@/components/ui/badge";
 import { teamColor, teamInitials } from "@/lib/team-colors";
-import { byId, canWrite, due, filed, needsTeam, reporterOf, required, scopeTeam, watch } from "./model.mjs";
+import { byId, canWrite, due, filed, needsTeam, periodName, reporterOf, required, scopeTeam, watch } from "./model.mjs";
 import { ProgressPicker, progressSummary, ResultLine } from "./Progress";
 
 // The quarter before the workspace reports on its own board. Its last month is still open when Q1 starts.
@@ -188,6 +188,11 @@ export default function MyActions({ ctx }) {
       {text("你还没有加入团队，暂时不能写 OKR，请联系管理员添加。","You are not in a team yet, so you cannot write OKRs. Ask an administrator to add you.")}</p>}
     <EarlierReports ctx={ctx} text={text}/>
     <RecentChanges ctx={ctx} text={text}/>
+    {ctx.priorMissed.map(({period,month,count})=><button key={period} className="mb-3 flex w-full items-center justify-between rounded-lg border border-amber-200 bg-amber-50 px-5 py-3 text-sm text-amber-900"
+      onClick={()=>ctx.switchQuarter(period,false,month)}>
+      <span>{text(`${periodName(period)} 还有 ${count} 条 ${monthName(month,period)}进展待填`,`${periodName(period)} · ${count} not filed for ${monthName(month,period)}`)}</span>
+      <span className="font-medium">{text("去补填","File now")}</span>
+    </button>)}
     {ctx.missed.map(item=><button key={item.month} className="mb-3 flex w-full items-center justify-between rounded-lg border border-amber-200 bg-amber-50 px-5 py-3 text-sm text-amber-900"
       onClick={()=>{ctx.setTab("monthly");ctx.setMonth(item.month);setTab(planner?"updates":"followup")}}>
       <span>{text(`${monthName(item.month)}还有 ${item.count} 条未填`,`${item.count} not filed for ${monthName(item.month)}`)}</span>

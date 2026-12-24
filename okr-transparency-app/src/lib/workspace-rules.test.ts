@@ -1560,6 +1560,14 @@ it("lists what is still missing for administrators, across the turn of a quarter
   const turn=await workspacePending()
   expect(turn).toMatchObject({period:"2027-q3",items:[],closing:[{period,calendarMonth:6}]})
   expect(turn!.closing[0].items.map((g:{id:string})=>g.id).sort()).toEqual(["m","n"])
+  // The last month can still be filed until the quarter is archived.
+  const file=async()=>(await call("LeadA",{type:"report",month:3,items:[report("m",await live(),{},3)]}))
+  expect((await file()).result.ok).toEqual(["m"])
+  expect((await workspacePending())!.closing[0].items.map((g:{id:string})=>g.id)).toEqual(["n"])
+  as("Admin")
+  expect((await periods(send({period,rev:(await live()).rev,to:"locked"}))).status).toBe(200)
+  expect((await workspacePending())!.closing).toEqual([])
+  expect((await file()).status).toBe(409)
 })
 
 describe("content in the reader's language",()=>{
