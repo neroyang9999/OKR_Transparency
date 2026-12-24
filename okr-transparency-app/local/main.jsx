@@ -137,8 +137,8 @@ function App(){
   const setEditing=id=>setActiveEditor(id?{id,scope:editScope}:null)
   const view=project(db,month,page==='my'?actor:undefined)
   const latestMonth=startMonth(db), thisMonth=latestMonth
-  // Nothing moves under an open form, not even when the day changes.
-  const settled=!modal&&!editing
+  // Nothing moves under an open form or during a meeting, not even when the day changes.
+  const settled=!modal&&!editing&&!meeting
   const [reporting,setReporting]=useState(()=>reportedMonth(db))
   if(settled&&reporting!==reportedMonth(db))setReporting(reportedMonth(db))
   // A quarter that stops taking plan changes closes the planner, whichever way the news arrives.
