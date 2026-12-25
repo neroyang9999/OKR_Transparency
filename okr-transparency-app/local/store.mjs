@@ -7,8 +7,9 @@ import {alignmentTargets,sameTarget,validTarget} from './alignment.mjs'
 import {buildCalendar} from './calendar.mjs'
 import {importQ1Master,q1Period} from './q1-master.mjs'
 import {packQuarter,packedNotice,sizeWarning,unpackQuarter} from './quarter-storage.mjs'
+import {draftId,draftWrite,readDrafts,shelf} from './draft-storage.mjs'
 import {documentIdFromParts} from '@/lib/storage/document-ids'
-import {readFirestoreDocument,readFirestoreDocumentWithMetadata,commitFirestoreDocuments,FirestorePreconditionError,queryFirestoreCollection} from "@/lib/storage/firestore"
+import {readFirestoreDocument,readFirestoreDocumentWithMetadata,commitFirestoreDocuments,FirestorePreconditionError,listFirestoreCollection,queryFirestoreCollection} from "@/lib/storage/firestore"
 import {appendAdminEvent,readAdminConfig,prepareAdminConfigWrite} from "@/lib/admin/config"
 import {landingPeriodId,periodStageLabel,settleEarlierPeriods} from "@/lib/period-stages"
 import {localRuntime} from "@/lib/local-runtime"
@@ -47,26 +48,32 @@ archive.official=true
 const lead='工程负责人（模拟）'
 const sessions=new DatabaseSync(simulated?join(base,process.env.OKR_LAB_TEST==='1'?'validation-sessions.sqlite':'workspace-sessions.sqlite'):':memory:')
 sessions.exec('PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,actor TEXT,stamp INTEGER)')
-// In-memory tables are transaction-local projections. Only the emulator holds workflow data.
-const store=new DatabaseSync(':memory:')
-store.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;
-CREATE TABLE IF NOT EXISTS quarters(id TEXT PRIMARY KEY,rev INTEGER,body TEXT);
-CREATE TABLE IF NOT EXISTS drafts(period TEXT,scope TEXT,unit TEXT,rev INTEGER,author TEXT,body TEXT,PRIMARY KEY(period,scope,unit));
-CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,actor TEXT,stamp INTEGER);
-CREATE TABLE IF NOT EXISTS feedback(id TEXT PRIMARY KEY,actor TEXT,body TEXT,stamp INTEGER);
-CREATE TABLE IF NOT EXISTS people(name TEXT PRIMARY KEY,id TEXT UNIQUE);`)
-const sql=q=>(q.includes('sessions')?sessions:store).prepare(q)
-const remember=n=>{if(n)sql("INSERT OR IGNORE INTO people VALUES(?,?)").run(n,members.get(n)||hash('preview:'+n))}
+const sql=q=>sessions.prepare(q)
+const ids=new Map()
+const remember=n=>{if(n)ids.set(n,members.get(n)||hash('preview:'+n))}
 if(simulated)for(const n of [admin,lead,...names])remember(n)
-const uid=n=>typeof n==='string'?sql("SELECT id FROM people WHERE name=?").get(n)?.id:undefined
-for(const d of Object.values(snapshots))if(!d.archive){
-  sql('INSERT OR IGNORE INTO quarters VALUES(?,?,?)').run(d.period,d.rev,JSON.stringify(d))
+const uid=n=>ids.get(n)
+/** A quarter as it was published at one point. It never changes, so it is taken apart and summed up once for everyone. */
+function published({id,rev,body},path='quarterRevisions/'+randomUUID()){
+ let db,summary
+ return {id,rev,body,path,get db(){return db??=JSON.parse(body)},get summary(){return summary??=summarize(this.db)}}
 }
+const inOrder=quarters=>[...quarters.values()].sort((a,b)=>a.id<b.id?-1:1)
+// What one request sees and changes. It is put together before the request is evaluated, and evaluating never waits for
+// anything, so requests that are answered at the same time cannot see what others have not saved.
+let work={quarters:new Map(),drafts:new Map()}
+const draftsIn=(period,scope)=>[...work.drafts.values()].filter(r=>r.period===period&&(!scope||r.scope===scope))
+ .sort((a,b)=>a.scope+a.unit<b.scope+b.unit?-1:1)
+const keepDraft=row=>work.drafts.set(draftId(row),row)
 const check=(ok,msg='该操作不在当前身份或季度的权限内',code)=>{if(!ok)fail(msg,code)}
-const all=()=>Object.fromEntries(sql('SELECT body FROM quarters ORDER BY id').all().map(r=>{const d=JSON.parse(r.body);return [d.period,d]}))
+/** Every quarter as published, to read only. */
+const all=()=>Object.fromEntries(inOrder(work.quarters).map(q=>[q.id,q.db]))
+/** The same to make changes in. An archived quarter only changes when it is the one to be reopened. */
+const copies=period=>Object.fromEntries(inOrder(work.quarters).map(q=>[q.id,q.id!==period&&q.db.stage==='locked'?q.db:JSON.parse(q.body)]))
+const publish=d=>work.quarters.set(d.period,published({id:d.period,rev:d.rev,body:JSON.stringify(d)}))
 const administrator=actor=>simulated?actor===admin:users.get(actor)?.enabled===true&&users.get(actor).role==='super_admin'
 // The lead and the members of Engineering itself are the CTO and the VPs. They act alike.
-const direct=(d,actor,unit,month=presentMonth(d))=>unit==='eng'?teamMembers(project(d,month),unit).includes(actor):byId(project(d,month).teams,unit)?.lead===actor
+const direct=(d,actor,unit,month=presentMonth(d))=>unit==='eng'?teamMembers(planAt(d,month),unit).includes(actor):byId(planAt(d,month).teams,unit)?.lead===actor
 // They maintain the master plan, create quarters and start them. Accounts, organization, closing
 // and archiving stay with administrators, other teams' plans with their leads.
 // A list entered for a later month applies from that month, for publishing, drafts and starting a quarter alike.
@@ -80,13 +87,12 @@ const revision=(d,n)=>check(n===d.rev,'其他人已修改计划或组织，请�
 const active=d=>['active','closing'].includes(d.stage)
 function commit(d){
   validate(d)
+  check(work.quarters.get(d.period)?.rev===d.rev,'版本已变化')
   d.rev++
-  check(sql('UPDATE quarters SET rev=?,body=? WHERE id=? AND rev=?').run(d.rev,JSON.stringify(d),d.period,d.rev-1).changes===1,'版本已变化')
+  publish(d)
 }
-// Published OKRs are open to everyone, personal ones included. Drafts are not part of this.
-const visible=(d,actor)=>({...d,supervisor:steward(actor,d)||director(actor,d)})
 function personalDraftUnit(d,actor,unit){
- const old=sql("SELECT body FROM drafts WHERE period=? AND scope='personal' AND unit=?").get(d.period,uid(actor))
+ const old=work.drafts.get(draftId({period:d.period,scope:'personal',unit:uid(actor)}))
  if(old&&JSON.parse(old.body)?.groups?.some(o=>o.rows.some(r=>r.team===unit)))return uid(actor)
  return uid(actor)+':'+unit
 }
@@ -94,7 +100,7 @@ function personalDraftUnit(d,actor,unit){
 const orphaned=(d,actor,r)=>r?.author===actor&&!byId(planAt(d,presentMonth(d)).teams,r.unit)
 function draftsFor(d,actor){
  const items={}
- for(const r of sql('SELECT * FROM drafts WHERE period=?').all(d.period)){
+ for(const r of draftsIn(d.period)){
    const key=uid(actor)
    if(r.scope==='team'?!hasTeam(d,actor,r.unit)&&!orphaned(d,actor,r):r.unit!==key&&!r.unit.startsWith(key+':'))continue
    const body=JSON.parse(r.body)
@@ -108,9 +114,9 @@ function draftsFor(d,actor){
 // Reorganizing a team no longer waits for its members' unpublished personal
 // plans. A draft left under a former team continues under the person's only one.
 function onlyTeam(d,actor){
- const view=project(d,presentMonth(d))
+ const view=planAt(d,presentMonth(d))
  const mine=view.teams.filter(t=>t.id!=='eng'&&teamMembers(view,t.id).includes(actor)).map(t=>t.id)
- const leftBehind=unit=>!mine.includes(unit)&&!view.personalRows.some(g=>g.owner===actor&&g.team===unit&&byId(view.teams,unit))
+ const leftBehind=unit=>!mine.includes(unit)&&!listed(view).some(g=>g.personal&&g.owner===actor&&g.team===unit&&byId(view.teams,unit))
  return {team:mine.length===1?mine[0]:null,leftBehind}
 }
 function carryPersonalDrafts(d,actor,items){
@@ -127,24 +133,31 @@ function carryPersonalDrafts(d,actor,items){
  }
  return items
 }
-function state(actor,period){
- const live=all()
- const catalog={}
- for(const d of Object.values(snapshots))if(d.archive){
-   catalog[d.period]={...d,archive:d.archive}
+const landing=quarters=>buildCalendar([],[],inOrder(quarters).map(q=>q.summary)).defaultId
+/**
+ * Published OKRs are open to everyone, personal ones included. Drafts are not part of this.
+ * have: the versions of the quarters a page already holds. Those are listed, but not sent again.
+ */
+function state(actor,period,have){
+ const catalog={}, quarters={}
+ for(const d of Object.values(snapshots))if(d.archive)catalog[d.period]=d
+ for(const q of inOrder(work.quarters)){
+   const supervisor=steward(actor,q.db)||director(actor,q.db)
+   quarters[q.id]={version:q.path,supervisor}
+   if(have?.[q.id]===q.path)delete catalog[q.id]
+   else catalog[q.id]={...q.db,supervisor}
  }
- for(const d of Object.values(live))catalog[d.period]=visible(d,actor)
- if(period)check(Object.hasOwn(catalog,period),'季度不存在，请从季度菜单重新选择')
- else period=buildCalendar([],[],Object.values(live).map(summarize)).defaultId
- const d=live[period]
- return {actor,simulated,isAdmin:administrator(actor),catalog,drafts:d?draftsFor(d,actor):{},people:sql('SELECT name FROM people').all().map(x=>x.name).filter(enabled),
+ if(period)check(Object.hasOwn(catalog,period)||Object.hasOwn(quarters,period),'季度不存在，请从季度菜单重新选择')
+ else period=landing(work.quarters)
+ const d=work.quarters.get(period)?.db
+ return {actor,simulated,isAdmin:administrator(actor),catalog,quarters,drafts:d?draftsFor(d,actor):{},people:[...ids.keys()].filter(enabled).sort(),
    version:version(),period,history:old?{count:old.records.length,digest:hash(old)}:null}
 }
 // Only published changes make other pages reload. Drafts are checked when they are opened or saved.
 const versionOf=quarters=>quarters.reduce((n,q)=>n+q.rev,0)+':'+quarters.length
-const version=()=>versionOf(Object.values(all()))
+const version=()=>versionOf([...work.quarters.values()])
 const draftUnit=(d,a,actor)=>a.scope==='team'?a.unit:a.scope==='progress'?uid(actor)+':'+a.month:personalDraftUnit(d,actor,a.unit)
-const storedDraft=(d,a,actor)=>sql('SELECT rev,author,body FROM drafts WHERE period=? AND scope=? AND unit=?').get(d.period,a.scope,draftUnit(d,a,actor))
+const storedDraft=(d,a,actor)=>work.drafts.get(draftId({period:d.period,scope:a.scope,unit:draftUnit(d,a,actor)}))
 // Lets a client that lost a response find out whether its save arrived.
 function draftState(d,a,actor){
  check(d&&['team','personal','progress'].includes(a.scope)&&(a.scope!=='team'||hasTeam(d,actor,a.unit)))
@@ -155,7 +168,7 @@ const rowKeys=body=>(body?.groups||[]).flatMap(o=>[o.key||o.title,...(o.rows||[]
 function draft(d,a,actor){
  const team=a.scope==='team'
  const unit=draftUnit(d,a,actor)
- if(a.scope==='personal'&&a.body!==null)check(teamMembers(project(d,a.month),a.unit).includes(actor)&&teamMembers(project(d,presentMonth(d)),a.unit).includes(actor),'所属团队已变化，请核对后再保存')
+ if(a.scope==='personal'&&a.body!==null)check(teamMembers(planAt(d,a.month),a.unit).includes(actor)&&teamMembers(planAt(d,presentMonth(d)),a.unit).includes(actor),'所属团队已变化，请核对后再保存')
  if(team&&!(a.body===null&&orphaned(d,actor,{...storedDraft(d,a,actor),unit})))check(steward(actor,d)||(unit==='eng'?director(actor,d):currentLead(d,actor,unit,a.month)),'请由当前 TL 管理团队草稿')
  check(d.stage!=='locked'&&(a.scope==='progress'||d.stage!=='closing'))
  check(['team','personal','progress'].includes(a.scope))
@@ -166,11 +179,11 @@ function draft(d,a,actor){
    // What was just saved may be a draft carried over from a former team. Its original has served its purpose.
    // Any other text left under a former team is still the only copy.
    const {team:only,leftBehind}=onlyTeam(d,actor), saved=rowKeys(a.body)
-   if(only===a.unit)for(const old of sql("SELECT unit,body FROM drafts WHERE period=? AND scope='personal' AND body<>'null'").all(d.period)){
-     if(old.unit.startsWith(uid(actor)+':')&&leftBehind(old.unit.slice(uid(actor).length+1))&&rowKeys(JSON.parse(old.body)).some(k=>saved.includes(k)))sql("UPDATE drafts SET rev=rev+1,body='null' WHERE period=? AND scope='personal' AND unit=?").run(d.period,old.unit)
+   if(only===a.unit)for(const old of draftsIn(d.period,'personal')){
+     if(old.unit.startsWith(uid(actor)+':')&&leftBehind(old.unit.slice(uid(actor).length+1))&&rowKeys(JSON.parse(old.body)).some(k=>saved.includes(k)))keepDraft({...old,rev:old.rev+1,body:'null'})
    }
  }
- sql('INSERT OR REPLACE INTO drafts VALUES(?,?,?,?,?,?)').run(d.period,a.scope,unit,a.rev+1,actor,JSON.stringify(a.body))
+ keepDraft({period:d.period,scope:a.scope,unit,rev:a.rev+1,author:actor,body:JSON.stringify(a.body??null)})
  return {rev:a.rev+1}
 }
 // Only the server-side handoff planner can create this marker. The ordinary
@@ -180,7 +193,7 @@ const written=body=>body?.groups?.some(o=>o.title?.trim()||o.rows?.some(r=>r.tit
 // Only shared team plans hold up a reorganization. A personal plan follows its
 // author, a progress draft its KR.
 function openTeamDraft(q,units){
- for(const r of sql("SELECT unit,author,body FROM drafts WHERE period=? AND scope='team'").all(q.period)){
+ for(const r of draftsIn(q.period,'team')){
    const body=JSON.parse(r.body)
    if(written(body)&&(units.has(r.unit)||body.groups.some(o=>o.rows?.some(x=>units.has(x.team)))))return r
  }
@@ -774,21 +787,21 @@ function change(d,actor,m,a){
  return {diffs,people}
 }
 function act(a,actor,config,bindings){
- const live=all(),d=live[a.period],m=a.month
+ const live=a.type==='draft'?all():copies(a.period),d=live[a.period],m=a.month
  if(a.type==='importQ1'){
    check(!simulated&&administrator(actor)&&a.adminCommand&&a.period===q1Period)
    check(!d&&!config.periods.some(p=>p.id===q1Period),'Q1 已存在，请刷新并核对季度')
    const read=name=>JSON.parse(readFileSync(join(snapshotDir(),name),'utf8'))
    const roster=initialRoster(organizationForQuarter(config,q1Period),bindings,actor,q1Period)
    const first=importQ1Master(read('plan.json'),read('q1-en.json'),roster,actor)
-   sql('INSERT INTO quarters VALUES(?,?,?)').run(first.period,first.rev,JSON.stringify(first))
+   publish(first)
    return
  }
  if(!simulated&&a.type==='create'&&!Object.keys(live).length){
    check(administrator(actor)&&/^20\d{2}-q[1-4]$/.test(a.id)&&a.id>archiveIds.at(-1),'请选择最后一个历史季度之后的季度')
    const first=newQuarter(a.id,initialRoster(organizationForQuarter(config,a.id),bindings,actor,a.id),actor)
    validate(first)
-   sql('INSERT INTO quarters VALUES(?,?,?)').run(first.period,0,JSON.stringify(first))
+   publish(first)
    return
  }
  check(d&&[1,2,3].includes(m),'所选周期或月份不可写')
@@ -799,7 +812,7 @@ function act(a,actor,config,bindings){
    // Whoever is on the list in the quarter it continues, not in the one on screen.
    check(stages||director(actor,live[prev]))
    const next=newQuarter(a.id,live[prev],actor)
-   sql('INSERT INTO quarters VALUES(?,?,?)').run(next.period,0,JSON.stringify(next))
+   publish(next)
    return
  }
  check(!d.archive,'历史快照只读')
@@ -886,51 +899,42 @@ function act(a,actor,config,bindings){
  commit(d)
 }
 function evaluate(token,input,account,config,bindings,viewer){
- store.exec('BEGIN IMMEDIATE')
- try{
-   let actor=simulated?sql('SELECT actor FROM sessions WHERE id=?').get(token)?.actor:viewer?account:bindings[personKey(account)]
-   const a=input||{type:'load'}
-   // A colleague without an account reads the same live quarter. An address never equals a person's display key.
-   if(viewer)check(['load','poll'].includes(a.type),'当前账号仅可查看，如需填写请联系管理员开通')
-   else if(!simulated){
-     check(actor&&enabled(actor)&&users.get(actor)?.email.toLowerCase()===account.toLowerCase(),'当前账号未配置或已停用')
-     check(a.type!=='login'&&(!a.adminCommand||administrator(actor)))
-   }
-   if(!actor&&simulated){
-     check(a.type==='load','本地身份已变化，请刷新')
-     token=randomUUID();actor=lead
-     sql('INSERT INTO sessions VALUES(?,?,?)').run(token,actor,Date.now())
-   }
-   check(viewer||enabled(actor)||a.type==='login','当前账号已停用')
-   let result
-   if(a.type==='login'){
-     check(uid(a.name)&&enabled(a.name))
-     actor=a.name
-     sql('UPDATE sessions SET actor=? WHERE id=?').run(actor,token)
-   }else if(a.type==='poll'){
-     result={version:version(),actor}
-   }else if(a.type==='draftState'){
-     check(actor===a.actor,'身份已变化，请刷新')
-     result=draftState(all()[a.period],a,actor)
-   }else if(a.type!=='load'){
-     check(actor===a.actor||!simulated&&a.adminCommand&&administrator(actor),'身份已变化，请刷新')
-     result=act(a,actor,config,bindings)
-   }
-   const response={token:simulated?token:undefined,result,saved:false}
-   if(a[handoff]?.preview){store.exec('ROLLBACK');return response}
-   if(!['draft','poll','draftState'].includes(a.type))response.state=state(actor,a.type==='create'?a.id:a.period)
-   store.exec('COMMIT')
-   return response
- }catch(e){
-   store.exec('ROLLBACK')
-   throw e
+ let actor=simulated?sql('SELECT actor FROM sessions WHERE id=?').get(token)?.actor:viewer?account:bindings[personKey(account)]
+ const a=input||{type:'load'}
+ // A colleague without an account reads the same live quarter. An address never equals a person's display key.
+ if(viewer)check(['load','poll'].includes(a.type),'当前账号仅可查看，如需填写请联系管理员开通')
+ else if(!simulated){
+   check(actor&&enabled(actor)&&users.get(actor)?.email.toLowerCase()===account.toLowerCase(),'当前账号未配置或已停用')
+   check(a.type!=='login'&&(!a.adminCommand||administrator(actor)))
  }
+ if(!actor&&simulated){
+   check(a.type==='load','本地身份已变化，请刷新')
+   token=randomUUID();actor=lead
+   sql('INSERT INTO sessions VALUES(?,?,?)').run(token,actor,Date.now())
+ }
+ check(viewer||enabled(actor)||a.type==='login','当前账号已停用')
+ let result
+ if(a.type==='login'){
+   check(uid(a.name)&&enabled(a.name))
+   actor=a.name
+   sql('UPDATE sessions SET actor=? WHERE id=?').run(actor,token)
+ }else if(a.type==='poll'){
+   result={version:version(),actor}
+ }else if(a.type==='draftState'){
+   check(actor===a.actor,'身份已变化，请刷新')
+   result=draftState(all()[a.period],a,actor)
+ }else if(a.type!=='load'){
+   check(actor===a.actor||!simulated&&a.adminCommand&&administrator(actor),'身份已变化，请刷新')
+   result=act(a,actor,config,bindings)
+ }
+ const response={token:simulated?token:undefined,result,saved:false}
+ if(!a[handoff]?.preview&&!['draft','poll','draftState'].includes(a.type))response.state=state(actor,a.type==='create'?a.id:a.period,a.have)
+ return response
 }
 
 const users=new Map()
 const enabled=actor=>simulated&&(actor===admin||actor===lead)||users.get(actor)?.enabled===true
-async function directoryNow(){
- const cfg=await readAdminConfig()
+function seatPreview(cfg){
  users.clear()
  for(const u of cfg.users){
    const email=u.email.toLowerCase()
@@ -940,20 +944,31 @@ async function directoryNow(){
    users.set(name,u)
    if(u.enabled){members.set(name,hash(email));remember(name)}
  }
- return cfg
 }
 export async function identity(token){
  if(!simulated)return null
  const actor=sql("SELECT actor FROM sessions WHERE id=?").get(token||'')?.actor||lead
- const config=await directoryNow()
+ const config=await readAdminConfig()
+ seatPreview(config)
  const u=actor===admin?config.users.find(u=>u.role==='super_admin'&&u.enabled):users.get(actor)
  if(actor===lead)return {email:'preview@example.invalid',name:lead}
  return u?.enabled?{email:u.email,name:u.displayName}:null
 }
 const indexKey=simulated&&process.env.OKR_LAB_TEST==='1'?'quarterWorkspace/acceptance':'quarterWorkspace/index'
+// A revision never changes once written, so each is read once, also when many ask for a new one at the same time.
 // Every stored quarter is read through here, compressed or not.
-const readable=doc=>doc?.quarter?{...doc,quarter:unpackQuarter(doc.quarter)}:doc
-const readRevision=async path=>readable(await readFirestoreDocument(path))
+const revisions=new Map()
+function readRevision(path){
+ if(!revisions.has(path)){
+   const reading=readFirestoreDocument(path).then(doc=>{
+     if(!doc)throw Error('数据版本不完整，已停止写入')
+     return doc.quarter?published(unpackQuarter(doc.quarter),path):{draft:doc.draft,path}
+   })
+   reading.catch(()=>revisions.delete(path))
+   revisions.set(path,reading)
+ }
+ return revisions.get(path)
+}
 function summarize(d){
  const view=project(d,3)
  const assigned=view.rows.filter(r=>!r.terminated&&!needsTeam(r))
@@ -973,30 +988,26 @@ function catalogFor(cfg,entries){
 export async function readCalendar(){
  const [cfg,head]=await Promise.all([readAdminConfig(),readFirestoreDocument(indexKey)])
  const entries=head?.quarters??(head?await Promise.all(Object.entries(head.pointers)
-  .filter(([id])=>id.startsWith("quarter-")).map(async([,path])=>summarize(JSON.parse((await readRevision(path)).quarter.body)))):seed.map(d=>summarize(JSON.parse(d.body))))
+  .filter(([id])=>id.startsWith("quarter-")).map(async([,path])=>(await readRevision(path)).summary)):seed.map(d=>published(d).summary))
  return catalogFor(cfg,entries)
 }
 
-const parsed=new Map()
-/** One quarter as published. Revisions never change, so the last one read of each quarter is kept. */
-export async function readQuarter(period){
- const head=await readFirestoreDocument(indexKey)
+async function quarterAt(head,period){
  const pointer=head?.pointers['quarter-'+period]
- if(pointer&&parsed.get(period)?.pointer===pointer)return parsed.get(period).db
- const quarter=pointer?(await readRevision(pointer))?.quarter:seed.find(q=>q.id===period)
+ const quarter=pointer?await readRevision(pointer):seed.find(q=>q.id===period)
  check(quarter,'未找到季度，请刷新')
- const db=JSON.parse(quarter.body)
- if(pointer)parsed.set(period,{pointer,db})
- return db
+ return quarter
+}
+/** One quarter as published, to read only. */
+export async function readQuarter(period){
+ const quarter=await quarterAt(await readFirestoreDocument(indexKey),period)
+ return quarter.db??JSON.parse(quarter.body)
 }
 
 // Admin read model. Do not open a simulated session or write a workspace on GET.
 export async function workspaceRoster(period,config,month=1){
  const head=await readFirestoreDocument(indexKey)
- const pointer=head?.pointers['quarter-'+period]
- const quarter=pointer?(await readRevision(pointer))?.quarter:seed.find(q=>q.id===period)
- check(quarter,'未找到季度，请刷新')
- const db=JSON.parse(quarter.body)
+ const db=JSON.parse((await quarterAt(head,period)).body)
  // Resolve accounts exactly as the write will, so one created a moment ago is already known here.
  const bindings=simulated?{}:bindAccounts(config,head?.bindings).bindings
  const people=new Map(config.users.filter(u=>u.enabled).map(u=>{
@@ -1070,48 +1081,48 @@ export function runWorkspaceHandoff(token,account,period,workspace,source,roster
    teams,changes,label:summary,[handoff]:{source,targets:changes.flatMap(c=>c.team||[]),personal,preview}},account)
 }
 const seed=Object.values(snapshots).filter(d=>!d.archive).map(d=>({id:d.period,rev:d.rev,body:JSON.stringify(d)}))
-function unpack(){
- const output=new Map()
- for(const r of sql('SELECT * FROM quarters').all())output.set('quarter-'+r.id,{quarter:r})
- for(const r of sql('SELECT * FROM drafts').all())output.set('draft-'+hash([r.period,r.scope,r.unit]),{draft:r})
- return output
+/** The current revisions: the quarters, and the drafts that earlier versions of the app kept in the index. */
+async function currentRevisions(head){
+ const pointers=Object.entries(head?.value.pointers||{})
+ const entries=await Promise.all(pointers.map(([,path])=>readRevision(path)))
+ // Superseded revisions would otherwise pile up for as long as this instance lives.
+ const paths=new Set(pointers.map(([,path])=>path))
+ for(const path of revisions.keys())if(!paths.has(path))revisions.delete(path)
+ const quarters=new Map(), olderDrafts=new Map()
+ pointers.forEach(([key],i)=>{
+   if(entries[i].draft)olderDrafts.set(key.slice('draft-'.length),entries[i])
+   else quarters.set(entries[i].id,entries[i])
+ })
+ return {quarters,olderDrafts}
 }
-let loaded,queue=Promise.resolve()
-// A revision never changes once written, so only new ones have to be fetched.
-let revisions=new Map()
-async function projectVersion(head){
- const pointers=Object.values(head?.value?.pointers||{})
- const docs=await Promise.all(pointers.map(path=>revisions.get(path)??readRevision(path)))
- if(docs.some(d=>!d))throw Error('数据版本不完整，已停止写入')
- revisions=new Map(pointers.map((path,i)=>[path,docs[i]]))
- store.exec('DELETE FROM quarters;DELETE FROM drafts')
- const quarter=sql("INSERT INTO quarters VALUES(?,?,?)"), draft=sql("INSERT INTO drafts VALUES(?,?,?,?,?,?)")
- if(!head)for(const q of seed)quarter.run(q.id,q.rev,q.body)
- for(const {quarter:q,draft:d} of docs){
-   if(q)quarter.run(q.id,q.rev,q.body)
-   if(d)draft.run(d.period,d.scope,d.unit,d.rev,d.author,d.body)
- }
- loaded=head?.updateTime||null
+/** The drafts a request can need: a person's own and the team plans, those of later quarters as well when teams change. */
+function shelvesFor(input,person,quarters){
+ const period=input.period||input.type==='load'&&landing(quarters)
+ if(!person||input.type==='poll'||!quarters.has(period))return []
+ if(['draft','draftState'].includes(input.type))return [input.scope==='team'?shelf(period):shelf(period,person)]
+ return [shelf(period,person),...[...quarters.keys()].filter(id=>id===period||input.type==='change'&&id>period).map(id=>shelf(id))]
 }
 const report=(...entries)=>{for(const entry of entries)if(entry)console.warn(JSON.stringify(entry))}
-const attempts=6
+const attempts=10
 async function operate(token,input,account,viewer){
- let cfg=simulated?await directoryNow():await readAdminConfig()
  if(!simulated)check(typeof account==='string'&&account,'需要已验证的账号')
  for(let attempt=0;attempt<attempts;attempt++){
-  // Every save meets at one index document. Spread the retries of a busy moment.
-  if(attempt)await new Promise(resolve=>setTimeout(resolve,40*2**attempt*Math.random()))
-  const head=await readFirestoreDocumentWithMetadata(indexKey)
-  if(loaded!==(head?.updateTime||null))await projectVersion(head)
-  const prev=head?unpack():new Map()
-  for(const {quarter} of prev.values())if(quarter)report(packedNotice(quarter))
+  // Whatever changes a quarter meets at one index document. Spread the retries of a busy moment.
+  if(attempt)await new Promise(resolve=>setTimeout(resolve,Math.min(1000,40*2**attempt)*Math.random()))
+  let [cfg,head]=await Promise.all([readAdminConfig(),readFirestoreDocumentWithMetadata(indexKey)])
+  const {quarters:stored,olderDrafts}=await currentRevisions(head)
+  const quarters=head?stored:new Map(seed.map(q=>[q.id,published(q)]))
+  for(const q of stored.values())report(packedNotice(q))
   if(input.type==='create')check(!cfg.periods.some(p=>p.id===input.id),'该季度已存在')
-  let bindings
-  if(!simulated){
-    const bound=bindAccounts(cfg,head?.value?.bindings)
-    bindings=bound.bindings
+  const {bindings,directory:accounts}=simulated?{}:bindAccounts(cfg,head?.value.bindings)
+  // Accounts can change while this request waits for its drafts, so they are set again right before it is evaluated.
+  const seat=()=>{
+    if(simulated)return seatPreview(cfg)
     users.clear()
-    for(const [name,u] of bound.directory){users.set(name,u);members.set(name,personKey(u.email));remember(name)}
+    for(const [name,u] of accounts){users.set(name,u);members.set(name,personKey(u.email));remember(name)}
+  }
+  seat()
+  if(!simulated){
     if(input.type==='importQ1'){
       check(input.adminCommand&&users.get(bindings[personKey(account)])?.role==='super_admin')
       const [snapshot,drafts,notes]=await Promise.all([
@@ -1121,50 +1132,55 @@ async function operate(token,input,account,viewer){
       ])
       check(!snapshot&&!drafts.length&&!notes.length,'Q1 已有团队记录、草稿或进展，请先核对，未接入工作台')
     }
-    check(Object.keys(all()).length||input.type==='create'||input.type==='importQ1','请管理员先在周期管理中创建季度')
+    check(quarters.size||input.type==='create'||input.type==='importQ1','请管理员先在周期管理中创建季度')
   }
+  const person=simulated?uid(input.type==='login'?input.name:sql('SELECT actor FROM sessions WHERE id=?').get(token)?.actor??lead):viewer?'':personKey(account)
+  const storedDrafts=await readDrafts(shelvesFor(input,person,quarters),olderDrafts)
+  seat()
+  work={quarters:new Map(quarters),drafts:new Map(Array.from(storedDrafts,([id,{draft}])=>[id,draft]))}
   const response=evaluate(token,input,account,cfg,bindings,viewer)
+  const after=inOrder(work.quarters), changed=after.filter(q=>q!==stored.get(q.id)), drafts=work.drafts
   if(input[handoff]?.preview)return response
-  const pointers={...head?.value?.pointers}
-  const writes=[]
-  for(const [key,row] of unpack()){
-    if(JSON.stringify(prev.get(key))===JSON.stringify(row))continue
-    const path='quarterRevisions/'+randomUUID()
-    const stored=row.quarter?{quarter:packQuarter(row.quarter)}:row
-    if(row.quarter)report(sizeWarning(stored.quarter),packedNotice(row.quarter))
-    writes.push({path,value:{...stored,previous:pointers[key]||null,modifiedAt:new Date().toISOString(),by:simulated?uid(input.actor||lead):personKey(account)},currentDocument:{exists:false}})
-    pointers[key]=path
-  }
-  if(writes.length||simulated&&!head){
-    loaded=undefined
+  if(input.type==='poll')response.result.configRevision=cfg.revision
+  if(response.state)response.state.staff=Array.from(users.entries()).filter(([n,u])=>u.enabled&&uid(n)).map(([n])=>n)
+  const by=simulated?uid(input.actor||lead):personKey(account)
+  const saved=[...drafts].filter(([id,draft])=>draft!==storedDrafts.get(id)?.draft)
+  const writes=saved.map(([id,draft])=>draftWrite(draft,storedDrafts.get(id),by))
+  let settled
+  if(changed.length||simulated&&!head){
+    const pointers={...head?.value.pointers}
+    // A plan that is published now must not come back as a draft in an earlier version after a rollback.
+    for(const [id] of saved)delete pointers['draft-'+id]
+    for(const {id,rev,body,path} of changed){
+      const quarter=packQuarter({id,rev,body}), key='quarter-'+id
+      report(sizeWarning(quarter),packedNotice({id,body}))
+      writes.push({path,value:{quarter,previous:pointers[key]||null,modifiedAt:new Date().toISOString(),by},currentDocument:{exists:false}})
+      pointers[key]=path
+    }
     // Quarters from before the workspace keep their stage in the admin config. Move them in the same commit.
-    const settled=!simulated&&input.type==='phase'&&input.to==='active'&&await prepareAdminConfigWrite(
-      config=>({...config,periods:settleEarlierPeriods(config.periods,input.period,archiveIds,Object.keys(all()))}))
+    settled=!simulated&&input.type==='phase'&&input.to==='active'&&await prepareAdminConfigWrite(
+      config=>({...config,periods:settleEarlierPeriods(config.periods,input.period,archiveIds,after.map(q=>q.id))}))
     if(settled)writes.push(settled)
-    writes.push({path:indexKey,value:{pointers,...(simulated?{}:{bindings}),quarters:Object.values(all()).map(summarize),revision:(head?.value.revision||0)+1},currentDocument:head?{updateTime:head.updateTime}:{exists:false}})
-    try{
-      const times=await commitFirestoreDocuments(writes)
-      response.saved=true
-      // Whoever moved the quarter, and from whichever page, administrators find it in their log.
-      if(!simulated&&input.type==='phase')await appendAdminEvent({type:'config.update',actor:users.get(bindings[personKey(account)])?.displayName||account,status:'ok',
-        message:input.period.toUpperCase().replace('-',' ')+' → '+periodStageLabel(input.to,'zh'),details:['periods']}).catch(()=>{})
-      if(settled)cfg=settled.value
-      for(const {path,value} of writes)if(path.startsWith('quarterRevisions/'))revisions.set(path,readable(value))
-      // Superseded revisions would otherwise pile up for as long as this instance lives.
-      revisions=new Map(Object.values(pointers).filter(path=>revisions.has(path)).map(path=>[path,revisions.get(path)]))
-      loaded=times?.at(-1)||undefined
-    }catch(e){
+    writes.push({path:indexKey,value:{pointers,...(simulated?{}:{bindings}),quarters:after.map(q=>q.summary),revision:(head?.value.revision||0)+1},currentDocument:head?{updateTime:head.updateTime}:{exists:false}})
+  }
+  if(writes.length){
+    try{await commitFirestoreDocuments(writes)}
+    catch(e){
       if(!(e instanceof FirestorePreconditionError))throw e
       check(attempt<attempts-1,'保存的人较多，请稍后再试','busy')
       continue
     }
+    response.saved=true
+    for(const q of changed)revisions.set(q.path,Promise.resolve(q))
+    // Whoever moved the quarter, and from whichever page, administrators find it in their log.
+    if(!simulated&&input.type==='phase')await appendAdminEvent({type:'config.update',actor:accounts.get(bindings[personKey(account)])?.displayName||account,status:'ok',
+      message:input.period.toUpperCase().replace('-',' ')+' → '+periodStageLabel(input.to,'zh'),details:['periods']}).catch(()=>{})
+    if(settled)cfg=settled.value
   }
-  if(input.type==='poll')response.result.configRevision=cfg.revision
-  if(viewer&&response.state)response.state.viewer=true
   if(response.state){
+   if(viewer)response.state.viewer=true
    response.state.configRevision=cfg.revision
-   response.state.calendar=catalogFor(cfg,Object.values(all()).map(summarize))
-   response.state.staff=Array.from(users.entries()).filter(([n,u])=>u.enabled&&uid(n)).map(([n])=>n)
+   response.state.calendar=catalogFor(cfg,after.map(q=>q.summary))
   }
   return response
  }
@@ -1174,11 +1190,14 @@ async function poll(){
  const [cfg,head]=await Promise.all([readAdminConfig(),readFirestoreDocument(indexKey)])
  return head?.quarters&&{version:versionOf(head.quarters),configRevision:cfg.revision}
 }
+let queue=Promise.resolve()
 export async function execute(token,input,account,viewer=false){
  if(input?.type==='poll'&&!simulated){
    const result=await poll()
    if(result)return {result,saved:false}
  }
+ // Whatever changes a quarter waits in line, which spares this server conflicts with itself. Reading and drafts go ahead.
+ if(['load','draft','draftState'].includes(input?.type))return operate(token,input,account,viewer)
  const run=queue.then(()=>operate(token,input,account,viewer))
  queue=run.catch(()=>{})
  return run
@@ -1195,5 +1214,5 @@ export async function backupWorkspace(){
      path=record.previous
    }
  }
- return {head,revisions}
+ return {head,revisions,drafts:await listFirestoreCollection('quarterDrafts')}
 }

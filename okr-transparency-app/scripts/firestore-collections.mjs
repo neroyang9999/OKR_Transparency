@@ -12,6 +12,7 @@ export const knownCollections = [
   "engineeringMonths",
   "quarterWorkspace",
   "quarterRevisions",
+  "quarterDrafts",
   "quarterTranslations"
 ];
 

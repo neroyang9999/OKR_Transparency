@@ -159,12 +159,23 @@ export async function listFirestoreCollection<T>(collectionPath: string, limit?:
  * indexes every single field by default, so this needs no deployed index.
  */
 export async function queryFirestoreCollection<T>(collectionId: string, field: string, value: string, limit = 20000): Promise<T[]> {
+  const documents = await runQuery(collectionId, field, { op: "EQUAL", value: { stringValue: value } }, limit);
+  return documents.map((document) => decodeFirestoreFields(document.fields ?? {}) as T);
+}
+
+/** Reads the documents whose `field` is one of up to 30 values, with the update time a guarded write has to name. */
+export async function queryFirestoreDocuments<T>(collectionId: string, field: string, values: string[]): Promise<{ value: T; updateTime: string }[]> {
+  const documents = await runQuery(collectionId, field, { op: "IN", value: encodeFirestoreValue(values) });
+  return documents.map((document) => ({ value: decodeFirestoreFields(document.fields ?? {}) as T, updateTime: document.updateTime ?? "" }));
+}
+
+async function runQuery(collectionId: string, field: string, condition: { op: string; value: FirestoreValue }, limit?: number) {
   const response = await firestoreFetch(":runQuery", {
     method: "POST",
     body: JSON.stringify({
       structuredQuery: {
         from: [{ collectionId }],
-        where: { fieldFilter: { field: { fieldPath: field }, op: "EQUAL", value: { stringValue: value } } },
+        where: { fieldFilter: { field: { fieldPath: field }, ...condition } },
         limit
       }
     })
@@ -173,9 +184,7 @@ export async function queryFirestoreCollection<T>(collectionId: string, field: s
   await assertOk(response, `query ${collectionId} by ${field}`);
 
   const body = await response.json() as Array<{ document?: FirestoreDocument }>;
-  return body
-    .filter((result) => result.document)
-    .map((result) => decodeFirestoreFields(result.document?.fields ?? {}) as T);
+  return body.flatMap((result) => result.document ?? []);
 }
 
 export function encodeFirestoreFields(value: Record<string, unknown>) {

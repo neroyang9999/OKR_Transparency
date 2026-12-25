@@ -41,8 +41,19 @@ export function laterIssue(db,id,month,kind,text){
     if(issue)return issue
   }
 }
+// The reports and events of each KR, in their order. Searching the whole quarter for every single one takes long with many KRs.
+function historyOf(db,changes){
+  const found=new Map()
+  const of=id=>{
+    if(!found.has(id))found.set(id,{reports:[],changes:[]})
+    return found.get(id)
+  }
+  for(const r of db.reports)of(r.id).reports.push(r)
+  for(const e of changes)for(const id of new Set([...(e.changes||[]).map(x=>x.id),e.follow?.id]))of(id).changes.push(e)
+  return of
+}
 // Preserve old local reports: missing text has never been explicit confirmation of closure.
-function followState(db,changes,g,month,criteriaKey){
+function followState({reports,changes},g,month,criteriaKey){
   const open=new Map()
   const canonical=new Map()
   let accepted=null
@@ -54,8 +65,8 @@ function followState(db,changes,g,month,criteriaKey){
   }
   for(const n of months){
     if(n>month)break
-    for(const r of db.reports){
-      if(r.id!==g.id||r.month!==n||r.tracked)continue
+    for(const r of reports){
+      if(r.month!==n||r.tracked)continue
       for(const kind of ['risk','decision'])if(r[kind]?.trim())add(legacyIssue(r,kind))
     }
     for(const e of changes){
@@ -145,15 +156,17 @@ export function project(db,month,privateOwner){
   const today=presentMonth(db), until=Math.max(month,today), latest=until===month?current:planAt(db,until)
   const latestPlans=new Map(latest.plans.map(g=>[g.id,g]))
   const latestDirectors=teamMembers(latest,'eng')
+  const history=historyOf(db,changes)
   const rows=plans.map(g=>{
     const last=latestPlans.get(g.id)
     const latestLead=byId(latest.teams,last.team)?.lead
     const latestOwner=last.mode==='lead'?(needsTeam(last)?'':latestLead):last.owner
-    const report=db.reports.findLast(u=>u.id===g.id&&u.month===month)
-    const previous=[...months].reverse().filter(m=>m<month).map(m=>db.reports.findLast(u=>u.id===g.id&&u.month===m)).find(Boolean)
+    const own=history(g.id)
+    const report=own.reports.findLast(u=>u.month===month)
+    const previous=[...months].reverse().filter(m=>m<month).map(m=>own.reports.findLast(u=>u.month===m)).find(Boolean)
     const criteriaKey=g.criteriaRevision||(g.criterion||g.title).trim()
     const review=!!report&&report.criteriaKey!==criteriaKey
-    const state=followState(db,changes,g,month,criteriaKey)
+    const state=followState(own,g,month,criteriaKey)
     const canReuse=!state.accepted&&!report&&!!previous&&previous.month===month-1&&previous.criteriaKey===criteriaKey
     const result=state.accepted||report||previous
     const finalScore=result?.criteriaKey===criteriaKey?result.pct:null

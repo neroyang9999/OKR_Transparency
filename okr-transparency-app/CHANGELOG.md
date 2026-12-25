@@ -4,6 +4,8 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
+- Let everyone in Engineering fill in at the same time. A draft is now saved on its own instead of together with everybody else's work, so typing no longer slows down submitting, and an open page only receives the quarters that changed. Existing drafts carry on. After a rollback, earlier versions show drafts as they were before the upgrade.
+
 ## v0.19.0 - 2026-12-25
 
 - Give administrators an "Admin" button in the top bar of every page, and the admin console a way back.

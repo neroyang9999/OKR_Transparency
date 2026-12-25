@@ -16,7 +16,20 @@ export function draftKey(scope,unit,month){
 }
 const problem=(code,zh,en)=>Object.assign(Error(inEnglish?en:zh),{code})
 const unreachable=()=>problem('offline','网络中断或服务暂不可用，请稍后重试','The service cannot be reached. Try again shortly.')
+/** The quarters of an answer, with those this page had already and that are therefore only named in it. */
+function complete({catalog,quarters},held){
+ const result={...catalog}
+ for(const [id,{supervisor}] of Object.entries(quarters||{}))if(!result[id]){
+   const db=held.catalog[id]
+   result[id]=db.supervisor===supervisor?db:{...db,supervisor}
+ }
+ return result
+}
 async function request(payload){
+ const held=workspace
+ // Quarters are large. Only those that changed since this page received them are sent again.
+ if(held?.quarters&&!['draft','draftState','poll'].includes(payload.type))payload={...payload,
+   have:Object.fromEntries(Object.entries(held.quarters).map(([id,q])=>[id,q.version]))}
  const abort=new AbortController()
  const timeout=setTimeout(()=>abort.abort(),20000)
  try{
@@ -32,7 +45,7 @@ async function request(payload){
  if(packet.token)sessionStorage.setItem('lab.session',packet.token)
  if(payload.type==='load'&&payload.period&&packet.state?.period!==payload.period)throw problem(undefined,'季度读取不一致，请重新选择','The quarter did not load correctly. Choose it again.')
  if(packet.state){
-   workspace=packet.state
+   workspace={...packet.state,catalog:complete(packet.state,held)}
    workspace.drafts=sync.adopt(owner(),workspace.drafts)
  }
  return packet.result

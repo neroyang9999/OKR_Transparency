@@ -355,6 +355,14 @@ gcloud logging read 'resource.labels.service_name="okr-transparency-app" AND jso
   --project=knowledge-base-496322 --freshness=30d --limit=5 --format='value(timestamp,jsonPayload.details.period)'
 ```
 
+**草稿单独存放后的回切**　从带有 `local/draft-storage.mjs` 的版本切回没有它的版本（v0.19.0 及以前），已发布的目标和进展不受影响，但草稿会退回到升级时的样子。切回 v0.17.0 或更早还要先查上一条：
+
+- 升级后写的草稿，旧版看不到，仍开着的页面刷新数据后也看不到。内容还在 `quarterDrafts`，换回新版后恢复。
+- 升级前就有的草稿，旧版显示升级时的内容。升级后已发布的不会再出现，已放弃的会重新出现，再放弃一次即可。
+- 换回新版后，回切期间在旧版改过的草稿以旧版那份为准，其余仍是回切前的内容。
+
+所以回切前先通知大家把正在写的内容发布，或复制一份留底。发版和回切时流量一次切完，不要按比例分流：两个版本同时保存同一份草稿时，会反复提示冲突。
+
 ## 告警
 
 规则在 [deploy/monitoring](../deploy/monitoring)，一条一个文件，2026-12-24 建在 `knowledge-base-496322`，发到项目负责人的邮件渠道。
