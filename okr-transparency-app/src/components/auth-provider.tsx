@@ -11,6 +11,8 @@ type AppIdentity = {
   preview?: boolean;
   localWorkspace?:boolean;
   engineering?: boolean;
+  /** Shows the way to the admin console. The console and its API check the role themselves. */
+  admin?: boolean;
 };
 
 const AppIdentityContext = createContext<AppIdentity>({ mode: "authjs" });
@@ -21,7 +23,8 @@ export function AuthProvider({
   email,
   preview,
   engineering,
-  localWorkspace
+  localWorkspace,
+  admin
 }: {
   children: React.ReactNode;
   mode: AuthMode;
@@ -29,9 +32,10 @@ export function AuthProvider({
   preview?: boolean;
   engineering?: boolean;
   localWorkspace?:boolean;
+  admin?: boolean;
 }) {
   return (
-    <AppIdentityContext.Provider value={{ mode, email, preview, engineering, localWorkspace }}>
+    <AppIdentityContext.Provider value={{ mode, email, preview, engineering, localWorkspace, admin }}>
       <SessionProvider>{children}</SessionProvider>
     </AppIdentityContext.Provider>
   );

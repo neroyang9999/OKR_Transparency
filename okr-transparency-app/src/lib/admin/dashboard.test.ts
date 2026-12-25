@@ -1,9 +1,9 @@
 import { expect, it } from "vitest";
 import {
-  diffVersionRecords, getAdminRuntimeSummary, pendingListText, quarterMoveConfirmation,
+  adminEventText, diffVersionRecords, getAdminRuntimeSummary, lastConfigSave, pendingListText, quarterMoveConfirmation,
   type AdminQuarter, type PendingUpdates
 } from "./dashboard";
-import type { AdminConfig } from "./config";
+import type { AdminConfig, AdminEvent } from "./config";
 import type { OkrRecord } from "../okr/types";
 
 const config: AdminConfig = {
@@ -24,6 +24,21 @@ const objective: OkrRecord = {
   okr_id: "SW-O1", parent_id: "", level: "Team", team: "Software", objective: "Quality", kr: "", type: "Committed", owner: "Lead",
   baseline: "", target: "", actual: "", score: null, confidence: "Green", dependencies: "", risks: "", decisions_needed: "", source_doc_url: "", last_update: "2026-07-14"
 };
+
+it("shows audit messages in Chinese and leaves unknown ones as stored", () => {
+  const details = ["2027-q1 QA 更换负责人", "users and access"];
+  expect(adminEventText({ message: `Updated ${details.join(", ")}`, details })).toBe("修改了2027-q1 QA 更换负责人、成员与权限");
+  expect(adminEventText({ message: "Published AP OPS 2026-q4" })).toBe("发布 AP OPS · 2026-q4");
+  expect(adminEventText({ message: "2027 Q1 → 进行中", details: ["periods"] })).toBe("2027 Q1 → 进行中");
+  expect(adminEventText({ message: "Unknown publish error" })).toBe("Unknown publish error");
+});
+
+it("finds who last changed the settings, not who handled feedback", () => {
+  const event = (id: string, more: Partial<AdminEvent>): AdminEvent =>
+    ({ id, type: "config.update", actor: "Admin", message: "Updated teams", createdAt: "", status: "ok", ...more });
+  expect(lastConfigSave([event("1", { message: "Completed feedback 7" }), event("2", { type: "publish" }), event("3", { status: "error" }), event("4", {})])?.id).toBe("4");
+  expect(lastConfigSave([])).toBeUndefined();
+});
 
 it("turns missing operational state into actionable attention items", () => {
   const summary = getAdminRuntimeSummary(config, [], [objective]);

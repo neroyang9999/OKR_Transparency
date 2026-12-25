@@ -21,6 +21,8 @@
 .search,.account summary{display:grid;place-items:center;width:34px;height:34px;cursor:pointer}
 .search{border-radius:7px;color:#344963}
 .search:hover,.search[aria-current]{color:#245fe4;background:#eef4ff}
+.admin{display:flex;align-items:center;gap:6px;height:34px;padding:0 10px;border:1px solid #dce4ef;border-radius:7px;color:#344963;font-size:13px}
+.admin:hover{color:#245fe4;background:#eef4ff}
 .account{position:relative}
 .account summary{border-radius:50%;background:#e8effc;color:#2a549a;list-style:none}
 .account summary::-webkit-details-marker{display:none}
@@ -29,6 +31,7 @@
 .account small,.account a,.account button{display:block;padding:8px 10px}
 .account small{color:#61728b;font-size:12px;max-width:min(85vw,320px);white-space:normal;overflow-wrap:anywhere}
 .account a,.account button{width:100%;text-align:left;font-size:14px;border-radius:6px}
+.account .adminItem{display:none}
 .account a:hover,.account button:hover{color:#245fe4;background:#eff4ff}
 .teamTabs{height:46px;gap:20px;border-bottom:1px solid #dce4ef;color:#5a6c85}
 .shell:has([data-meeting="true"]) .header{display:none}
@@ -36,6 +39,10 @@
 @media(max-width:1200px){
  .bar,.board{width:96%}.bar{gap:12px}.brand{margin-right:8px}
  .bar nav{gap:10px}.bar nav a{gap:6px;padding-inline:6px}.tools{gap:10px}
+}
+/* The bar has no room left, so the entry moves into the account menu. */
+@media(max-width:1080px){
+ .admin{display:none}.account .adminItem{display:block}
 }
 @media(max-width:940px){
  .indicator{display:none}.brand{margin-right:0}.bar nav{gap:5px}
