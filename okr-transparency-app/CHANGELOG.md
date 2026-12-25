@@ -4,6 +4,8 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 ## Unreleased
 
+## v0.19.0 - 2026-12-25
+
 - Give administrators an "Admin" button in the top bar of every page, and the admin console a way back.
 - Tidy up the admin console: a slim header and navigation, a save bar that stays in view, one colour for what is selected, open feedback counted in the navigation, and sections that can be linked to. The log names who did what, in Chinese.
 - Replace "配置 revision" in the advanced settings with who last changed the configuration and when, plus a "配置序号" explained as separate from the system version.
