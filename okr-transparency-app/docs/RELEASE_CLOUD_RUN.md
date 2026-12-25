@@ -355,7 +355,7 @@ gcloud logging read 'resource.labels.service_name="okr-transparency-app" AND jso
   --project=knowledge-base-496322 --freshness=30d --limit=5 --format='value(timestamp,jsonPayload.details.period)'
 ```
 
-**草稿单独存放后的回切**　从带有 `local/draft-storage.mjs` 的版本切回 v0.18.0，已发布的目标和进展不受影响，但草稿会退回到升级时的样子。更早的版本先按上一条查能不能切：
+**草稿单独存放后的回切**　从带有 `local/draft-storage.mjs` 的版本切回没有它的版本（v0.19.0 及以前），已发布的目标和进展不受影响，但草稿会退回到升级时的样子。切回 v0.17.0 或更早还要先查上一条：
 
 - 升级后写的草稿，旧版看不到，仍开着的页面刷新数据后也看不到。内容还在 `quarterDrafts`，换回新版后恢复。
 - 升级前就有的草稿，旧版显示升级时的内容。升级后已发布的不会再出现，已放弃的会重新出现，再放弃一次即可。
