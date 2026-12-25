@@ -199,6 +199,26 @@ export function quarterMoveConfirmation(row: AdminQuarter, to: AdminPeriodStatus
     : question;
 }
 
+const configParts: Record<string, string> = { periods: "周期", teams: "团队", "users and access": "成员与权限", "system settings": "系统设置" };
+
+/** The audit log stores short English messages. Anything unknown, such as an error or a team change, is shown as stored. */
+export function adminEventText({ message, details = [] }: Pick<AdminEvent, "message" | "details">) {
+  if (details.length > 0 && message === `Updated ${details.join(", ")}`) return `修改了${details.map((part) => configParts[part] ?? part).join("、")}`;
+  if (message === "Saved admin configuration") return "保存配置，内容无变化";
+  if (message === "Admin login") return "登录管理后台";
+  if (message === "Invalid admin token") return "管理员 Token 不正确";
+  return message
+    .replace(/^Published (.+) (\S+)$/, "发布 $1 · $2")
+    .replace(/^Completed feedback /, "完成反馈 ")
+    .replace(/^Reopened feedback /, "重新打开反馈 ")
+    .replace(/^Deleted feedback /, "删除反馈 ");
+}
+
+/** The latest change of the settings or of a quarter's stage. Handled feedback is logged under the same type. */
+export function lastConfigSave(events: AdminEvent[]) {
+  return events.find((event) => event.type === "config.update" && event.status === "ok" && !/^(Completed|Reopened|Deleted) feedback /.test(event.message));
+}
+
 export type VersionRecordChange = {
   id: string;
   label: string;

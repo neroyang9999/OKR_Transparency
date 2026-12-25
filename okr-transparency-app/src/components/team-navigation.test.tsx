@@ -20,7 +20,7 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }), headers: async () => new Headers() }));
 vi.mock("next-auth/react", () => ({ useSession: () => ({}) }));
-const useAppIdentity = vi.hoisted(() => vi.fn((): {preview: boolean; engineering: boolean; mode: string; email: string; localWorkspace?: boolean} =>
+const useAppIdentity = vi.hoisted(() => vi.fn((): {preview: boolean; engineering: boolean; mode: string; email: string; localWorkspace?: boolean; admin?: boolean} =>
   ({ preview: true, engineering: false, mode: "iap", email: "test@example.org" })));
 vi.mock("@/components/auth-provider", () => ({ useAppIdentity }));
 vi.mock("@/lib/app-version", () => ({ APP_VERSION: "test" }));
@@ -85,6 +85,14 @@ describe("team navigation", () => {
     expect(nav).toContain("工程总表");
     expect(html).toContain("test@example.org");
     expect(html).not.toMatch(/本地预览|本地示例|模拟进展|Local preview|Local sample|Q1 demo/);
+  });
+
+  it.each([[true, 2], [false, 0], [undefined, 0]])("offers the admin console only to administrators (%s)", (admin, entries) => {
+    visit("/", "team=QA&period=2026-q3");
+    useAppIdentity.mockReturnValue({ preview: false, engineering: true, mode: "iap", email: "test@example.org", admin });
+    const html = renderToStaticMarkup(<AppShell active="overview">Test</AppShell>);
+    // One in the bar, one in the account menu for narrow windows.
+    expect(html.split('href="/admin"').length - 1).toBe(entries);
   });
 
   it("preserves the Q1 drill-down scope across team pages, without editor state", () => {

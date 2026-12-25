@@ -3,11 +3,13 @@ import {useCalendar,type Calendar,type CalendarRow} from "./quarter-calendar"
 import { QuarterOrganization } from "./quarter-organization";
 import {canActivate,nextId} from "@lab/calendar.mjs"
 
+import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { signIn, signOut, useSession } from "next-auth/react";
 import {
   Activity,
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
   CalendarRange,
   CheckCircle2,
@@ -33,7 +35,7 @@ import {
 import { useAppIdentity } from "@/components/auth-provider";
 import type { RosterSummary } from "@/lib/admin/ap-roster";
 import type { AdminConfig, AdminEvent, AdminPeriod, AdminRole, AdminTeam, AdminUser } from "@/lib/admin/config";
-import { getAdminRuntimeSummary, pendingListText, periodMoveConfirmation, quarterMoveConfirmation, type AdminQuarter, type PendingUpdates, type VersionRecordChange } from "@/lib/admin/dashboard";
+import { adminEventText, getAdminRuntimeSummary, lastConfigSave, pendingListText, periodMoveConfirmation, quarterMoveConfirmation, type AdminQuarter, type PendingUpdates, type VersionRecordChange } from "@/lib/admin/dashboard";
 import { adminUserLabel, filterAdminUsers, matchesAdminRoleCategory, type AdminPersonNames } from "@/lib/admin/user-filter";
 import { resolveTeamOwner, selectableTeamOwners } from "@/lib/admin/team-owners";
 import { deleteAdminTeam, teamDeleteBlockReason } from "@/lib/admin/team-delete";
@@ -128,7 +130,8 @@ export function AdminConsole() {
 
   useEffect(() => {
     async function boot() {
-      if (new URLSearchParams(location.search).get("tab") === "organization") setActiveTab("organization");
+      const wanted = tabs.find((tab) => tab.id === new URLSearchParams(location.search).get("tab"));
+      if (wanted) setActiveTab(wanted.id);
       setLoading(true);
       const adminSession = await fetch("/api/admin/session").then((response) => response.json()) as { authenticated: boolean };
       setAuthenticated(adminSession.authenticated);
@@ -146,6 +149,15 @@ export function AdminConsole() {
     window.addEventListener("beforeunload", warnBeforeUnload);
     return () => window.removeEventListener("beforeunload", warnBeforeUnload);
   }, [dirty]);
+
+  // The section is part of the address, so that a reload or a shared link opens the same one.
+  function openTab(id: TabId) {
+    const url = new URL(location.href);
+    if (id !== activeTab) for (const key of ["period", "month"]) url.searchParams.delete(key);
+    url.searchParams.set("tab", id);
+    window.history.replaceState(window.history.state, "", url);
+    setActiveTab(id);
+  }
 
   async function login() {
     setBusy(true);
@@ -201,7 +213,7 @@ export function AdminConsole() {
     }
     setConfig(body.config);
     setSavedConfig(structuredClone(body.config));
-    setMessage({ tone: "success", text: `配置已保存 · revision ${body.config.revision}` });
+    setMessage({ tone: "success", text: "配置已保存" });
     await loadAdminData();
   }
 
@@ -231,70 +243,53 @@ export function AdminConsole() {
 
   return (
     <AdminFrame>
-      <div className="mx-auto max-w-[1440px]">
-        <header className="mb-5 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-white px-5 py-4 shadow-subtle">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-xl font-semibold text-slate-950">OKR 运行控制台</h1>
-              <StatusBadge tone="neutral">v{system?.appVersion ?? "-"}</StatusBadge>
-              <StatusBadge tone={identity.preview ? "amber" : system?.storageMode === "firestore" ? "green" : "amber"}>
-                {identity.preview ? "本地模拟" : system?.storageMode === "firestore" ? "Firestore" : "本地 JSON"}
-              </StatusBadge>
-              {activeTab !== "organization" && <StatusBadge tone="blue">{current?.shortLabel??periodLabel(config, config.defaultPeriodId)}</StatusBadge>}
-            </div>
-            <p className="mt-1 text-sm text-muted-foreground">确认运行状态、维护访问权限，并在出现问题时安全恢复。</p>
+      <header className="border-b border-border bg-white">
+        <div className="mx-auto flex min-h-14 max-w-[1440px] flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2 sm:px-6">
+          <a href={identity.engineering ? "/engineering" : "/"} className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"><ArrowLeft className="h-4 w-4" />返回 OKR</a>
+          <div className="flex items-center gap-2.5">
+            <Image src="/unitx-x-logo.png" alt="" width={34} height={28} unoptimized className="hidden rounded-md bg-slate-950 object-contain p-1 sm:block" />
+            <h1 className="text-lg font-semibold text-slate-950">OKR 管理后台</h1>
+            {(identity.preview || system?.storageMode === "file") && <StatusBadge tone="amber">{identity.preview ? "本地模拟" : "本地数据"}</StatusBadge>}
           </div>
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={() => setSettingsOpen(true)} className="inline-flex h-9 items-center gap-2 rounded-md border border-border px-3 text-sm font-medium text-slate-700 hover:bg-slate-50">
+          <div className="ml-auto flex items-center gap-2">
+            {identity.mode === "iap" && <span className="hidden max-w-64 truncate text-sm text-slate-500 md:block" title={sessionEmail ?? undefined}>{sessionEmail ?? "公司账号已认证"}</span>}
+            <button type="button" onClick={() => setSettingsOpen(true)} className="inline-flex h-9 items-center gap-2 rounded-md px-3 text-sm font-medium text-slate-700 hover:bg-slate-50">
               <Settings className="h-4 w-4" />高级设置
             </button>
-            {identity.mode === "iap" ? (
-              <span className="inline-flex h-9 max-w-64 items-center rounded-md px-3 text-sm text-slate-500" title={sessionEmail ?? undefined}>
-                <span className="truncate">{sessionEmail ?? "公司账号已认证"}</span>
-              </span>
-            ) : (
+            {identity.mode !== "iap" && (
               <button type="button" onClick={() => void logout()} className="inline-flex h-9 items-center gap-2 rounded-md px-3 text-sm font-medium text-slate-500 hover:bg-slate-50 hover:text-slate-900">
                 <LogOut className="h-4 w-4" />退出
               </button>
             )}
           </div>
-        </header>
+        </div>
+      </header>
 
-        {dirty && (
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
-            <div className="text-sm font-medium text-amber-900">有未保存的配置修改</div>
-            <div className="flex items-center gap-2">
-              <button type="button" onClick={() => { setConfig(structuredClone(savedConfig)); setMessage(null); }} className="h-8 rounded-md px-3 text-sm text-amber-800 hover:bg-amber-100">放弃修改</button>
-              <button type="button" onClick={() => void saveConfig()} disabled={busy} className="inline-flex h-8 items-center gap-2 rounded-md bg-amber-900 px-3 text-sm font-medium text-white disabled:opacity-50"><Save className="h-4 w-4" />保存修改</button>
-            </div>
-          </div>
-        )}
-
+      <div className={cn("mx-auto max-w-[1440px] px-4 py-5 sm:px-6", dirty && "pb-32")}>
         {message && <MessageBanner message={message} onClose={() => setMessage(null)} />}
 
-        <div className="grid gap-5 lg:grid-cols-[240px_minmax(0,1fr)]">
-          <aside className="h-fit rounded-xl border border-border bg-white p-3 shadow-subtle lg:sticky lg:top-5">
-            <nav className="space-y-1">
-              {tabs.map((tab) => {
-                const Icon = tab.icon;
-                return (
-                  <button key={tab.id} type="button" onClick={() => setActiveTab(tab.id)} className={cn("w-full rounded-lg px-3 py-3 text-left transition-colors", activeTab === tab.id ? "bg-slate-950 text-white" : "text-slate-700 hover:bg-slate-50")}>
-                    <span className="flex items-center gap-2 text-sm font-semibold"><Icon className="h-4 w-4" />{tab.label}</span>
-                    <span className={cn("mt-1 block pl-6 text-xs leading-5", activeTab === tab.id ? "text-slate-300" : "text-slate-500")}>{tab.description}</span>
-                  </button>
-                );
-              })}
-            </nav>
-          </aside>
+        <div className="grid gap-5 lg:grid-cols-[180px_minmax(0,1fr)]">
+          <nav aria-label="后台导航" className="flex h-fit gap-1 overflow-x-auto lg:sticky lg:top-5 lg:flex-col">
+            {tabs.map((tab) => {
+              const Icon = tab.icon;
+              const count = tab.id === "feedback" ? feedback.filter((item) => item.status === "open").length : 0;
+              return (
+                <button key={tab.id} type="button" onClick={() => openTab(tab.id)} aria-current={activeTab === tab.id ? "page" : undefined} className={cn("flex h-10 shrink-0 items-center gap-2 rounded-lg px-3 text-left text-sm font-medium transition-colors", activeTab === tab.id ? "bg-blue-50 text-blue-700" : "text-slate-700 hover:bg-slate-100")}>
+                  <Icon className="h-4 w-4 shrink-0" />{tab.label}
+                  {count > 0 && <span className="ml-auto rounded-full bg-amber-100 px-1.5 text-xs tabular-nums text-amber-800" title={`${count} 条待处理`}>{count}</span>}
+                </button>
+              );
+            })}
+          </nav>
 
           <main className="min-w-0">
-            <div className="mb-4">
-              <h2 className="text-2xl font-semibold text-slate-950">{currentTab.label}</h2>
-              <p className="mt-1 text-sm text-muted-foreground">{currentTab.description}</p>
+            <div className="mb-4 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <h2 className="text-xl font-semibold text-slate-950">{currentTab.label}</h2>
+              <p className="text-sm text-muted-foreground">{currentTab.description}</p>
             </div>
             {activeTab === "status" && (identity.localWorkspace && !calendar
               ? <p role="status">{calendarError ? "季度读取失败，正在重试" : "正在读取季度…"}</p>
-              : <RuntimeStatus current={current} quarters={calendar?.periods} config={config} events={events} versions={versions} records={records} onNavigate={setActiveTab} />)}
+              : <RuntimeStatus current={current} quarters={calendar?.periods} config={config} events={events} versions={versions} records={records} onNavigate={openTab} />)}
             {activeTab === "periods" && (!identity.localWorkspace?<PeriodManagement config={config} setConfig={setConfig} />:calendar?<><SharedPeriodManagement calendar={calendar} onRefresh={next=>{setCalendar(next);void loadAdminData()}} disabled={busy||dirty||calendarError}/>
   <details className="mt-4"><summary className="cursor-pointer text-sm text-slate-600">历史团队周期设置</summary><div className="mt-3"><PeriodManagement config={config} setConfig={setConfig} quarters={calendar.periods} /></div></details></>:<p role="status">{calendarError?'季度读取失败，正在重试':'正在读取季度…'}</p>)}
             {activeTab === "organization" && (identity.localWorkspace ? calendar ?
@@ -313,7 +308,19 @@ export function AdminConsole() {
         </div>
       </div>
 
-      {settingsOpen && <SettingsDrawer config={config} setConfig={setConfig} system={system} onClose={() => setSettingsOpen(false)} />}
+      {dirty && (
+        <div role="status" className={cn("fixed inset-x-0 bottom-0 border-t border-amber-200 bg-amber-50", settingsOpen ? "z-[60]" : "z-40")}>
+          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+            <div className="text-sm font-medium text-amber-900">有未保存的配置修改</div>
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={() => { setConfig(structuredClone(savedConfig)); setMessage(null); }} className="h-9 rounded-md px-3 text-sm text-amber-800 hover:bg-amber-100">放弃修改</button>
+              <button type="button" onClick={() => void saveConfig()} disabled={busy} className="inline-flex h-9 items-center gap-2 rounded-md bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"><Save className="h-4 w-4" />保存修改</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {settingsOpen && <SettingsDrawer saved={lastConfigSave(events)} revision={savedConfig.revision} config={config} setConfig={setConfig} system={system} onClose={() => setSettingsOpen(false)} />}
     </AdminFrame>
   );
 }
@@ -393,10 +400,10 @@ function FeedbackReview({ feedback, onFeedbackChange }: { feedback: UserFeedback
             onClick={() => setStatusFilter(value)}
             className={cn(
               "inline-flex h-9 items-center rounded-md border px-3 text-sm font-medium",
-              statusFilter === value ? "border-slate-950 bg-slate-950 text-white" : "border-border bg-white text-slate-600 hover:bg-slate-50"
+              statusFilter === value ? "border-blue-600 bg-blue-50 text-blue-700" : "border-border bg-white text-slate-600 hover:bg-slate-50"
             )}
           >
-            {label}<span className={cn("ml-2 text-xs", statusFilter === value ? "text-slate-300" : "text-slate-400")}>{count}</span>
+            {label}<span className={cn("ml-2 text-xs", statusFilter === value ? "text-blue-600" : "text-slate-400")}>{count}</span>
           </button>
         ))}
       </div>
@@ -522,26 +529,26 @@ function RuntimeStatus({ config, events, versions, records, onNavigate, current,
   return (
     <div className="space-y-4">
       <section className="grid gap-4 xl:grid-cols-[1.25fr_0.75fr]">
-        <Panel className="bg-slate-950 text-white">
+        <Panel>
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <div className="text-sm text-slate-300">当前运行周期</div>
-              <div className="mt-2 text-3xl font-semibold">{running?.shortLabel ?? activePeriod?.shortLabel ?? summary.activePeriodId}</div>
-              <div className="mt-2 text-sm text-slate-300">{current ? "工程总表与团队 OKR" : activePeriod?.label}</div>
+              <div className="text-sm text-slate-500">当前运行周期</div>
+              <div className="mt-1 text-2xl font-semibold text-slate-950">{running?.shortLabel ?? activePeriod?.shortLabel ?? summary.activePeriodId}</div>
+              <div className="mt-1 text-sm text-slate-500">{current ? "工程总表与团队 OKR" : activePeriod?.label}</div>
               {otherOpenPeriods.length > 0 && (
-                <div className="mt-2 text-sm text-slate-300">同时开放：{otherOpenPeriods.map((period) => `${period.shortLabel}（${periodStageLabel(period.status, "zh")}）`).join("、")}</div>
+                <div className="mt-1 text-sm text-slate-500">同时开放：{otherOpenPeriods.map((period) => `${period.shortLabel}（${periodStageLabel(period.status, "zh")}）`).join("、")}</div>
               )}
             </div>
             {runningStatus?<PeriodStatus status={runningStatus}/>:activePeriod && <PeriodStatus status={activePeriod.status} />}
           </div>
-          <div className="mt-8 grid gap-3 sm:grid-cols-3">
+          <div className="mt-4 grid gap-3 sm:grid-cols-3">
             <RuntimeMetric label={current?(current.id===runningId?"":current.shortLabel+" ")+"团队承接":"团队发布"} value={current?current.covered+"/"+current.teams:`${summary.publishedTeamCount}/${summary.enabledTeamCount}`} />
             <RuntimeMetric label={current?"最近变更":"最近发布"} value={current?(current.latest?formatDate(new Date(current.latest).toISOString()):"暂无"):summary.lastPublishAt ? formatDate(summary.lastPublishAt) : "暂无"} />
             <RuntimeMetric label={current?"历史快照版本":"可恢复版本"} value={String(versions.length)} />
           </div>
         </Panel>
         <Panel>
-          <div className="flex items-center gap-2"><CheckCircle2 className="h-5 w-5 text-emerald-600" /><h3 className="font-semibold text-slate-950">{reported ? `${reported.shortLabel} · 填报情况` : "数据健康"}</h3></div>
+          <h3 className="font-semibold text-slate-950">{reported ? `${reported.shortLabel} · 填报情况` : "数据健康"}</h3>
           <div className="mt-4 space-y-3">
             {reported ? <>
               <HealthRow label="未分配团队" value={reported.unassigned ?? pending?.unassigned} />
@@ -677,7 +684,7 @@ function PeriodManagement({ config, setConfig, quarters }: AdminSectionProps & {
                     key={option.to}
                     type="button"
                     onClick={() => move(period, option.to)}
-                    className={index === 0 ? "h-9 rounded-md bg-slate-950 px-3 text-sm font-medium text-white" : "h-9 rounded-md border border-border px-3 text-sm text-slate-700"}
+                    className={index === 0 ? "h-9 rounded-md bg-blue-600 px-3 text-sm font-medium text-white" : "h-9 rounded-md border border-border px-3 text-sm text-slate-700"}
                   >
                     {periodMoveLabel(period.status, option.to)}
                   </button>
@@ -804,7 +811,7 @@ function TeamStructure({ config, setConfig, personNames }: OrganizationProps) {
         <div className="flex items-center justify-between"><div><h3 className="font-semibold text-slate-950">团队层级</h3><p className="mt-1 text-xs text-slate-500">{config.teams.filter((team) => team.enabled).length} 个启用团队</p></div><button type="button" onClick={addTeam} className="grid h-8 w-8 place-items-center rounded-md border border-border text-slate-600 hover:bg-slate-50" aria-label="添加团队"><Plus className="h-4 w-4" /></button></div>
         <div className="mt-4 space-y-1">
           {orderedTeams.map(({ team, depth }) => (
-            <button key={team.id} type="button" onClick={() => setSelectedId(team.id)} className={cn("flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm", selected.id === team.id ? "bg-slate-950 text-white" : "text-slate-700 hover:bg-slate-50")} style={{ paddingLeft: 12 + depth * 18 }}>
+            <button key={team.id} type="button" onClick={() => setSelectedId(team.id)} className={cn("flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm", selected.id === team.id ? "bg-blue-50 font-medium text-blue-700" : "text-slate-700 hover:bg-slate-50")} style={{ paddingLeft: 12 + depth * 18 }}>
               <span className={cn("h-2.5 w-2.5 shrink-0 rounded-full", teamColorClass(team.color))} />
               <span className="min-w-0 flex-1 truncate">{team.name}</span>
               {!team.enabled && <span className="text-[10px] text-slate-400">停用</span>}
@@ -833,7 +840,7 @@ function TeamStructure({ config, setConfig, personNames }: OrganizationProps) {
 }
 
 function TeamRenameDialog({ teamName, value, setValue, error, disabled, onCancel, onConfirm }: { teamName: string; value: string; setValue: (value: string) => void; error: string | null; disabled: boolean; onCancel: () => void; onConfirm: () => void }) {
-  return <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/40 px-4" role="dialog" aria-modal="true" aria-label={`修改 ${teamName} 名称`}><div className="w-full max-w-md rounded-xl border border-amber-200 bg-white p-6 shadow-2xl"><div className="flex items-start gap-3"><div className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-amber-100 text-amber-700"><AlertTriangle className="h-5 w-5" /></div><div><h3 className="text-lg font-semibold text-slate-950">确认修改团队名称</h3><p className="mt-2 text-sm leading-6 text-slate-600">将 <strong>{teamName}</strong> 修改为新名称。团队层级、成员与负责人归属会同步更新，旧名称会保留为历史数据别名。</p></div></div><label className="mt-5 block"><span className="text-xs font-medium text-slate-600">新团队名称</span><input autoFocus value={value} placeholder={`当前名称：${teamName}`} onChange={(event) => setValue(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !disabled) onConfirm(); }} className="mt-2 h-10 w-full rounded-md border border-border px-3 text-sm outline-none focus:border-amber-400" /></label>{error && <p className="mt-2 text-xs text-rose-600">{error}</p>}<p className="mt-3 text-xs leading-5 text-slate-500">确认后仍需点击页面顶部“保存修改”才会生效。</p><div className="mt-5 flex justify-end gap-2"><button type="button" onClick={onCancel} className="h-9 rounded-md border border-border px-4 text-sm font-medium text-slate-700">取消</button><button type="button" onClick={onConfirm} disabled={disabled} className="h-9 rounded-md bg-amber-600 px-4 text-sm font-medium text-white disabled:cursor-not-allowed disabled:bg-slate-300">确认修改名称</button></div></div></div>;
+  return <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/40 px-4" role="dialog" aria-modal="true" aria-label={`修改 ${teamName} 名称`}><div className="w-full max-w-md rounded-xl border border-amber-200 bg-white p-6 shadow-2xl"><div className="flex items-start gap-3"><div className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-amber-100 text-amber-700"><AlertTriangle className="h-5 w-5" /></div><div><h3 className="text-lg font-semibold text-slate-950">确认修改团队名称</h3><p className="mt-2 text-sm leading-6 text-slate-600">将 <strong>{teamName}</strong> 修改为新名称。团队层级、成员与负责人归属会同步更新，旧名称会保留为历史数据别名。</p></div></div><label className="mt-5 block"><span className="text-xs font-medium text-slate-600">新团队名称</span><input autoFocus value={value} placeholder={`当前名称：${teamName}`} onChange={(event) => setValue(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !disabled) onConfirm(); }} className="mt-2 h-10 w-full rounded-md border border-border px-3 text-sm outline-none focus:border-amber-400" /></label>{error && <p className="mt-2 text-xs text-rose-600">{error}</p>}<p className="mt-3 text-xs leading-5 text-slate-500">确认后仍需点击“保存修改”才会生效。</p><div className="mt-5 flex justify-end gap-2"><button type="button" onClick={onCancel} className="h-9 rounded-md border border-border px-4 text-sm font-medium text-slate-700">取消</button><button type="button" onClick={onConfirm} disabled={disabled} className="h-9 rounded-md bg-amber-600 px-4 text-sm font-medium text-white disabled:cursor-not-allowed disabled:bg-slate-300">确认修改名称</button></div></div></div>;
 }
 
 function TeamDeleteDialog({ teamName, confirmation, setConfirmation, onCancel, onConfirm }: { teamName: string; confirmation: string; setConfirmation: (value: string) => void; onCancel: () => void; onConfirm: () => void }) {
@@ -911,9 +918,9 @@ function MemberAccess({ config, setConfig, personNames, accountsOnly }: Organiza
         <label className="relative mt-4 block"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索姓名、邮箱、团队" className="h-9 w-full rounded-md border border-border pl-9 pr-3 text-sm outline-none focus:border-blue-400" /></label>
         <div ref={memberListRef} className="mt-3 max-h-[620px] space-y-1 overflow-y-auto">
           {visibleUsers.map(({ user, index }) => (
-            <button key={`${user.email}-${index}`} type="button" onClick={() => setSelectedIndex(index)} className={cn("flex w-full items-center gap-3 rounded-md px-3 py-2 text-left", selectedIndex === index ? "bg-slate-950 text-white" : "hover:bg-slate-50")}>
+            <button key={`${user.email}-${index}`} type="button" onClick={() => setSelectedIndex(index)} className={cn("flex w-full items-center gap-3 rounded-md px-3 py-2 text-left", selectedIndex === index ? "bg-blue-50 text-blue-700" : "hover:bg-slate-50")}>
               <UserAvatar name={personNames[user.email]?.zh || user.displayName || user.email} enabled={user.enabled} />
-              <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{adminUserLabel(user, personNames)}</span><span className={cn("block truncate text-xs", selectedIndex === index ? "text-slate-300" : "text-slate-500")}>{userRoleSummary(user)}{!accountsOnly && " · " + (user.teams.join("、") || "全部团队")}</span></span>
+              <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{adminUserLabel(user, personNames)}</span><span className={cn("block truncate text-xs", selectedIndex === index ? "text-blue-600" : "text-slate-500")}>{userRoleSummary(user)}{!accountsOnly && " · " + (user.teams.join("、") || "全部团队")}</span></span>
             </button>
           ))}
           {visibleUsers.length === 0 && <EmptyState text="没有匹配成员" />}
@@ -1012,7 +1019,7 @@ function MemberImportDialog({ config, onCancel, onApply }: { config: AdminConfig
 
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
           <p className="text-xs text-slate-500">
-            {preview.rows.length > 0 ? `将新增 ${preview.addCount} 人、更新 ${preview.updateCount} 人。确认后仍需点击顶部“保存修改”才会生效。` : "粘贴内容后会在这里显示导入预览。"}
+            {preview.rows.length > 0 ? `将新增 ${preview.addCount} 人、更新 ${preview.updateCount} 人。确认后仍需点击“保存修改”才会生效。` : "粘贴内容后会在这里显示导入预览。"}
           </p>
           <div className="flex gap-2">
             <button type="button" onClick={onCancel} className="h-9 rounded-md border border-border px-4 text-sm font-medium text-slate-700">取消</button>
@@ -1049,7 +1056,7 @@ function RecoveryAudit({ config, events, versions, busy, onRollback }: { config:
     <div className="space-y-4">
       <Panel>
         <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold text-slate-950">版本恢复</h3><p className="mt-1 text-sm text-muted-foreground">先查看回滚会恢复、删除或修改哪些记录，再执行操作。</p></div>{config.settings.backupExportEnabled && <a href="/api/admin/backup" className="inline-flex h-9 items-center gap-2 rounded-md border border-border px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"><Download className="h-4 w-4" />导出完整备份</a>}</div>
-        <div className="mt-4 flex flex-wrap gap-2"><FilterSelect value={teamFilter} onChange={setTeamFilter} options={["all", ...config.teams.map((team) => team.name)]} allLabel="全部团队" /><FilterSelect value={periodFilter} onChange={setPeriodFilter} options={["all", ...config.periods.map((period) => period.id)]} allLabel="全部周期" /></div>
+        <div className="mt-4 flex flex-wrap gap-2"><FilterSelect value={teamFilter} onChange={setTeamFilter} options={["all", ...config.teams.map((team) => team.name)]} allLabel="全部团队" /><FilterSelect value={periodFilter} onChange={setPeriodFilter} options={["all", ...new Set([...config.periods.map((period) => period.id), ...versions.map((version) => version.periodId)])]} allLabel="全部周期" optionLabel={(id) => periodLabel(config, id)} /></div>
         <div className="mt-4 overflow-hidden rounded-lg border border-border">
           {visibleVersions.slice(0, 30).map((version) => (
             <div key={version.id} className="grid items-center gap-3 border-t border-border px-4 py-3 text-sm first:border-t-0 md:grid-cols-[145px_160px_1fr_auto]">
@@ -1063,7 +1070,7 @@ function RecoveryAudit({ config, events, versions, busy, onRollback }: { config:
       {inspection && <VersionInspection inspection={inspection} busy={busy} onClose={() => setInspection(null)} onRollback={() => onRollback(inspection.version)} />}
 
       <Panel>
-        <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold text-slate-950">操作记录</h3><p className="mt-1 text-sm text-muted-foreground">保留登录、配置、发布和回滚行为。</p></div><FilterSelect value={eventFilter} onChange={setEventFilter} options={["all", "config.update", "publish", "rollback", "login"]} allLabel="全部操作" /></div>
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold text-slate-950">操作记录</h3><p className="mt-1 text-sm text-muted-foreground">保留登录、配置、发布和回滚行为。</p></div><FilterSelect value={eventFilter} onChange={setEventFilter} options={["all", "config.update", "publish", "rollback", "login"]} allLabel="全部操作" optionLabel={(type) => eventTypeLabel(type as AdminEvent["type"])} /></div>
         <div className="mt-4 divide-y divide-border rounded-lg border border-border">{visibleEvents.slice(0, 50).map((event) => <EventRow key={event.id} event={event} />)}{visibleEvents.length === 0 && <EmptyState text="暂无操作记录" />}</div>
       </Panel>
     </div>
@@ -1085,18 +1092,18 @@ function VersionInspection({ inspection, busy, onClose, onRollback }: { inspecti
   );
 }
 
-function SettingsDrawer({ config, setConfig, system, onClose }: AdminSectionProps & { system: SystemInfo | null; onClose: () => void }) {
+function SettingsDrawer({ config, setConfig, system, saved, revision, onClose }: AdminSectionProps & { saved?: AdminEvent; revision: number; system: SystemInfo | null; onClose: () => void }) {
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/30" role="dialog" aria-modal="true" aria-label="高级设置">
       <button type="button" className="min-w-0 flex-1" onClick={onClose} aria-label="关闭设置" />
-      <div className="h-full w-full max-w-md overflow-y-auto bg-white p-6 shadow-2xl">
+      <div className="h-full w-full max-w-md overflow-y-auto bg-white p-6 pb-24 shadow-2xl">
         <div className="flex items-start justify-between gap-3"><div><h2 className="text-xl font-semibold text-slate-950">高级设置</h2><p className="mt-1 text-sm text-muted-foreground">低频功能开关和只读运行信息。</p></div><button type="button" onClick={onClose} className="grid h-8 w-8 place-items-center rounded-md hover:bg-slate-50" aria-label="关闭"><X className="h-4 w-4" /></button></div>
         <div className="mt-6 space-y-5">
           <SelectField label="默认语言" value={config.settings.defaultLanguage} options={["zh", "en"]} optionLabel={(value) => value === "zh" ? "中文" : "English"} onChange={(defaultLanguage) => setConfig({ ...config, settings: { ...config.settings, defaultLanguage: defaultLanguage as "zh" | "en" } })} />
           <SettingToggle label="公开页显示编辑入口" description="有权限的用户会看到编辑入口。" checked={config.settings.showEditLinks} onChange={(showEditLinks) => setConfig({ ...config, settings: { ...config.settings, showEditLinks } })} />
           <SettingToggle label="允许周进度更新" description="负责人可以填写 actual、进度、风险和证据。" checked={config.settings.allowProgressNotes} onChange={(allowProgressNotes) => setConfig({ ...config, settings: { ...config.settings, allowProgressNotes } })} />
           <details className="rounded-lg border border-border p-4"><summary className="cursor-pointer text-sm font-medium text-slate-900">备份导出策略</summary><div className="mt-3"><SettingToggle label="允许管理员导出完整备份" description="导出包含配置、快照、草稿、进度记录和审计事件。" checked={config.settings.backupExportEnabled} onChange={(backupExportEnabled) => setConfig({ ...config, settings: { ...config.settings, backupExportEnabled } })} /></div></details>
-          <div className="rounded-lg bg-slate-50 p-4"><div className="text-xs font-semibold uppercase tracking-wide text-slate-500">运行信息</div><dl className="mt-3 space-y-2 text-sm"><InfoRow label="应用版本" value={`v${system?.appVersion ?? "-"}`} /><InfoRow label="存储" value={system?.storageMode === "firestore" ? "Firestore" : "本地 JSON"} /><InfoRow label="配置 revision" value={String(config.revision)} /></dl><p className="mt-3 text-xs leading-5 text-slate-500">密钥、OAuth 和安全边界继续由环境变量与部署配置维护。</p></div>
+          <div className="rounded-lg bg-slate-50 p-4"><div className="text-xs font-semibold uppercase tracking-wide text-slate-500">运行信息</div><dl className="mt-3 space-y-2 text-sm"><InfoRow label="系统版本" value={`v${system?.appVersion ?? "-"}`} /><InfoRow label="存储" value={system?.storageMode === "firestore" ? "Firestore" : "本地 JSON"} /><InfoRow label="最近配置变更" value={saved ? `${formatDate(saved.createdAt)} · ${saved.actor}` : "暂无记录"} /><InfoRow label="配置序号" value={`#${revision}`} /></dl><p className="mt-3 text-xs leading-5 text-slate-500">配置每保存一次，序号加 1。系统版本只随发布上线变化，与它无关。</p><p className="mt-3 text-xs leading-5 text-slate-500">密钥、OAuth 和安全边界继续由环境变量与部署配置维护。</p></div>
         </div>
       </div>
     </div>
@@ -1104,11 +1111,11 @@ function SettingsDrawer({ config, setConfig, system, onClose }: AdminSectionProp
 }
 
 function LoginPanel({ sessionEmail, iapMode, token, setToken, busy, error, showEmergencyToken, onLogin }: { sessionEmail?: string | null; iapMode: boolean; token: string; setToken: (value: string) => void; busy: boolean; error: string; showEmergencyToken: boolean; onLogin: () => void }) {
-  return <div className="mx-auto mt-20 max-w-md rounded-xl border border-border bg-white p-7 shadow-subtle"><div className="grid h-11 w-11 place-items-center rounded-md bg-slate-950 text-white"><Lock className="h-5 w-5" /></div><h1 className="mt-4 text-2xl font-semibold text-slate-950">OKR 运行控制台</h1><p className="mt-2 text-sm leading-6 text-muted-foreground">{iapMode ? "当前公司账号没有系统管理员权限，请联系其他管理员开通。" : "使用系统管理员账号进入；紧急 Token 只在本地或显式开启时显示。"}</p>{!iapMode && <button type="button" onClick={() => void signIn("google")} className="mt-5 inline-flex h-10 w-full items-center justify-center rounded-md bg-slate-950 px-4 text-sm font-medium text-white hover:bg-slate-800">使用 Google 登录</button>}{sessionEmail && <div className="mt-3 rounded-md bg-slate-50 px-3 py-2 text-xs text-slate-500">当前账号：{sessionEmail}</div>}{showEmergencyToken && <details className="mt-5 rounded-lg border border-border p-4"><summary className="cursor-pointer text-sm font-medium text-slate-700">紧急管理员 Token</summary><input type="password" value={token} onChange={(event) => setToken(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void onLogin(); }} className="mt-3 h-10 w-full rounded-md border border-border px-3 text-sm outline-none focus:border-blue-400" />{error && <div className="mt-2 text-sm text-rose-600">{error}</div>}<button type="button" onClick={onLogin} disabled={busy || !token.trim()} className="mt-3 h-9 w-full rounded-md bg-blue-600 text-sm font-medium text-white disabled:bg-slate-300">登录</button></details>}</div>;
+  return <div className="mx-auto mt-20 max-w-md rounded-xl border border-border bg-white p-7 shadow-subtle"><div className="grid h-11 w-11 place-items-center rounded-md bg-slate-950 text-white"><Lock className="h-5 w-5" /></div><h1 className="mt-4 text-2xl font-semibold text-slate-950">OKR 管理后台</h1><p className="mt-2 text-sm leading-6 text-muted-foreground">{iapMode ? "当前公司账号没有系统管理员权限，请联系其他管理员开通。" : "使用系统管理员账号进入；紧急 Token 只在本地或显式开启时显示。"}</p>{!iapMode && <button type="button" onClick={() => void signIn("google")} className="mt-5 inline-flex h-10 w-full items-center justify-center rounded-md bg-slate-950 px-4 text-sm font-medium text-white hover:bg-slate-800">使用 Google 登录</button>}{sessionEmail && <div className="mt-3 rounded-md bg-slate-50 px-3 py-2 text-xs text-slate-500">当前账号：{sessionEmail}</div>}{showEmergencyToken && <details className="mt-5 rounded-lg border border-border p-4"><summary className="cursor-pointer text-sm font-medium text-slate-700">紧急管理员 Token</summary><input type="password" value={token} onChange={(event) => setToken(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void onLogin(); }} className="mt-3 h-10 w-full rounded-md border border-border px-3 text-sm outline-none focus:border-blue-400" />{error && <div className="mt-2 text-sm text-rose-600">{error}</div>}<button type="button" onClick={onLogin} disabled={busy || !token.trim()} className="mt-3 h-9 w-full rounded-md bg-blue-600 text-sm font-medium text-white disabled:bg-slate-300">登录</button></details>}<a href="/my" className="mt-5 inline-flex items-center gap-1 text-sm text-blue-700 hover:underline"><ArrowLeft className="h-4 w-4" />返回 OKR</a></div>;
 }
 
-function AdminFrame({ children }: { children: React.ReactNode }) { return <div className="min-h-screen bg-slate-50 px-4 py-5 sm:px-6">{children}</div>; }
-function LoadingCard() { return <div className="mx-auto max-w-7xl rounded-lg border border-border bg-white p-8 text-sm text-slate-500">加载管理后台...</div>; }
+function AdminFrame({ children }: { children: React.ReactNode }) { return <div className="min-h-screen bg-slate-50">{children}</div>; }
+function LoadingCard() { return <div role="status" className="p-8 text-center text-sm text-slate-500">正在打开管理后台…</div>; }
 function Panel({ children, className }: { children: React.ReactNode; className?: string }) { return <section className={cn("rounded-xl border border-border bg-white p-5 shadow-subtle", className)}>{children}</section>; }
 
 function MessageBanner({ message, onClose }: { message: { tone: "success" | "error" | "info"; text: string }; onClose: () => void }) {
@@ -1119,9 +1126,9 @@ function StatusBadge({ children, tone }: { children: React.ReactNode; tone: "neu
   return <span className={cn("inline-flex rounded-full px-2.5 py-1 text-xs font-medium", tone === "neutral" && "bg-slate-100 text-slate-600", tone === "green" && "bg-emerald-100 text-emerald-700", tone === "amber" && "bg-amber-100 text-amber-800", tone === "blue" && "bg-blue-100 text-blue-700", tone === "rose" && "bg-rose-100 text-rose-700")}>{children}</span>;
 }
 
-function RuntimeMetric({ label, value }: { label: string; value: string }) { return <div className="rounded-lg bg-white/10 px-3 py-3"><div className="text-xs text-slate-300">{label}</div><div className="mt-1 text-lg font-semibold">{value}</div></div>; }
+function RuntimeMetric({ label, value }: { label: string; value: string }) { return <div className="rounded-lg bg-slate-50 px-3 py-2.5"><div className="text-xs text-slate-500">{label}</div><div className="mt-1 text-lg font-semibold text-slate-900">{value}</div></div>; }
 function HealthRow({ label, value }: { label: string; value?: number }) { return <div className="flex items-center justify-between gap-3"><span className="text-sm text-slate-600">{label}</span><StatusBadge tone={value === undefined ? "neutral" : value > 0 ? "amber" : "green"}>{value ?? "—"}</StatusBadge></div>; }
-function EventRow({ event }: { event: AdminEvent }) { return <div className="grid gap-2 px-4 py-3 text-sm md:grid-cols-[145px_120px_1fr]"><span className="text-slate-500">{formatDate(event.createdAt)}</span><span className={event.status === "ok" ? "text-emerald-700" : "text-rose-700"}>{eventTypeLabel(event.type)}</span><span className="text-slate-800">{event.message}</span></div>; }
+function EventRow({ event }: { event: AdminEvent }) { return <div className="grid gap-2 px-4 py-3 text-sm md:grid-cols-[110px_80px_minmax(0,1fr)_auto]"><span className="tabular-nums text-slate-500">{formatDate(event.createdAt)}</span><span className={event.status === "ok" ? "text-emerald-700" : "text-rose-700"}>{eventTypeLabel(event.type)}{event.status === "error" && "失败"}</span><span className="break-words text-slate-800">{adminEventText(event)}</span><span className="text-slate-500">{event.actor}</span></div>; }
 function EmptyState({ text }: { text: string }) { return <div className="px-4 py-8 text-center text-sm text-muted-foreground">{text}</div>; }
 function PeriodStatus({ status }: { status: AdminPeriod["status"] }) {
   const tone = ({ planned: "neutral", setting: "blue", active: "green", closing: "amber", locked: "neutral" } as const)[status];
@@ -1146,8 +1153,8 @@ function DiffMetric({ label, value, tone }: { label: string; value: number; tone
 
 function TextField({ label, value, onChange, hint, disabled = false }: { label: string; value: string; onChange: (value: string) => void; hint?: string; disabled?: boolean }) { return <label className="block"><span className="text-xs font-medium text-slate-500">{label}</span><input value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-border px-3 text-sm outline-none focus:border-blue-400 disabled:bg-slate-50 disabled:text-slate-500" />{hint && <span className="mt-1 block text-xs leading-5 text-slate-500">{hint}</span>}</label>; }
 function SelectField({ label, value, options, onChange, placeholder, allowEmpty = false, optionLabel }: { label: string; value: string; options: string[]; onChange: (value: string) => void; placeholder?: string; allowEmpty?: boolean; optionLabel?: (value: string, index: number) => string }) { return <label className="block"><span className="text-xs font-medium text-slate-500">{label}</span><select value={value} onChange={(event) => onChange(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-border bg-white px-3 text-sm outline-none focus:border-blue-400">{allowEmpty && <option value="">{placeholder ?? "未选择"}</option>}{!allowEmpty && placeholder && !value && <option value="">{placeholder}</option>}{options.map((option, index) => <option key={`${option}-${index}`} value={option}>{optionLabel ? optionLabel(option, index) : option}</option>)}</select></label>; }
-function FilterSelect({ value, onChange, options, allLabel }: { value: string; onChange: (value: string) => void; options: string[]; allLabel: string }) { return <select value={value} onChange={(event) => onChange(event.target.value)} className="h-9 rounded-md border border-border bg-white px-3 text-sm outline-none focus:border-blue-400">{options.map((option) => <option key={option} value={option}>{option === "all" ? allLabel : option}</option>)}</select>; }
-function SegmentButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) { return <button type="button" onClick={onClick} className={cn("inline-flex h-9 items-center gap-2 rounded-md px-3 text-sm font-medium", active ? "bg-slate-950 text-white" : "text-slate-600 hover:bg-slate-50")}>{children}</button>; }
+function FilterSelect({ value, onChange, options, allLabel, optionLabel }: { optionLabel?: (value: string) => string; value: string; onChange: (value: string) => void; options: string[]; allLabel: string }) { return <select value={value} onChange={(event) => onChange(event.target.value)} className="h-9 rounded-md border border-border bg-white px-3 text-sm outline-none focus:border-blue-400">{options.map((option) => <option key={option} value={option}>{option === "all" ? allLabel : optionLabel?.(option) ?? option}</option>)}</select>; }
+function SegmentButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) { return <button type="button" onClick={onClick} className={cn("inline-flex h-9 items-center gap-2 rounded-md px-3 text-sm font-medium", active ? "bg-blue-50 text-blue-700" : "text-slate-600 hover:bg-slate-50")}>{children}</button>; }
 function SettingToggle({ label, description, checked, onChange }: { label: string; description: string; checked: boolean; onChange: (checked: boolean) => void }) { return <label className="flex cursor-pointer items-start justify-between gap-4"><span><span className="block text-sm font-medium text-slate-900">{label}</span><span className="mt-1 block text-xs leading-5 text-slate-500">{description}</span></span><input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} className="mt-1 h-4 w-4 rounded border-border" /></label>; }
 function InfoRow({ label, value }: { label: string; value: string }) { return <div className="flex items-center justify-between gap-3"><dt className="text-slate-500">{label}</dt><dd className="font-medium text-slate-800">{value}</dd></div>; }
 function UserAvatar({ name, enabled }: { name: string; enabled: boolean }) { const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("") || "U"; return <div className={cn("grid h-9 w-9 shrink-0 place-items-center rounded-full text-xs font-semibold text-white", enabled ? "bg-blue-600" : "bg-slate-300")}>{initials}</div>; }
