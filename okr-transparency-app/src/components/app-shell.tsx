@@ -6,7 +6,7 @@ import {useContext} from "react";
 import Image from "next/image";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { signIn, signOut, useSession } from "next-auth/react";
-import { BarChart3, BriefcaseBusiness, GitBranch, Search, Table2, UserRound, Users } from "lucide-react";
+import { BarChart3, BriefcaseBusiness, GitBranch, Search, Settings, Table2, UserRound, Users } from "lucide-react";
 import { useAppIdentity } from "@/components/auth-provider";
 import { APP_VERSION } from "@/lib/app-version";
 import { quarterHref } from "@/app/engineering/model";
@@ -38,6 +38,8 @@ export function AppShell({
   const { data: session } = useSession();
   const currentEmail = identity.mode === "iap" ? identity.email : session?.user?.email;
   const preview = identity.preview;
+  // In the workspace the simulated role counts, not the account behind it.
+  const admin = ctx ? ctx.manager : identity.admin;
   const engineering = preview || identity.engineering;
   const zh = lang === "zh";
   const onBoard = pathname === "/engineering";
@@ -126,6 +128,9 @@ export function AppShell({
                 >
                   <Search size={18} />
                 </Link>
+                {admin && <Link className={styles.admin} href="/admin" prefetch={false} onNavigate={guardNavigation(!zh)}>
+                  <Settings size={16} />{zh ? "管理后台" : "Admin"}
+                </Link>}
               </>
             )}
             <LanguageToggle current={lang} choose={next => {
@@ -145,7 +150,7 @@ export function AppShell({
                 <div>
                   <small>{accountLabel} · v{APP_VERSION}</small>
                   {ctx && [["period","季度管理","Quarters"],...(preview?[["identity","切换模拟身份","Switch local role"]]:[]),["log","变更历史","History"],["guide","如何填写 OKR","Guide"]].map(([id,cn,en])=><button key={id} onClick={e=>{e.currentTarget.closest("details")?.removeAttribute("open");ctx.open(id)}}>{zh?cn:en}</button>)}
-                  {ctx?.manager&&<Link href="/admin" prefetch={false}>{zh?"管理后台":"Admin"}</Link>}
+                  {admin&&<Link className={styles.adminItem} href="/admin" prefetch={false} onNavigate={guardNavigation(!zh)}>{zh?"管理后台":"Admin"}</Link>}
                   {calendar?.defaultId&&!ctx&&<a href={"/engineering?period="+calendar.defaultId}>{zh?"返回季度工作区":"Quarter workspace"}</a>}
                   {!engineering && identity.mode === "authjs" && (
                     currentEmail
