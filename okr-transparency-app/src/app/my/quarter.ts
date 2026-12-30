@@ -25,6 +25,19 @@ export function actionQuarterStage(row: ActionQuarter): "planning" | "active" | 
   return "archived";
 }
 
+/**
+ * The quarter whose OKRs can already be written while the site still opens on the one before the workspace.
+ * `shown` is the quarter on screen. Archived quarters are looked up on purpose and stay as they are.
+ */
+export function quarterToPlan(periods: ActionQuarter[], shown?: string | null) {
+  const row = shown ? periods.find(p => p.id === shown) : undefined;
+  if (row && (row.source === "workspace" || actionQuarterStage(row) !== "active")) return undefined;
+  const own = periods.filter(p => p.source === "workspace");
+  // Once a workspace quarter has started, the site opens there by itself.
+  if (own.some(p => p.status !== "setting")) return undefined;
+  return own.sort((a, b) => a.id.localeCompare(b.id))[0];
+}
+
 export function actionQuarterCaption(row: ActionQuarter, english: boolean) {
   // Closing decides whether goals can still change, so it is not shown as in progress.
   if (quarterStatusOf(row) === "closing") return english ? "Closing" : "收尾中";
