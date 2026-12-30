@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { CalendarDays, Check, ChevronDown, ExternalLink, Link2, X } from "lucide-react";
+import { CalendarDays, Check, ChevronDown, Link2, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
 import { MemberName } from "./member-name";
@@ -68,7 +68,16 @@ export function OkrDetailDrawer({
     note.objectiveId === noteTarget.okr_id
   ) : [];
   const title = record.kr || record.objective;
-  const fullHref = okrDetailHref(record.okr_id, selectedPeriod, lang);
+  // Related items and copied links open in this drawer. Language stays out of them.
+  const drawerHref = (okrId: string) => {
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete("lang");
+    params.set("period", selectedPeriod);
+    if (!params.get("team")) params.set("team", record.team);
+    params.set("detail", okrId);
+    return `${pathname}?${params}`;
+  };
+  const ownHref = drawerHref(record.okr_id);
   const populatedDetailFields = getPopulatedOkrDetailFields(record);
 
   function close() {
@@ -80,7 +89,7 @@ export function OkrDetailDrawer({
 
   async function copyLink() {
     try {
-      const url = new URL(fullHref, window.location.origin);
+      const url = new URL(ownHref, window.location.origin);
       await navigator.clipboard.writeText(url.toString());
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
@@ -119,21 +128,13 @@ export function OkrDetailDrawer({
             </button>
           </div>
 
-          <div className="mt-4 grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
+          <div className="mt-4 grid grid-cols-3 gap-3 text-sm">
             <Metric label={t(lang, "owner")} value={<MemberName href={ownerHref}>{ownerLabels[record.okr_id] ?? record.owner}</MemberName>} />
             <Metric label={lang === "zh" ? "完成度" : "Completion"} value={completion(record.score, lang)} />
             <Metric label={t(lang, "updated")} value={record.last_update || t(lang, "notUpdated")} />
-            <Metric label="OKR ID" value={record.okr_id} />
           </div>
 
           <div className="mt-4 flex flex-wrap gap-2">
-            <Link
-              href={fullHref}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              {copy.openFullPage}
-            </Link>
             <button
               type="button"
               onClick={() => void copyLink()}
@@ -154,7 +155,7 @@ export function OkrDetailDrawer({
               progressNotes={notes}
               fallbackNote={record.risks || (lang === "en" ? "Add this week's progress." : "填写本周进展。")}
               defaultStatus={record.confidence}
-              fullHistoryHref={fullHref}
+              fullHistoryHref={okrDetailHref(record.okr_id, selectedPeriod, lang)}
               lang={lang}
               key={record.okr_id}
               currentRisks={record.risks}
@@ -230,7 +231,7 @@ export function OkrDetailDrawer({
               parent && (
                 <>
                   <SectionTitle title={copy.parentObjective} />
-                  <RelatedRecord record={parent} period={selectedPeriod} lang={lang} />
+                  <RelatedRecord record={parent} href={drawerHref(parent.okr_id)} lang={lang} />
                 </>
               )
             ) : (
@@ -242,7 +243,7 @@ export function OkrDetailDrawer({
                   </div>
                 ) : (
                   <div className="divide-y divide-border rounded-md border border-border">
-                    {children.map((child) => <RelatedRecord key={child.okr_id} record={child} period={selectedPeriod} lang={lang} />)}
+                    {children.map((child) => <RelatedRecord key={child.okr_id} record={child} href={drawerHref(child.okr_id)} lang={lang} />)}
                   </div>
                 )}
               </>
@@ -301,9 +302,9 @@ function CompactField({ label, value, lang, localized }: { label: string; value:
   );
 }
 
-function RelatedRecord({ record, period, lang }: { record: OkrRecord; period: string; lang: Lang }) {
+function RelatedRecord({ record, href, lang }: { record: OkrRecord; href: string; lang: Lang }) {
   return (
-    <Link href={okrDetailHref(record.okr_id, period, lang)} className="block px-3 py-3 hover:bg-slate-50">
+    <Link href={href} scroll={false} prefetch={false} className="block px-3 py-3 hover:bg-slate-50">
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone="blue">{record.kr ? "KR" : "Objective"}</Badge>
         <ConfidenceBadge value={record.confidence} />
@@ -338,7 +339,6 @@ function statusLabel(status: ConfidenceLevel, lang: Lang) {
 
 const zh = {
   close: "关闭详情",
-  openFullPage: "打开完整页",
   copyLink: "复制链接",
   copied: "已复制",
   weeklyHistory: "周进展历史",
@@ -354,7 +354,6 @@ const zh = {
 
 const en = {
   close: "Close details",
-  openFullPage: "Open full page",
   copyLink: "Copy link",
   copied: "Copied",
   weeklyHistory: "Weekly Progress History",

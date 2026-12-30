@@ -141,11 +141,18 @@ export default function MyActions({ ctx }) {
   const primaryButton = "inline-flex h-9 items-center rounded-md bg-blue-600 px-3 text-sm font-medium text-white hover:bg-blue-700";
   // Someone who hands the team over later in the quarter can no longer save its plan.
   const planUnit = ctx.tl ? ctx.team : ctx.home;
-  const planned = leads.every(t => rows.some(g => g.home===t.id && !g.terminated));
+  const unplanned = leads.filter(t => !rows.some(g => g.home===t.id && !g.terminated));
+  const planned = !unplanned.length;
   const accepted = mine.filter(g => g.exempt).length;
   const planning = ctx.db.stage === "setting";
   const homeless = !ctx.viewer && !manager && !ctx.canPlan && !ctx.memberUnits.length;
+  // Once the quarter runs, updates take the place of the planning hints. Whoever has not written anything is still told.
+  const toPlan = tl && !planning && ctx.editable && ctx.thisMonth===1 ? unplanned.filter(t => ctx.leadsNow(t.id)) : [];
+  const unwritten = !tl && ctx.editable && ctx.memberUnits.length > 0 && !mine.some(g => !g.terminated);
   const ownTeamReady = ctx.memberUnits.some(t => rows.some(g => g.team===t.id && !g.terminated && !needsTeam(g)));
+  const writeHint = ownTeamReady
+    ? text(`你在 ${ctx.periodLabel} 还没有 OKR。可以新增个人 OKR，优先对齐本组目标。`,`You have no OKRs for ${ctx.periodLabel} yet. You can add personal OKRs and align them with your team first.`)
+    : text(`你在 ${ctx.periodLabel} 还没有 OKR，本组目标也还没发布。可以先写个人 OKR，对齐工程总表或稍后再对齐。`,`You have no OKRs for ${ctx.periodLabel} yet, and your team has not published either. You can write personal OKRs now and align them with the master, or align them later.`);
 
   const header = <header className={s.header}>
       <span className={s.avatar} aria-hidden>{teamInitials(name)}</span>
@@ -197,6 +204,11 @@ export default function MyActions({ ctx }) {
       onClick={()=>{ctx.setTab("monthly");ctx.setMonth(item.month);setTab(planner?"updates":"followup")}}>
       <span>{text(`${monthName(item.month)}还有 ${item.count} 条未填`,`${item.count} not filed for ${monthName(item.month)}`)}</span>
       <span className="font-medium">{text("去补填","File now")}</span>
+    </button>)}
+    {toPlan.map(team=><button key={team.id} className="mb-3 flex w-full items-center justify-between rounded-lg border border-blue-200 bg-blue-50 px-5 py-3 text-sm text-blue-900"
+      onClick={()=>open("new","",{unit:team.id})}>
+      <span>{text(`${team.name} 还没有发布 ${ctx.periodLabel} 的团队 OKR`,`${team.name} has not published its team OKRs for ${ctx.periodLabel}`)}</span>
+      <span className="font-medium text-blue-700">{text("去制定","Plan now")}</span>
     </button>)}
     {claimable > 0 && <button className="mb-3 flex w-full items-center justify-between rounded-lg border border-border bg-white px-5 py-3 text-sm text-slate-700"
       onClick={()=>open("pick","",{unit:leads.find(t=>t.id===ctx.team?.id)?.id || leads[0].id})}>
@@ -265,7 +277,9 @@ export default function MyActions({ ctx }) {
         <span className="text-blue-700">{text("查看草稿","Review draft")}</span>
       </button>)):!tasks.length && <div className="px-5 py-7 text-center text-sm text-muted-foreground">{briefing
         ? text("暂无待决策、风险或待复核事项。","No decisions, risks or reviews to follow up.")
-        : !overview && active.id==="followup" ? <>{!planning ? ctx.missed.some(m => m.month===ctx.reportMonth) ? text("其余 KR 都已更新。","Everything else is up to date.") : ctx.month>ctx.thisMonth ? text(`${monthLabel}还没开始。`,`${monthLabel} has not started yet.`) : text(`${monthLabel}没有需要你填写的 KR。`,`No updates due from you for ${monthLabel}.`)
+        : !overview && active.id==="followup" ? <>{!planning ? ctx.missed.some(m => m.month===ctx.reportMonth) ? text("其余 KR 都已更新。","Everything else is up to date.") : ctx.month>ctx.thisMonth ? text(`${monthLabel}还没开始。`,`${monthLabel} has not started yet.`)
+          : unwritten ? writeHint
+          : text(`${monthLabel}没有需要你填写的 KR。`,`No updates due from you for ${monthLabel}.`)
           : homeless || ctx.viewer ? text("季度正在制定，开始执行后才需要更新进展。","The quarter is being planned. Progress is due once it starts.")
           : tl && planned ? text(`${ctx.periodLabel} 的团队 OKR 已发布，开始执行前都可以修改。`,`Your team OKRs for ${ctx.periodLabel} are published. You can change them until the quarter starts.`)
           : tl && planUnit ? text(`${ctx.periodLabel} 正在制定，请先写团队 OKR 并对齐工程总表。`,`${ctx.periodLabel} is being planned. Write your team OKRs and align them with the master first.`)
@@ -273,6 +287,7 @@ export default function MyActions({ ctx }) {
           : text(`${ctx.periodLabel} 正在制定，本组目标还没发布。可以先写个人 OKR，对齐工程总表或稍后再对齐。`,`${ctx.periodLabel} is being planned and your team has not published yet. You can write your personal OKRs now and align them with the master, or align them later.`)}
           {!!ownIssues.length && <button className="ml-2 text-blue-700" onClick={()=>setTab("issues")}>{text("查看仍需处理的事项","View open issues")}</button>}</>
         : teamFollowup ? text(`${monthLabel}没有需要跟进的组员事项。`,`No team follow-up needed for ${monthLabel}.`)
+        : active.id==="owned" && unwritten ? writeHint
         : text("当前没有待办事项。","No tasks in this view.")}</div>}
       <section>{teamFollowup ? [...groups].map(([owner, items]) => {
         const ordered = items.sort((a,b) => priority(a)-priority(b));

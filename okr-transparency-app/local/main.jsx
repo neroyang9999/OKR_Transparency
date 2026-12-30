@@ -474,7 +474,8 @@ function App(){
       window.scrollTo(0,0)
       return
     }
-    const back=modal&&['recent','meeting','batch','quick','drafts'].includes(modal.kind)?modal:modal?.back
+    // A form or a KR opened from someone's page leads back to it. Whatever a meeting opens stays read-only.
+    const back=modal&&(['recent','meeting','batch','quick','drafts'].includes(modal.kind)||modal.kind==='person'&&modal.back?.kind!=='meeting')?modal:modal?.back
     setModal({kind,id,back,...extra,...(planChanges.includes(kind)?{basis:basisOf(db,kind,id)}:{})})
   }
   const openGoal=id=>open('detail',id)

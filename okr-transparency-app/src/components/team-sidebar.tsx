@@ -35,6 +35,7 @@ export function TeamSidebar({
   selectedTeam,
   selectedMemberEmail,
   mine = [],
+  self,
   teamId,
   rememberKey,
   lang
@@ -44,6 +45,8 @@ export function TeamSidebar({
   selectedTeam: string;
   selectedMemberEmail?: string;
   mine?: string[];
+  /** The person reading, by the name their page opens with. */
+  self?: string;
   teamId?: string;
   rememberKey?: string;
   lang: Lang;
@@ -103,6 +106,8 @@ export function TeamSidebar({
             className="flex items-center gap-2 rounded-md px-2 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-50">
             <UserRound size={15}/><span className="min-w-0 flex-1 truncate">{name}</span><ChevronRight size={14}/>
           </Link>)}
+          {self && <MemberName href={periodHref(period, mine[0], lang, undefined, self)}
+            className="w-full rounded-md py-2 pl-[31px] pr-2 text-left text-sm font-medium text-blue-700 hover:bg-blue-50">{lang === "zh" ? "我的 OKR 与进展" : "My OKRs and progress"}</MemberName>}
         </div>}
         <div className="mt-4">
           {flat ? <div className="flex items-center justify-between px-2 text-xs font-medium text-slate-500">

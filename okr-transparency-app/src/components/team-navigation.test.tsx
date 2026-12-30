@@ -23,6 +23,8 @@ vi.mock("next-auth/react", () => ({ useSession: () => ({}) }));
 const useAppIdentity = vi.hoisted(() => vi.fn((): {preview: boolean; engineering: boolean; mode: string; email: string; localWorkspace?: boolean; admin?: boolean} =>
   ({ preview: true, engineering: false, mode: "iap", email: "test@example.org" })));
 vi.mock("@/components/auth-provider", () => ({ useAppIdentity }));
+const calendar = vi.hoisted(() => ({ value: null as null | { periods: object[] } }));
+vi.mock("./quarter-calendar", async original => ({ ...await original<object>(), useCalendar: () => ({ calendar: calendar.value }) }));
 vi.mock("@/lib/app-version", () => ({ APP_VERSION: "test" }));
 vi.mock("@/app/engineering/model", () => import("../app/engineering/model"));
 vi.mock("@/app/engineering/month-editor", () => import("../app/engineering/month-editor"));
@@ -72,6 +74,7 @@ describe("team navigation", () => {
   afterEach(() => {
     links.clear();
     useAppIdentity.mockReset();
+    calendar.value = null;
     vi.unstubAllGlobals();
   });
 
@@ -93,6 +96,24 @@ describe("team navigation", () => {
     const html = renderToStaticMarkup(<AppShell active="overview">Test</AppShell>);
     // One in the bar, one in the account menu for narrow windows.
     expect(html.split('href="/admin"').length - 1).toBe(entries);
+  });
+
+  it("leads from every page of the quarter in progress to the one being planned", () => {
+    const show = (path: string, period: string, status: string, scope?: { period: string }, hideNavigation = false) => {
+      visit(path, period ? "period=" + period : "");
+      useAppIdentity.mockReturnValue({ preview: false, engineering: true, mode: "iap", email: "test@example.org", localWorkspace: true });
+      calendar.value = { periods: [{ id: "2027-q1", source: "workspace", status }, { id: "2026-q4", source: "engineering", status: "locked" }, { id: "2026-q3", source: "team", teamStatus: "active", hasBoard: true }] };
+      return renderToStaticMarkup(<AppShell active="overview" teamScope={scope} hideNavigation={hideNavigation}>Test</AppShell>);
+    };
+    for (const path of ["/my", "/engineering", "/", "/teams", "/map"]) {
+      const html = show(path, "", "setting", { period: "2026-q4" });
+      expect(html).toContain("2027 Q1 正在制定，可以填写 OKR 了。");
+      expect(html).toContain('href="/my?period=2027-q1"');
+    }
+    expect(show("/search", "2026-q4", "setting")).toContain("去填写");
+    expect(show("/my", "", "active", { period: "2026-q4" })).not.toContain("去填写");
+    expect(show("/my", "2026-q3", "setting", { period: "2026-q3" })).not.toContain("去填写");
+    expect(show("/my", "", "setting", { period: "2026-q4" }, true)).not.toContain("去填写");
   });
 
   it("preserves the Q1 drill-down scope across team pages, without editor state", () => {
@@ -178,6 +199,16 @@ describe("team navigation", () => {
       expect(preventDefault).toHaveBeenCalledTimes(1);
     }
     expect(confirm).toHaveBeenCalledTimes(paths.length);
+  });
+
+  it("leads from the team pages to someone's own page", () => {
+    const team = { name: "QA", owner: null, color: "blue", members: [], children: [] };
+    const show = (props: object, lang: "zh" | "en" = "zh") => renderToStaticMarkup(<TeamSidebar items={[team]} selectedTeam="QA" period="2027-q1" lang={lang} {...props}/>);
+    expect(show({ mine: ["QA"], self: "Mia" })).toContain("我的 OKR 与进展");
+    expect(show({ mine: ["QA"], self: "Mia" }, "en")).toContain("My OKRs and progress");
+    // Someone without a team has no page here, and the older quarters pass no name.
+    expect(show({ mine: [], self: "Mia" })).not.toContain("我的 OKR");
+    expect(show({ mine: ["QA"] })).not.toContain("我的 OKR");
   });
 
   it.each([["2027-q1", "2027-q1"], ["unknown", "2026-q3"]])("links search results to the resolved period for %s", async (period, resolved) => {

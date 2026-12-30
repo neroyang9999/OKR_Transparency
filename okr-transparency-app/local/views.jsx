@@ -9,7 +9,7 @@ import Quarter from './Quarter.jsx'
 import {scopedBatch} from './Engineering'
 import Monthly from './Monthly.jsx'
 import Relations from './Relations.jsx'
-import {latestLine,Supporters} from './Progress'
+import {fillLabel,latestLine,Supporters} from './Progress'
 export const Studio=createContext(null)
 const useApp=()=>useContext(Studio)
 /** What people wrote is shown in the reader's language. Empty fields stay empty. */
@@ -56,7 +56,9 @@ export function scopeOf(ctx){
   const unit=team?.id
   const allRows=rows.filter(g=>master?g.master:scopeTeam(g)===unit)
   const scoped=allRows.filter(g=>(!master||((!filter.org||scopeTeam(g)===filter.org)&&(!filter.owner||filter.owner===planOwner(g))&&(!filter.group||filter.group===(g.boardGroup||g.group))))&&matching(g,filter.q||'',tr))
-  const assigned=allRows.filter(g=>canWrite(g,actor)&&due(g))
+  // On the team page a person's own KRs in that team are among their updates as well.
+  const own=ctx.page==='team'?ctx.personalRows.filter(g=>g.team===unit):[]
+  const assigned=[...allRows,...own].filter(g=>canWrite(g,actor)&&due(g))
   const backlog=clean([...rows.filter(g=>needsTeam(g)&&!g.terminated&&g.suggest===unit).map(g=>g.id),
     ...candidates.filter(c=>c.home===unit).map(c=>c.match)])
     .map(id=>byId(rows,id)).filter(Boolean)
@@ -232,20 +234,34 @@ function Recent(){
         })}</div>
     })}</div>
 }
+/** Everything one person answers for. Progress can be filed right here, for those who never open My actions. */
 function Person({name}){
-  const {rows,allPersonal}=useApp()
+  const {rows,allPersonal,actor,mayFill,reportable,reportMonth,monthLabel,editable,memberUnits,meeting,modal,db,open}=useApp()
+  const {text}=useWords()
   const team=rows.filter(r=>r.owner===name||r.editors.includes(name)), own=allPersonal.filter(r=>r.owner===name)
+  const me=name===actor, readonly=meeting||modal.back?.kind==='meeting'
+  const mine=me?[...team,...own].filter(r=>canWrite(r,actor)&&required(r)):[], left=mine.filter(due).length
+  const list=items=>items.map(r=><Relation key={r.id} x={r} fill={!readonly&&reportable&&mayFill(r)}/>)
   return <div className="stack">
-    <h3><Copy en="Team results owned or supported">负责或协作的结果</Copy></h3>{team.map(r=><Relation key={r.id} x={r}/>)}
+    {me&&!readonly&&<div className="row justify-between">
+      <span>{db.stage==='setting'?text('季度开始执行后，每月进展在这里填写。','Once the quarter starts, file your monthly progress here.'):
+        left?text(monthLabel(reportMonth)+'还有 '+left+' 条进展待填',left+(left===1?' update':' updates')+' due for '+monthLabel(reportMonth)):
+        mine.length?text(monthLabel(reportMonth)+'进展已全部更新','All updated for '+monthLabel(reportMonth)):''}</span>
+      {editable&&memberUnits.length>0&&<button className="link" onClick={()=>open('personal')}>{text('制定个人 OKR','Plan personal OKRs')}</button>}
+    </div>}
+    <h3><Copy en="Team results owned or supported">负责或协作的结果</Copy></h3>{list(team)}
     {!team.length&&<p><Copy en="None this month.">本月暂无直接负责的结果</Copy></p>}
-    {own.length>0&&<><h3><Copy en="Personal OKRs">个人 OKR</Copy></h3>{own.map(r=><Relation key={r.id} x={r}/>)}</>}
+    {own.length>0&&<><h3><Copy en="Personal OKRs">个人 OKR</Copy></h3>{list(own)}</>}
   </div>
 }
-function Relation({x}){
-  const ctx=useApp(), {teams,openGoal}=ctx
+function Relation({x,fill=false}){
+  const ctx=useApp(), {teams,actor,openGoal,open}=ctx
   const words=useWords(), {english,text,say}=words
-  return <button className="option" onClick={()=>openGoal(x.id)}><div><b>{say(x.title)}</b><p>{[x.personal&&x.owner,!needsTeam(x)&&tname(teams,x.team,english),
-    latestLine(x,ctx)].filter(Boolean).join(' · ')}{attention(x)&&<span className="warning-line"> · {openText(x,x.decision?'decision':'risk',words)}</span>}</p></div><ChevronRight size={15}/></button>
+  const body=<div><b>{say(x.title)}</b><p>{[x.personal&&x.owner,!needsTeam(x)&&tname(teams,x.team,english),
+    latestLine(x,ctx)].filter(Boolean).join(' · ')}{attention(x)&&<span className="warning-line"> · {openText(x,x.decision?'decision':'risk',words)}</span>}</p></div>
+  if(!fill)return <button className="option" onClick={()=>openGoal(x.id)}>{body}<ChevronRight size={15}/></button>
+  return <div className="option"><button className="min-w-0 flex-1 text-left" onClick={()=>openGoal(x.id)}>{body}</button>
+    <button className={'btn small'+(due(x)&&canWrite(x,actor)?' primary':'')} aria-label={fillLabel(x,ctx)+text('：',': ')+say(x.title)} onClick={()=>open('quick',x.id)}>{fillLabel(x,ctx)}</button></div>
 }
 function Info(){
   const {modal,open,go,db,all,rows,allPersonal,teams,actor,period,canPlan,monthLabel,english,notify,close}=useApp()

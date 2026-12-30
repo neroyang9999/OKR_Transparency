@@ -5,6 +5,10 @@ All notable product changes are recorded here. This project follows Semantic Ver
 ## Unreleased
 
 - Let everyone in Engineering fill in at the same time. A draft is now saved on its own instead of together with everybody else's work, so typing no longer slows down submitting, and an open page only receives the quarters that changed. Existing drafts carry on. After a rollback, earlier versions show drafts as they were before the upgrade.
+- Point from every page of the quarter in progress to the one being planned, until that quarter starts. The site opens on the quarter in progress, which said nothing about the next one.
+- Keep asking for plans that are missing once the quarter runs. Team leads see in its first month which team has not published OKRs of its own, and members without any OKR are told what they can write instead of that nothing is due.
+- Drop the full-page button and the OKR ID from the details of a team OKR up to 2026 Q4. Its related items and the copied link open in the same drawer.
+- Let people file monthly progress from their own page, for team and personal KRs, and come back to it afterwards. The team page links to it, and its "My tasks" include personal KRs in that team.
 
 ## v0.19.0 - 2026-12-25
 

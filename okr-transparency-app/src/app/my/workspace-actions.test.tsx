@@ -46,6 +46,38 @@ it("says that KRs of this person were changed by someone else, and that a month 
   expect(render({ recent: [{ id: "x", at: 2, events: [] }, { id: "y", at: 1, events: [] }] })).toContain("你负责或对齐的 2 条 KR 本月有改动");
   expect(render({ month: 3, reportMonth: 3 })).toContain("3 月还没开始。");
 });
+it("still asks for a plan that is missing once the quarter runs", () => {
+  const january = { month: 1, thisMonth: 1, reportMonth: 1 };
+  // Claimed from the master is not a plan of the team's own.
+  const claimed = goal("m", { home: "eng", master: true });
+  const lead = render({ ...january, rows: [claimed] });
+  expect(lead).toContain("Team A 还没有发布 2027 Q1 的团队 OKR 去制定");
+  expect(lead).toContain("待我更新 1");
+  expect(render({ ...january, rows: [claimed], english: true })).toContain("Team A has not published its team OKRs for 2027 Q1 Plan now");
+  expect(render({ ...january, rows: [goal("own")] })).not.toContain("还没有发布");
+  expect(render({ ...january, rows: [goal("own", { terminated: true })] })).toContain("还没有发布");
+  expect(render({ rows: [claimed] })).not.toContain("还没有发布");
+  expect(render({ ...january, rows: [claimed], leadsNow: () => false })).not.toContain("还没有发布");
+  expect(render({ ...january, rows: [claimed], editable: false, db: { stage: "closing", reports: [] } })).not.toContain("还没有发布");
+  expect(render({ ...january, rows: [claimed], db: { stage: "setting", reports: [] } })).not.toContain("还没有发布");
+});
+it("tells a member without OKRs what to write instead of that nothing is due", () => {
+  const member = (extra: object = {}) => render({ actor: "Mia", tl: false, month: 1, thisMonth: 1, reportMonth: 1, ...extra });
+  expect(member({ rows: [goal("t")] })).toContain("你在 2027 Q1 还没有 OKR。可以新增个人 OKR，优先对齐本组目标。");
+  expect(member()).toContain("你在 2027 Q1 还没有 OKR，本组目标也还没发布。");
+  expect(member({ rows: [goal("t")], english: true })).toContain("You have no OKRs for 2027 Q1 yet. You can add personal OKRs");
+  // The tab someone left last time opens again.
+  for (const stage of ["setting", "active"]) expect(member({ filter: { actionTab: "owned" }, db: { stage, reports: [] } })).toContain("你在 2027 Q1 还没有 OKR，本组目标也还没发布。");
+  expect(render({ filter: { actionTab: "owned" } })).toContain("当前没有待办事项。");
+  // Written, accepted or contributed to: nothing is missing.
+  for (const extra of [{ personalRows: [goal("p", { personal: true, owner: "Mia", exempt: true })] }, { rows: [goal("s", { editors: ["Mia"], exempt: true })] }]) {
+    expect(member(extra)).toContain("1 月没有需要你填写的 KR。");
+    expect(member(extra)).not.toContain("还没有 OKR");
+  }
+  expect(member({ memberUnits: [] })).not.toContain("还没有 OKR");
+  expect(member({ editable: false, db: { stage: "closing", reports: [] } })).not.toContain("还没有 OKR");
+  expect(member({ month: 2, reportMonth: 2 })).toContain("2 月还没开始。");
+});
 it("says what is missing from the quarter before, in both languages", () => {
   const priorMissed = [{ period: "2027-q1", month: 3, count: 2 }];
   expect(render({})).not.toContain("进展待填");
