@@ -25,6 +25,7 @@ vi.mock("@/lib/storage/firestore", () => ({
   readFirestoreDocument: async (path: string) => structuredClone(mock.documents.get(path)?.value ?? null),
   readFirestoreDocumentWithMetadata: async (path: string) => structuredClone(mock.documents.get(path) ?? null),
   queryFirestoreCollection: async () => [],
+  queryFirestoreDocuments: async () => [],
   commitFirestoreDocuments: async (writes: { path: string; value: object }[]) => writes.map(({ path, value }) => {
     const updateTime = "t" + ++mock.clock;
     mock.documents.set(path, { value: structuredClone(value), updateTime });

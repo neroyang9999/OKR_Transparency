@@ -19,7 +19,7 @@ if (write && confirmation !== "DELETE_PRODUCTION_OKR_DATA") {
 }
 
 await stopOnUnknownCollections(documentsUrl(), await getAccessToken());
-console.log("This only clears the older team OKRs. The quarter workspace (quarterWorkspace, quarterRevisions; 2027 Q1 onwards)");
+console.log("This only clears the older team OKRs. The quarter workspace (quarterWorkspace, quarterRevisions, quarterDrafts; 2027 Q1 onwards)");
 console.log("and the December 2026 reports (engineeringMonths) are not touched, so this is not a full reset.");
 
 const documents = [];

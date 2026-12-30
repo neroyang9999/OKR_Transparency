@@ -14,7 +14,7 @@ const dataDir = path.join(rootDir, "data");
 if (!projectId) throw new Error("Pass --project=<google-cloud-project>");
 
 await stopOnUnknownCollections(documentsUrl(), await getAccessToken());
-console.log("This only copies the older team OKRs. The quarter workspace (quarterWorkspace, quarterRevisions; 2027 Q1 onwards)");
+console.log("This only copies the older team OKRs. The quarter workspace (quarterWorkspace, quarterRevisions, quarterDrafts; 2027 Q1 onwards)");
 console.log("and the December 2026 reports (engineeringMonths) stay online only.");
 
 const [config, snapshot, rollbackSnapshot, drafts, periods, progressNotes, versions] = await Promise.all([

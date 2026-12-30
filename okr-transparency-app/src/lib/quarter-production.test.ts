@@ -55,6 +55,7 @@ vi.mock("./storage/firestore",()=>({
  readFirestoreDocument:async(key:string)=>mock.docs.get(key)?.value,
  queryFirestoreCollection:async(key:string)=>key===mock.conflict?[{}]:[],
  readFirestoreDocumentWithMetadata:async(key:string)=>mock.docs.get(key),
+ queryFirestoreDocuments:async(name:string,field:string,values:string[])=>[...mock.docs].filter(([key,d])=>key.startsWith(name+"/")&&values.includes(d.value[field] as string)).map(([,d])=>structuredClone(d)),
  commitFirestoreDocuments:async(updates:{path:string,value:Record<string,unknown>}[])=>{
    return updates.map(update=>{
      mock.docs.set(update.path,{value:update.value,updateTime:String(++mock.revision)})

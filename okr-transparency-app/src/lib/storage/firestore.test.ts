@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { documentIdFromParts } from "./document-ids";
-import { commitFirestoreDocuments, FirestorePreconditionError, decodeFirestoreFields, encodeFirestoreFields, listFirestoreCollection, queryFirestoreCollection } from "./firestore";
+import { commitFirestoreDocuments, FirestorePreconditionError, decodeFirestoreFields, encodeFirestoreFields, listFirestoreCollection, queryFirestoreCollection, queryFirestoreDocuments } from "./firestore";
 
 vi.mock("googleapis", () => ({
   google: {
@@ -142,6 +142,21 @@ describe("Firestore collection reads", () => {
         from: [{ collectionId: "okrProgressNotes" }],
         where: { fieldFilter: { field: { fieldPath: "periodId" }, op: "EQUAL", value: { stringValue: "2026-q3" } } }
       }
+    });
+  });
+
+  it("queries for several values and returns the update times that guarded writes need", async () => {
+    fetchMock.mockResolvedValueOnce(Response.json([
+      { document: { fields: { shelf: { stringValue: "2027-q2|a" }, rev: { integerValue: "3" } }, updateTime: "t1" } },
+      { readTime: "2027-04-14T00:00:00Z" }
+    ]));
+
+    expect(await queryFirestoreDocuments("quarterDrafts", "shelf", ["2027-q2|a", "2027-q2|team"])).toEqual([{ value: { shelf: "2027-q2|a", rev: 3 }, updateTime: "t1" }]);
+
+    const { structuredQuery } = JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body));
+    expect(structuredQuery).toEqual({
+      from: [{ collectionId: "quarterDrafts" }],
+      where: { fieldFilter: { field: { fieldPath: "shelf" }, op: "IN", value: { arrayValue: { values: [{ stringValue: "2027-q2|a" }, { stringValue: "2027-q2|team" }] } } } }
     });
   });
 });

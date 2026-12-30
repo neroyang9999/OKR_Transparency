@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Renders the real shell with the pages replaced by probes, so that what a page receives is tested as it is put together.
 type Row = { id: string; title: string; owner: string; accepted?: object; startsLater?: boolean };
@@ -46,6 +46,8 @@ async function open(url: string, { actor = "Lead", events = [] as object[], repo
   const page = seen.page as Context;
   return { page, form: seen.form as Context, row: (id: string) => page.all.find(g => g.id === id)! };
 }
+// The first import of the whole shell takes seconds, more on a busy machine. It must not count against the first test.
+beforeAll(async () => { await import("@lab/main.jsx"); }, 60000);
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-02-03T04:00:00Z") });
   const storage = { getItem: () => null, setItem() {}, removeItem() {} };
