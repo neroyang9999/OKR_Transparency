@@ -34,7 +34,9 @@
 .account .adminItem{display:none}
 .account a:hover,.account button:hover{color:#245fe4;background:#eff4ff}
 .teamTabs{height:46px;gap:20px;border-bottom:1px solid #dce4ef;color:#5a6c85}
-.shell:has([data-meeting="true"]) .header{display:none}
+/* Without the team tabs these pages start right below the bar. */
+.header + .content>.upcoming{margin-top:12px}
+.shell:has([data-meeting="true"]) :is(.header,.upcoming){display:none}
 .shell:has([data-meeting="true"]) .content{width:min(96%,1680px)}
 @media(max-width:1200px){
  .bar,.board{width:96%}.bar{gap:12px}.brand{margin-right:8px}

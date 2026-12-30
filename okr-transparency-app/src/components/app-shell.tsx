@@ -9,8 +9,9 @@ import { signIn, signOut, useSession } from "next-auth/react";
 import { BarChart3, BriefcaseBusiness, GitBranch, Search, Settings, Table2, UserRound, Users } from "lucide-react";
 import { useAppIdentity } from "@/components/auth-provider";
 import { APP_VERSION } from "@/lib/app-version";
-import { quarterHref } from "@/app/engineering/model";
+import { quarterHref, quarterLabel } from "@/app/engineering/model";
 import { confirmLeave, guardNavigation } from "@/app/engineering/month-editor";
+import { quarterToPlan } from "@/app/my/quarter";
 import { useLanguage } from "@/components/language";
 import { hrefWithLang, t, type Lang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -80,6 +81,7 @@ export function AppShell({
     };
   }
 
+  const upcoming = !ctx && !hideNavigation && calendar ? quarterToPlan(calendar.periods, teamScope?.period ?? searchParams.get("period")) : undefined;
   const workspace = !hideNavigation && (onBoard || pathname === "/" || pathname === "/my");
 
   return (
@@ -176,6 +178,10 @@ export function AppShell({
       <main className={workspace
         ? styles.content
         : cn("mx-auto px-5 py-6 short:py-4", active === "okrMap" ? "max-w-none" : "max-w-7xl")}>
+        {upcoming && <div className={cn(styles.upcoming, "mb-3 flex items-center justify-between gap-4 rounded-lg border border-blue-200 bg-blue-50 px-5 py-3 text-sm text-blue-900")}>
+          <span>{zh ? `${quarterLabel(upcoming.id)} 正在制定，可以填写 OKR 了。` : `${quarterLabel(upcoming.id)} is being planned. You can write your OKRs now.`}</span>
+          <Link className="shrink-0 font-medium text-blue-700 hover:underline" href={`/my?period=${upcoming.id}`} prefetch={false} onNavigate={guardNavigation(!zh)}>{zh ? "去填写" : "Write OKRs"}</Link>
+        </div>}
         {children}
       </main>
     </div>
