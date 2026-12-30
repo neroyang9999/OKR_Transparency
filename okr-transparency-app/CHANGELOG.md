@@ -6,6 +6,7 @@ All notable product changes are recorded here. This project follows Semantic Ver
 
 - Point from every page of the quarter in progress to the one being planned, until that quarter starts. The site opens on the quarter in progress, which said nothing about the next one.
 - Keep asking for plans that are missing once the quarter runs. Team leads see in its first month which team has not published OKRs of its own, and members without any OKR are told what they can write instead of that nothing is due.
+- Drop the full-page button and the OKR ID from the details of a team OKR up to 2026 Q4. Its related items and the copied link open in the same drawer.
 
 ## v0.19.0 - 2026-12-25
 
