@@ -73,7 +73,7 @@ export default function Team({ ctx }) {
   return (
     <div data-team-id={unit} className="grid gap-4 lg:grid-cols-[clamp(270px,20%,308px)_minmax(0,1fr)] lg:gap-5">
       <TeamSidebar key={unit} items={buildTeamNav(teams,ctx.db.names)} selectedTeam={selectedTeam} lang={lang} period={ctx.period}
-        mine={teams.filter(t=>t.id!=='eng'&&(t.lead===actor||t.members?.includes(actor))).map(t=>t.name)}/>
+        mine={teams.filter(t=>t.id!=='eng'&&(t.lead===actor||t.members?.includes(actor))).map(t=>t.name)} self={actor}/>
       <section className="min-w-0">
         <ObjectiveList key={title + filter.status} heading={heading} english={english} empty={!groups.length}>
           <div className="mb-4 flex flex-wrap items-center gap-3 text-sm text-slate-600">
@@ -157,6 +157,7 @@ function ObjectiveBlock({ index, group, records, ctx }) {
         return <React.Fragment key={g.id}><article data-id={g.id} className={styles.kr+" quarter-result"}>
           <CircleDot size={15} aria-hidden/>
           <div className="min-w-0">
+            {g.personal && <Badge className="mr-2" tone="blue">{english ? "Personal KR" : "个人 KR"}</Badge>}
             {!queue && g.master && !pending && g.team !== "eng" && <Badge className="mr-2" tone="blue">{english ? "Shared with master" : "总表共用"}</Badge>}
             <button className={styles.krTitle + " text-left"} onClick={() => openGoal(g.id)}>{ctx.tr(g.title)}</button>
             <small className="relative ml-2 font-normal text-slate-500">

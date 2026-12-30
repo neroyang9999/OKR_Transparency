@@ -170,3 +170,45 @@ describe("once the next quarter has started", () => {
     expect(await label()).toEqual(["Mar", "Apr"]);
   });
 });
+
+describe("someone's page", () => {
+  const own = event(1, { personal: true, by: "Mia", changes: [kr("p", { personal: true, mode: "person", owner: "Mia" })] });
+  const given = event(1, { changes: [{ id: "x", mode: "person", owner: "Mia" }] });
+  async function person(name: string, actor: string, options: object = {}, back?: object) {
+    const { page } = await open("/?period=2027-q1&team=A", { actor, events: [own, given], ...options });
+    const { Overlay, Studio } = await import("@lab/views.jsx");
+    const Provider = Studio.Provider as React.Provider<unknown>;
+    return renderToStaticMarkup(<Provider value={{ ...page, modal: { kind: "person", person: name, back } }}><Overlay/></Provider>).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  }
+  it("lets its owner file progress for team and personal KRs", async () => {
+    const page = await person("Mia", "Mia");
+    expect(page).toContain("1 月还有 2 条进展待填 制定个人 OKR");
+    expect(page.match(/填写 /g)).toHaveLength(2);
+    const filedOne = await person("Mia", "Mia", { reports: [filed("p", 1)] });
+    expect(filedOne).toContain("1 月还有 1 条进展待填");
+    expect(filedOne).toContain("修正");
+    expect(await person("Mia", "Mia", { reports: [filed("p", 1), filed("x", 1)] })).toContain("1 月进展已全部更新");
+    seen.lang = "en";
+    expect(await person("Mia", "Mia")).toContain("2 updates due for Jan");
+  });
+  it("offers others only what they may file, and no task list", async () => {
+    // A lead files for team KRs. A personal KR is up to its owner.
+    const lead = await person("Mia", "Lead");
+    expect(lead.match(/代填 /g)).toHaveLength(1);
+    expect(lead).not.toMatch(/进展待填|制定个人 OKR/);
+    expect(await person("Mia", "Bo")).not.toMatch(/代填|填写|修正/);
+  });
+  it("says where progress goes before the quarter starts, and stays read-only in a meeting", async () => {
+    const planned = await person("Mia", "Mia", { stage: "setting" });
+    expect(planned).toContain("季度开始执行后，每月进展在这里填写。");
+    expect(planned).not.toMatch(/填写 |待填/);
+    expect(await person("Mia", "Mia", {}, { kind: "meeting" })).not.toMatch(/填写|待填|制定个人/);
+  });
+  it("counts a person's own KRs among their updates on the page of that team only", async () => {
+    const tasks = async (url: string, actor: string) => ((await open(url, { actor, events: [own, given] })).page as unknown as { assigned: Row[] }).assigned.map(g => g.id);
+    expect(await tasks("/?period=2027-q1&team=A", "Mia")).toEqual(["x", "p"]);
+    expect(await tasks("/?period=2027-q1&team=B", "Mia")).toEqual([]);
+    expect(await tasks("/?period=2027-q1&team=A", "Lead")).toEqual(["y"]);
+    expect(await tasks("/engineering?period=2027-q1", "Mia")).toEqual([]);
+  });
+});

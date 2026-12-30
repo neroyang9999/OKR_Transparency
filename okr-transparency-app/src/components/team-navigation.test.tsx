@@ -201,6 +201,16 @@ describe("team navigation", () => {
     expect(confirm).toHaveBeenCalledTimes(paths.length);
   });
 
+  it("leads from the team pages to someone's own page", () => {
+    const team = { name: "QA", owner: null, color: "blue", members: [], children: [] };
+    const show = (props: object, lang: "zh" | "en" = "zh") => renderToStaticMarkup(<TeamSidebar items={[team]} selectedTeam="QA" period="2027-q1" lang={lang} {...props}/>);
+    expect(show({ mine: ["QA"], self: "Mia" })).toContain("我的 OKR 与进展");
+    expect(show({ mine: ["QA"], self: "Mia" }, "en")).toContain("My OKRs and progress");
+    // Someone without a team has no page here, and the older quarters pass no name.
+    expect(show({ mine: [], self: "Mia" })).not.toContain("我的 OKR");
+    expect(show({ mine: ["QA"] })).not.toContain("我的 OKR");
+  });
+
   it.each([["2027-q1", "2027-q1"], ["unknown", "2026-q3"]])("links search results to the resolved period for %s", async (period, resolved) => {
     const html = renderToStaticMarkup(await SearchPage(visit("/search", `team=QA&period=${period}&lang=en`)));
     expect(html).toContain(`href="/okr/KR%200?period=${resolved}"`);
